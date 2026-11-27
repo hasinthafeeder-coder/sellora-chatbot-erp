@@ -1,0 +1,36 @@
+---
+description: Authoritative Sellora business rules V1 — always apply; do not invent unlocked rules
+alwaysApply: true
+---
+
+# SELLORA_BUSINESS_RULES_V1
+
+**SELLORA_BUSINESS_RULES_V1 is authoritative.** Full text: `docs/SELLORA_BUSINESS_RULES_V1.md`. Do not invent, modify, or reinterpret locked rules. If a task needs an undefined rule, stop and report the gap.
+
+## Non-negotiables
+
+- Multi-business isolation: enforce server-side via User → active membership → BusinessContext → resource. Client/AI business IDs are never authorization.
+- AI is not system of record: proposals only; domain validates and persists. AI must not confirm sales, mutate inventory/finance, or bypass auth.
+- Money: `DECIMAL(12,2)` / fixed precision — never floats. Purchase cost ≠ selling price. Preserve historical sale values.
+- Product ≠ inventory. Stock changes via auditable inventory domain, not controllers/AI.
+- Soft-deactivate referenced master data (products, categories, suppliers, customers); do not hard-delete when historically referenced.
+- Defaults: currency `LKR`, timezone `Asia/Colombo`. No multi-currency invention.
+- Thin controllers; domain/application services own business logic. UI is not source of truth for auth, price, stock, or finance.
+
+## Sales lifecycle (locked principles)
+
+Sales lifecycle principles (order confirmation, fulfilment, delivery, COD, failed delivery) are **locked at the business-principle level** in `docs/SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` (LD-1 – LD-17). Follow that addendum; do not reinterpret it. It is subordinate to `docs/SELLORA_BUSINESS_RULES_V1.md`.
+
+- Only an authorized authenticated business member can confirm an order; AI and customers cannot. No new roles.
+- Confirmation neither deducts stock nor collects payment. Stock is deducted at pick/issue to a fulfilment batch, via the Inventory domain.
+- Order, fulfilment, delivery and payment states stay distinct; money amounts stay distinct and reconcilable.
+
+**Task 32 is blocked.** The detailed Task 32 implementation specification is still pending, and Task 32 has not been released. Do not implement confirmation, fulfilment, delivery, or COD until that specification exists and Task 32 is explicitly released.
+
+## Do not invent (unlocked)
+
+Roles/permission matrix · variant mandatory/SKU rules · COGS method · revenue recognition policy · discounts · taxes · human handover details · post-delivery customer returns/refunds (excluded from Task 32 until separately approved) · Task 32 implementation details not locked by the addendum (persisted status names, transition matrix, partial-quantity data model, money allocation algorithm, operational workflows).
+
+## Task preamble
+
+When implementing, identify conformance to **SELLORA_BUSINESS_RULES_V1** and any gap against §32 before coding.

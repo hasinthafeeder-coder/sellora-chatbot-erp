@@ -1,0 +1,82 @@
+@php
+    use App\Domain\Orders\Enums\OrderStatus;
+@endphp
+
+<x-layout.app title="Orders">
+    <x-layout.content-container>
+        <x-layout.page-header
+            title="Orders"
+            description="Draft sales orders for the active business."
+        >
+            <x-slot:primaryAction>
+                <x-ui.button href="{{ route('orders.create') }}">
+                    <x-ui.icon name="plus" class="h-4 w-4" />
+                    New draft order
+                </x-ui.button>
+            </x-slot:primaryAction>
+        </x-layout.page-header>
+
+        <x-tables.data-table
+            :empty="$orders->total() === 0"
+            empty-title="No orders yet"
+            empty-description="Create a draft order from catalog variants. Drafts do not change stock."
+        >
+            <x-slot:emptyAction>
+                <x-ui.button href="{{ route('orders.create') }}">New draft order</x-ui.button>
+            </x-slot:emptyAction>
+
+            <x-tables.table>
+                <x-tables.table-header>
+                    <x-tables.table-row>
+                        <x-tables.table-cell header>Order</x-tables.table-cell>
+                        <x-tables.table-cell header>Status</x-tables.table-cell>
+                        <x-tables.table-cell header>Customer</x-tables.table-cell>
+                        <x-tables.table-cell header>Items</x-tables.table-cell>
+                        <x-tables.table-cell header class="text-right">Total</x-tables.table-cell>
+                        <x-tables.table-cell header class="text-right">Created</x-tables.table-cell>
+                    </x-tables.table-row>
+                </x-tables.table-header>
+                <tbody>
+                    @foreach ($orders as $order)
+                        @php
+                            $statusTone = match ($order->status) {
+                                OrderStatus::Proposed => 'info',
+                                OrderStatus::Draft => 'neutral',
+                                default => 'neutral',
+                            };
+                        @endphp
+                        <x-tables.table-row>
+                            <x-tables.table-cell>
+                                <a href="{{ route('orders.show', $order) }}" class="font-medium text-foreground hover:text-primary-700">
+                                    #{{ $order->id }}
+                                </a>
+                            </x-tables.table-cell>
+                            <x-tables.table-cell>
+                                <x-ui.badge :tone="$statusTone">{{ ucfirst($order->status->value) }}</x-ui.badge>
+                            </x-tables.table-cell>
+                            <x-tables.table-cell>
+                                <span class="text-muted">{{ $order->customer_name ?: '—' }}</span>
+                                @if ($order->customer_id)
+                                    <span class="mt-0.5 block text-helper">Customer #{{ $order->customer_id }}</span>
+                                @endif
+                            </x-tables.table-cell>
+                            <x-tables.table-cell>
+                                <span class="font-financial text-sm">{{ $order->items_count }}</span>
+                            </x-tables.table-cell>
+                            <x-tables.table-cell class="text-right">
+                                <x-ui.money :amount="$order->total" :code="$order->currency ?: $currency" size="sm" />
+                            </x-tables.table-cell>
+                            <x-tables.table-cell class="text-right text-sm text-muted">
+                                {{ $order->created_at?->timezone(config('app.timezone'))->format('Y-m-d H:i') }}
+                            </x-tables.table-cell>
+                        </x-tables.table-row>
+                    @endforeach
+                </tbody>
+            </x-tables.table>
+
+            <x-slot:footer>
+                {{ $orders->links() }}
+            </x-slot:footer>
+        </x-tables.data-table>
+    </x-layout.content-container>
+</x-layout.app>

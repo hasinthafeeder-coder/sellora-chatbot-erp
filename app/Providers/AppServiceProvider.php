@@ -1,0 +1,114 @@
+<?php
+
+namespace App\Providers;
+
+use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Providers\GeminiProvider;
+use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Chatbot\Models\BusinessKnowledge;
+use App\Domain\Chatbot\Models\ChatbotSetting;
+use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Conversations\Models\Conversation;
+use App\Domain\Customers\Models\Customer;
+use App\Domain\Expenses\Models\Expense;
+use App\Domain\Inventory\Models\StockMovement;
+use App\Domain\Orders\Models\Order;
+use App\Domain\Products\Models\Category;
+use App\Domain\Products\Models\Product;
+use App\Domain\Purchases\Models\Purchase;
+use App\Domain\Suppliers\Models\Supplier;
+use App\Http\View\Composers\WorkspaceComposer;
+use App\Policies\BusinessKnowledgePolicy;
+use App\Policies\BusinessPolicy;
+use App\Policies\CategoryPolicy;
+use App\Policies\ChatbotSettingPolicy;
+use App\Policies\ConversationPolicy;
+use App\Policies\CustomerPolicy;
+use App\Policies\ExpensePolicy;
+use App\Policies\OrderPolicy;
+use App\Policies\PlatformConnectionPolicy;
+use App\Policies\ProductPolicy;
+use App\Policies\PurchasePolicy;
+use App\Policies\StockMovementPolicy;
+use App\Policies\SupplierPolicy;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
+use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
+
+class AppServiceProvider extends ServiceProvider
+{
+    /**
+     * Register any application services.
+     */
+    public function register(): void
+    {
+        $this->app->scoped(BusinessContext::class);
+
+        $this->app->singleton(AIProviderInterface::class, function (): AIProviderInterface {
+            $provider = config('ai.default', 'gemini');
+
+            return match ($provider) {
+                'gemini' => new GeminiProvider,
+                default => throw new InvalidArgumentException(
+                    "Unsupported AI provider [{$provider}]. Only 'gemini' is available in this phase."
+                ),
+            };
+        });
+    }
+
+    /**
+     * Bootstrap any application services.
+     */
+    public function boot(): void
+    {
+        JsonResource::withoutWrapping();
+
+        Gate::policy(Business::class, BusinessPolicy::class);
+        Gate::policy(Conversation::class, ConversationPolicy::class);
+        Gate::policy(ChatbotSetting::class, ChatbotSettingPolicy::class);
+        Gate::policy(BusinessKnowledge::class, BusinessKnowledgePolicy::class);
+        Gate::policy(PlatformConnection::class, PlatformConnectionPolicy::class);
+        Gate::policy(Product::class, ProductPolicy::class);
+        Gate::policy(Category::class, CategoryPolicy::class);
+        Gate::policy(Customer::class, CustomerPolicy::class);
+        Gate::policy(Supplier::class, SupplierPolicy::class);
+        Gate::policy(Purchase::class, PurchasePolicy::class);
+        Gate::policy(Expense::class, ExpensePolicy::class);
+        Gate::policy(StockMovement::class, StockMovementPolicy::class);
+        Gate::policy(Order::class, OrderPolicy::class);
+
+        View::composer([
+            'layouts.app',
+            'components.layout.app',
+            'components.layout.top-bar',
+            'components.layout.business-switcher',
+            'components.layout.user-menu',
+            'dashboard.index',
+        ], WorkspaceComposer::class);
+
+        $this->configureRateLimiting();
+    }
+
+    /**
+     * Chat/AI abuse protection.
+     *
+     * Conservative default: 20 authenticated requests per minute per user
+     * (create conversation, show conversation, send message).
+     */
+    private function configureRateLimiting(): void
+    {
+        RateLimiter::for('chat', function (Request $request) {
+            $maxAttempts = max(1, (int) config('ai.chat_rate_limit_per_minute', 20));
+
+            return Limit::perMinute($maxAttempts)->by(
+                'chat:'.($request->user()?->getAuthIdentifier() ?? $request->ip())
+            );
+        });
+    }
+}

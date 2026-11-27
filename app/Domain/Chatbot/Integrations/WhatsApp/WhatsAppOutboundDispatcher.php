@@ -1,0 +1,424 @@
+<?php
+
+namespace App\Domain\Chatbot\Integrations\WhatsApp;
+
+use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Jobs\DispatchWhatsAppOutboundMessage;
+use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Conversations\Enums\MessageDeliveryStatus;
+use App\Domain\Conversations\Enums\MessageVisibility;
+use App\Domain\Conversations\Models\Conversation;
+use App\Domain\Conversations\Models\Message;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * Queues and dispatches WhatsApp outbound messages with explicit delivery states.
+ *
+ * Persist intent (queued) before HTTP. Mark submitted before the provider call.
+ * Provider message id => accepted — not delivered. HTTP is never held inside a DB transaction.
+ */
+class WhatsAppOutboundDispatcher
+{
+    public function __construct(
+        private readonly WhatsAppCloudApiClient $client,
+        private readonly WhatsAppMessagingWindow $window,
+    ) {}
+
+    public function queueIfApplicable(Message $message, bool $async = true): Message
+    {
+        $message->loadMissing('conversation.platformConnection');
+        $conversation = $message->conversation;
+
+        if ($conversation === null || $conversation->isInternalStaffChannel()) {
+            return $this->markLocalOnly($message, 'Internal staff/web conversation — not sent externally.');
+        }
+
+        if ($message->visibility !== MessageVisibility::Customer) {
+            return $this->markLocalOnly($message, 'Internal visibility — never dispatched externally.');
+        }
+
+        if (data_get($message->metadata, 'internal_note')) {
+            return $this->markLocalOnly($message, 'Internal note — never dispatched externally.');
+        }
+
+        if ($conversation->channel !== PlatformIdentifier::WhatsappBusiness->value) {
+            return $this->markLocalOnly($message, 'No WhatsApp transport for this channel.');
+        }
+
+        $connection = $conversation->platformConnection;
+        if ($connection === null || ! $connection->allowsOutboundDispatch()) {
+            return $this->markActionRequired(
+                $message,
+                'WhatsApp connection is disconnected, expired, or outbound-disabled.'
+            );
+        }
+
+        if (filled($message->provider_message_id)) {
+            return $message;
+        }
+
+        if ($message->delivery_status === MessageDeliveryStatus::Submitted) {
+            return $this->markActionRequired(
+                $message,
+                'Previous provider submit was ambiguous. Manual review required before retry.'
+            );
+        }
+
+        if (in_array($message->delivery_status, [
+            MessageDeliveryStatus::Accepted,
+            MessageDeliveryStatus::Sent,
+            MessageDeliveryStatus::Delivered,
+            MessageDeliveryStatus::Read,
+            MessageDeliveryStatus::Cancelled,
+        ], true)) {
+            return $message;
+        }
+
+        $message->delivery_status = MessageDeliveryStatus::Queued;
+        $message->delivery_error = null;
+        $message->save();
+
+        if ($async) {
+            DispatchWhatsAppOutboundMessage::dispatch($message->id);
+        } else {
+            $this->dispatchNow($message->id);
+        }
+
+        return $message->refresh();
+    }
+
+    public function dispatchNow(int $messageId): Message
+    {
+        $prepared = $this->prepareSubmit($messageId);
+
+        if ($prepared['skip']) {
+            return $prepared['message'];
+        }
+
+        return $this->performProviderSend($prepared['snapshot']);
+    }
+
+    /**
+     * @return array{skip: bool, message: Message, snapshot?: array<string, mixed>}
+     */
+    private function prepareSubmit(int $messageId): array
+    {
+        return DB::transaction(function () use ($messageId): array {
+            /** @var Message $message */
+            $message = Message::query()->whereKey($messageId)->lockForUpdate()->firstOrFail();
+            $message->load(['conversation.platformConnection']);
+
+            if (filled($message->provider_message_id)) {
+                return ['skip' => true, 'message' => $message];
+            }
+
+            if (in_array($message->delivery_status, [
+                MessageDeliveryStatus::Cancelled,
+                MessageDeliveryStatus::Accepted,
+                MessageDeliveryStatus::Sent,
+                MessageDeliveryStatus::Delivered,
+                MessageDeliveryStatus::Read,
+                MessageDeliveryStatus::LocalOnly,
+            ], true)) {
+                return ['skip' => true, 'message' => $message];
+            }
+
+            if ($message->delivery_status === MessageDeliveryStatus::Submitted) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markActionRequired(
+                        $message,
+                        'Previous provider submit was ambiguous. Manual review required before retry.'
+                    ),
+                ];
+            }
+
+            if ($message->visibility !== MessageVisibility::Customer
+                || data_get($message->metadata, 'internal_note')) {
+                return ['skip' => true, 'message' => $this->markLocalOnly($message, 'Not eligible for external dispatch.')];
+            }
+
+            $conversation = $message->conversation;
+            if ($conversation === null || $conversation->isInternalStaffChannel()) {
+                return ['skip' => true, 'message' => $this->markLocalOnly($message, 'Internal conversation.')];
+            }
+
+            if ((bool) $message->auto_reply && ! $conversation->fresh()->allowsAutomaticAiReplies()) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markCancelled(
+                        $message,
+                        'Automatic reply cancelled — conversation is under human control or resolved.'
+                    ),
+                ];
+            }
+
+            $connection = $conversation->platformConnection;
+            if ($connection === null || ! $connection->allowsOutboundDispatch()) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markActionRequired(
+                        $message,
+                        'WhatsApp connection cannot send (disconnected, unauthorized, or outbound disabled).'
+                    ),
+                ];
+            }
+
+            $recipient = (string) ($conversation->external_id ?: $conversation->customer_phone);
+            if (trim($recipient) === '') {
+                return [
+                    'skip' => true,
+                    'message' => $this->markActionRequired($message, 'Conversation is missing a WhatsApp recipient id.'),
+                ];
+            }
+
+            $useTemplate = ! $this->window->isOpen($conversation);
+            $templateName = $this->window->configuredFallbackTemplateName();
+
+            if ($useTemplate && $templateName === null) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markActionRequired(
+                        $message,
+                        'Customer service window is closed and no approved WhatsApp template is configured. Free-form send blocked.'
+                    ),
+                ];
+            }
+
+            $message->delivery_status = MessageDeliveryStatus::Submitted;
+            $message->dispatch_attempted_at = now();
+            $message->delivery_error = null;
+            $message->save();
+
+            return [
+                'skip' => false,
+                'message' => $message,
+                'snapshot' => [
+                    'id' => $message->id,
+                    'content' => $message->content,
+                    'recipient' => $recipient,
+                    'use_template' => $useTemplate,
+                    'template_name' => $templateName,
+                    'template_language' => $this->window->configuredFallbackTemplateLanguage(),
+                    'connection_id' => $connection->id,
+                ],
+            ];
+        });
+    }
+
+    /**
+     * @param  array{
+     *     id: int,
+     *     content: string,
+     *     recipient: string,
+     *     use_template: bool,
+     *     template_name: ?string,
+     *     template_language: string,
+     *     connection_id: int
+     * }  $snapshot
+     */
+    private function performProviderSend(array $snapshot): Message
+    {
+        /** @var PlatformConnection|null $connection */
+        $connection = PlatformConnection::query()->whereKey($snapshot['connection_id'])->first();
+        /** @var Message $message */
+        $message = Message::query()->whereKey($snapshot['id'])->firstOrFail();
+
+        if ($connection === null) {
+            return $this->markActionRequired($message, 'Platform connection no longer exists.');
+        }
+
+        try {
+            if ($snapshot['use_template']) {
+                $result = $this->client->sendTemplate(
+                    $connection,
+                    $snapshot['recipient'],
+                    (string) $snapshot['template_name'],
+                    $snapshot['template_language'],
+                );
+            } else {
+                $result = $this->client->sendText(
+                    $connection,
+                    $snapshot['recipient'],
+                    $snapshot['content'],
+                );
+            }
+        } catch (WhatsAppApiException $e) {
+            Log::warning('whatsapp_outbound_failed', [
+                'message_id' => $message->id,
+                'retryable' => $e->retryable,
+                'http_status' => $e->httpStatus,
+                'provider_error_code' => $e->providerErrorCode,
+                'error' => $this->redact($e->getMessage()),
+            ]);
+
+            if ($e->retryable) {
+                return $this->markActionRequired(
+                    $message,
+                    'Provider send failed with a retryable/ambiguous error. Confirm Meta acceptance before resending. '.$this->redact($e->getMessage())
+                );
+            }
+
+            return $this->markFailed($message, $this->redact($e->getMessage()));
+        } catch (Throwable $e) {
+            Log::warning('whatsapp_outbound_unexpected', [
+                'message_id' => $message->id,
+                'error' => $this->redact($e->getMessage()),
+            ]);
+
+            return $this->markActionRequired(
+                $message,
+                'Unexpected send failure. Confirm Meta acceptance before resending.'
+            );
+        }
+
+        return DB::transaction(function () use ($message, $result, $snapshot): Message {
+            /** @var Message $locked */
+            $locked = Message::query()->whereKey($message->id)->lockForUpdate()->firstOrFail();
+
+            if (filled($locked->provider_message_id)) {
+                return $locked;
+            }
+
+            $locked->provider_message_id = $result['provider_message_id'];
+            $locked->delivery_status = MessageDeliveryStatus::Accepted;
+            $locked->provider_accepted_at = now();
+            $locked->delivery_error = null;
+            $locked->metadata = array_merge($locked->metadata ?? [], [
+                'whatsapp_send_mode' => $snapshot['use_template'] ? 'template' : 'service_text',
+                'delivery' => MessageDeliveryStatus::Accepted->value,
+            ]);
+            $locked->save();
+
+            return $locked->refresh();
+        });
+    }
+
+    public function cancelQueuedAutoReplies(Conversation $conversation): int
+    {
+        return Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('auto_reply', true)
+            ->where('delivery_status', MessageDeliveryStatus::Queued->value)
+            ->whereNull('provider_message_id')
+            ->update([
+                'delivery_status' => MessageDeliveryStatus::Cancelled->value,
+                'delivery_error' => 'Cancelled because the conversation left AI handling before dispatch.',
+                'updated_at' => now(),
+            ]);
+    }
+
+    public function applyProviderStatus(string $providerMessageId, string $providerStatus, ?string $errorMessage = null): ?Message
+    {
+        $next = MessageDeliveryStatus::fromProviderStatus($providerStatus);
+        if ($next === null) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($providerMessageId, $next, $errorMessage): ?Message {
+            /** @var Message|null $message */
+            $message = Message::query()
+                ->where('provider_message_id', $providerMessageId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($message === null) {
+                return null;
+            }
+
+            $current = $message->delivery_status instanceof MessageDeliveryStatus
+                ? $message->delivery_status
+                : MessageDeliveryStatus::tryFrom((string) $message->delivery_status);
+
+            if ($current !== null && ! $current->canAdvanceTo($next)) {
+                return $message;
+            }
+
+            $message->delivery_status = $next;
+
+            if ($next === MessageDeliveryStatus::Delivered) {
+                $message->delivered_at = $message->delivered_at ?? now();
+            }
+            if ($next === MessageDeliveryStatus::Read) {
+                $message->read_at = $message->read_at ?? now();
+                $message->delivered_at = $message->delivered_at ?? now();
+            }
+            if ($next === MessageDeliveryStatus::Failed) {
+                $message->failed_at = now();
+                $message->delivery_error = $this->redact($errorMessage ?? 'Provider reported failed delivery.');
+            }
+
+            $message->metadata = array_merge($message->metadata ?? [], [
+                'delivery' => $next->value,
+                'provider_status' => $next->value,
+            ]);
+            $message->save();
+
+            return $message->refresh();
+        });
+    }
+
+    private function markLocalOnly(Message $message, string $reason): Message
+    {
+        $message->delivery_status = MessageDeliveryStatus::LocalOnly;
+        $message->delivery_error = $reason;
+        $message->metadata = array_merge($message->metadata ?? [], [
+            'delivery' => MessageDeliveryStatus::LocalOnly->value,
+            'delivery_note' => $reason,
+        ]);
+        $message->save();
+
+        return $message->refresh();
+    }
+
+    private function markActionRequired(Message $message, string $reason): Message
+    {
+        $message->delivery_status = MessageDeliveryStatus::ActionRequired;
+        $message->failed_at = now();
+        $message->delivery_error = $reason;
+        $message->metadata = array_merge($message->metadata ?? [], [
+            'delivery' => MessageDeliveryStatus::ActionRequired->value,
+            'delivery_note' => $reason,
+        ]);
+        $message->save();
+
+        return $message->refresh();
+    }
+
+    private function markFailed(Message $message, string $reason): Message
+    {
+        $message->delivery_status = MessageDeliveryStatus::Failed;
+        $message->failed_at = now();
+        $message->delivery_error = $reason;
+        $message->metadata = array_merge($message->metadata ?? [], [
+            'delivery' => MessageDeliveryStatus::Failed->value,
+            'delivery_note' => $reason,
+        ]);
+        $message->save();
+
+        return $message->refresh();
+    }
+
+    private function markCancelled(Message $message, string $reason): Message
+    {
+        $message->delivery_status = MessageDeliveryStatus::Cancelled;
+        $message->delivery_error = $reason;
+        $message->metadata = array_merge($message->metadata ?? [], [
+            'delivery' => MessageDeliveryStatus::Cancelled->value,
+            'delivery_note' => $reason,
+        ]);
+        $message->save();
+
+        return $message->refresh();
+    }
+
+    private function redact(string $message): string
+    {
+        $message = preg_replace('/\bEAAG[A-Za-z0-9]+/', '[redacted-token]', $message) ?? $message;
+        $message = preg_replace('/access_token=[^&\s]+/i', 'access_token=[redacted]', $message) ?? $message;
+
+        return mb_substr($message, 0, 400);
+    }
+}

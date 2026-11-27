@@ -1,0 +1,15 @@
+.git
+.idea
+.vscode
+.fleet
+.env
+.env.backup
+.env.production
+node_modules
+vendor
+public/hot
+.phpunit.cache
+.phpunit.result.cache
+storage/logs/*
+storage/pail
+npm-debug.log*

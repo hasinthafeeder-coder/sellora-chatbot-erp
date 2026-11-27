@@ -1,0 +1,82 @@
+<?php
+
+/**
+ * Official Meta / WhatsApp Cloud API configuration.
+ *
+ * App secrets never leave the server. oauth_ready is derived at runtime when
+ * required credentials and redirect URL are present.
+ */
+
+return [
+
+    'graph_version' => env('META_GRAPH_VERSION', 'v21.0'),
+
+    'app_id' => env('META_APP_ID'),
+
+    'app_secret' => env('META_APP_SECRET'),
+
+    'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
+
+    /*
+    | Absolute HTTPS callback used for Facebook Login / OAuth code exchange.
+    | Must match an allowed redirect URI in the Meta App Dashboard.
+    */
+    'oauth_redirect_uri' => env('META_OAUTH_REDIRECT_URI'),
+
+    'oauth_state_ttl_seconds' => (int) env('META_OAUTH_STATE_TTL_SECONDS', 600),
+
+    'http_timeout' => (int) env('META_HTTP_TIMEOUT', 20),
+
+    'allowed_oauth_hosts' => [
+        'www.facebook.com',
+        'facebook.com',
+        'graph.facebook.com',
+    ],
+
+    'whatsapp' => [
+        /*
+        | Least-privilege messaging scopes for Cloud API management + messaging.
+        | Do not add marketing or unrelated Page scopes here.
+        */
+        'scopes' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env(
+                'META_WHATSAPP_SCOPES',
+                'whatsapp_business_management,whatsapp_business_messaging,business_management'
+            ))
+        ))),
+
+        /*
+        | Customer service window for free-form (service) messages.
+        | Official default: 24 hours from the customer's last inbound message/call.
+        | @see https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages
+        */
+        'customer_service_window_hours' => (int) env('META_WHATSAPP_SERVICE_WINDOW_HOURS', 24),
+
+        /*
+        | Optional pre-approved template used ONLY when the service window is closed.
+        | Leave empty to block free-form sends outside the window (action_required).
+        | Never invent template names.
+        */
+        'fallback_template_name' => env('META_WHATSAPP_FALLBACK_TEMPLATE_NAME'),
+        'fallback_template_language' => env('META_WHATSAPP_FALLBACK_TEMPLATE_LANGUAGE', 'en'),
+    ],
+
+    'messenger' => [
+        'scopes' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('META_MESSENGER_SCOPES', 'pages_messaging,pages_show_list,pages_manage_metadata'))
+        ))),
+    ],
+
+    'instagram' => [
+        'scopes' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env(
+                'META_INSTAGRAM_SCOPES',
+                'instagram_basic,instagram_manage_messages,pages_show_list,pages_messaging'
+            ))
+        ))),
+    ],
+
+];
