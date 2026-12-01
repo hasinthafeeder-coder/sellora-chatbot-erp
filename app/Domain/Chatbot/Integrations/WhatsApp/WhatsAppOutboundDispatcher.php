@@ -80,6 +80,14 @@ class WhatsAppOutboundDispatcher
         $message->delivery_error = null;
         $message->save();
 
+        Log::info('whatsapp_outbound_queued', [
+            'message_id' => $message->id,
+            'conversation_id' => $conversation->id,
+            'business_id' => $conversation->business_id,
+            'platform_connection_id' => $connection->id,
+            'async' => $async,
+        ]);
+
         if ($async) {
             DispatchWhatsAppOutboundMessage::dispatch($message->id);
         } else {
@@ -230,6 +238,14 @@ class WhatsAppOutboundDispatcher
             return $this->markActionRequired($message, 'Platform connection no longer exists.');
         }
 
+        // Queued jobs must re-check connection status before any provider HTTP call.
+        if (! $connection->allowsOutboundDispatch()) {
+            return $this->markActionRequired(
+                $message,
+                'WhatsApp connection cannot send (disconnected, unauthorized, or outbound disabled).'
+            );
+        }
+
         try {
             if ($snapshot['use_template']) {
                 $result = $this->client->sendTemplate(
@@ -274,7 +290,7 @@ class WhatsAppOutboundDispatcher
             );
         }
 
-        return DB::transaction(function () use ($message, $result, $snapshot): Message {
+        $accepted = DB::transaction(function () use ($message, $result, $snapshot): Message {
             /** @var Message $locked */
             $locked = Message::query()->whereKey($message->id)->lockForUpdate()->firstOrFail();
 
@@ -294,6 +310,16 @@ class WhatsAppOutboundDispatcher
 
             return $locked->refresh();
         });
+
+        Log::info('whatsapp_outbound_accepted', [
+            'message_id' => $accepted->id,
+            'conversation_id' => $accepted->conversation_id,
+            'platform_connection_id' => $snapshot['connection_id'],
+            'provider_message_id' => $accepted->provider_message_id,
+            'send_mode' => $snapshot['use_template'] ? 'template' : 'service_text',
+        ]);
+
+        return $accepted;
     }
 
     public function cancelQueuedAutoReplies(Conversation $conversation): int
@@ -355,6 +381,13 @@ class WhatsAppOutboundDispatcher
                 'provider_status' => $next->value,
             ]);
             $message->save();
+
+            Log::info('whatsapp_outbound_status_updated', [
+                'message_id' => $message->id,
+                'provider_message_id' => $providerMessageId,
+                'delivery_status' => $next->value,
+                'had_error' => $errorMessage !== null,
+            ]);
 
             return $message->refresh();
         });

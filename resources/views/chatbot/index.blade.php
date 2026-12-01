@@ -6,6 +6,14 @@
         default => 'neutral',
     };
     $billing = $overview['billing'];
+    $health = $overview['health'] ?? [
+        'setup_items' => [],
+        'incomplete_setup' => false,
+        'next_actions' => [],
+        'recent_webhook_failures' => 0,
+        'recent_ai_failures' => 0,
+        'recent_ai_recoveries' => 0,
+    ];
 @endphp
 
 <x-layout.app title="Chatbot">
@@ -20,6 +28,13 @@
         />
 
         <div class="space-y-8">
+            @if (session('success'))
+                <x-feedback.alert tone="success">{{ session('success') }}</x-feedback.alert>
+            @endif
+            @if ($errors->any())
+                <x-feedback.alert tone="danger">{{ $errors->first() }}</x-feedback.alert>
+            @endif
+
             <section aria-label="Chatbot status" class="space-y-4">
                 <div class="overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
                     <div class="flex flex-col gap-4 border-b border-border bg-primary-50/60 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -35,7 +50,7 @@
                                 @if ($status === 'not_configured')
                                     No chatbot configuration is saved for this business yet. Activate when you are ready to operate the staff-guided chatbot.
                                 @elseif ($status === 'active')
-                                    Chatbot is marked active for this business. Channel OAuth and automated outbound messaging remain separate from this status.
+                                    Chatbot is marked active for this business. Connected platforms are not treated as operational until inbound or outbound evidence exists.
                                 @else
                                     Chatbot is paused. Existing conversation history is preserved.
                                 @endif
@@ -62,6 +77,14 @@
                             <x-ui.button variant="secondary" href="{{ route('chatbot.knowledge.edit') }}">
                                 <x-ui.icon name="settings" class="h-4 w-4" />
                                 Business knowledge
+                            </x-ui.button>
+                            <x-ui.button variant="secondary" href="{{ route('chatbot.faqs.index') }}">
+                                <x-ui.icon name="message-square" class="h-4 w-4" />
+                                FAQ learning
+                            </x-ui.button>
+                            <x-ui.button variant="secondary" href="{{ route('chatbot.analytics') }}">
+                                <x-ui.icon name="bar-chart-3" class="h-4 w-4" />
+                                Operations analytics
                             </x-ui.button>
                             <x-ui.button variant="secondary" href="{{ route('conversations') }}">
                                 <x-ui.icon name="message-square" class="h-4 w-4" />
@@ -103,26 +126,103 @@
                 </div>
             </section>
 
+            <section aria-label="Setup and reliability" class="space-y-4">
+                <div>
+                    <h2 class="text-lg font-semibold tracking-tight text-foreground">Setup and reliability</h2>
+                    <p class="text-helper mt-1">
+                        Incomplete setup and recent operational signals for the last 7 days. Connection records alone are not treated as healthy.
+                    </p>
+                </div>
+
+                <div class="grid gap-4 lg:grid-cols-2">
+                    <x-ui.card>
+                        <x-forms.form-section
+                            title="Setup checklist"
+                            description="{{ !empty($health['incomplete_setup']) ? 'Some setup steps are still incomplete.' : 'Core chatbot setup items are complete.' }}"
+                        >
+                            <ul class="space-y-3">
+                                @foreach ($health['setup_items'] as $item)
+                                    <li class="flex items-start gap-3">
+                                        <x-ui.badge :tone="$item['done'] ? 'success' : 'warning'">
+                                            {{ $item['done'] ? 'Done' : 'Todo' }}
+                                        </x-ui.badge>
+                                        <div class="min-w-0">
+                                            <p class="font-medium text-foreground">{{ $item['label'] }}</p>
+                                            @if (! $item['done'] && ! empty($item['next_action']))
+                                                <p class="text-helper mt-0.5">{{ $item['next_action'] }}</p>
+                                            @endif
+                                        </div>
+                                    </li>
+                                @endforeach
+                            </ul>
+                        </x-forms.form-section>
+                    </x-ui.card>
+
+                    <x-ui.card>
+                        <x-forms.form-section
+                            title="Recent signals (7 days)"
+                            description="Durable evidence only. Customer message bodies and prompts are never shown."
+                        >
+                            <dl class="grid gap-4 sm:grid-cols-3">
+                                <div>
+                                    <dt class="text-helper">Webhook failures</dt>
+                                    <dd class="font-medium text-foreground">{{ number_format($health['recent_webhook_failures']) }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">AI failures</dt>
+                                    <dd class="font-medium text-foreground">{{ number_format($health['recent_ai_failures']) }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">AI recoveries</dt>
+                                    <dd class="font-medium text-foreground">{{ number_format($health['recent_ai_recoveries']) }}</dd>
+                                </div>
+                            </dl>
+                            @if (count($health['next_actions'] ?? []) > 0)
+                                <div class="mt-4 space-y-2">
+                                    <p class="text-label">Next actions</p>
+                                    <ul class="list-disc space-y-1 pl-5 text-sm text-foreground">
+                                        @foreach (array_slice($health['next_actions'], 0, 5) as $action)
+                                            <li>{{ $action }}</li>
+                                        @endforeach
+                                    </ul>
+                                </div>
+                            @else
+                                <p class="text-helper mt-4">No outstanding setup or reliability actions from current evidence.</p>
+                            @endif
+                            <div class="mt-4">
+                                <x-ui.button href="{{ route('chatbot.analytics') }}" variant="secondary" size="sm">
+                                    Open operations analytics
+                                </x-ui.button>
+                            </div>
+                        </x-forms.form-section>
+                    </x-ui.card>
+                </div>
+            </section>
+
             <section aria-label="Connected platforms" class="space-y-4">
                 <div>
                     <h2 class="text-lg font-semibold tracking-tight text-foreground">Messaging platforms</h2>
                     <p class="text-helper mt-1">
-                        Official integrations for WhatsApp, Messenger, and Instagram. Unconnected providers are never shown as connected.
+                        Official integrations for WhatsApp, Messenger, and Instagram. Connected ≠ operational. Provider accepted ≠ delivered.
                     </p>
                 </div>
 
                 <div class="space-y-4">
                     @foreach ($overview['platforms'] as $platform)
+                        @php
+                            $platformTone = match (true) {
+                                ! empty($platform['has_operational_connection']) => 'success',
+                                ($platform['display_status'] ?? '') === 'Action required' => 'danger',
+                                ! empty($platform['has_successful_connection']) => 'warning',
+                                default => 'neutral',
+                            };
+                        @endphp
                         <x-ui.card>
                             <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                                 <div class="min-w-0 space-y-2">
                                     <div class="flex flex-wrap items-center gap-2">
                                         <h3 class="text-base font-semibold text-foreground">{{ $platform['label'] }}</h3>
-                                        @if ($platform['has_successful_connection'])
-                                            <x-ui.badge tone="success">Connected</x-ui.badge>
-                                        @else
-                                            <x-ui.badge tone="neutral">{{ $platform['display_status'] }}</x-ui.badge>
-                                        @endif
+                                        <x-ui.badge :tone="$platformTone">{{ $platform['display_status'] }}</x-ui.badge>
                                     </div>
                                     <p class="text-helper">{{ $platform['setup_note'] }}</p>
                                 </div>
@@ -150,13 +250,22 @@
                                         <x-tables.table-header>
                                             <x-tables.table-row>
                                                 <x-tables.table-cell header>Account</x-tables.table-cell>
-                                                <x-tables.table-cell header>Status</x-tables.table-cell>
-                                                <x-tables.table-cell header>Last successful check</x-tables.table-cell>
+                                                <x-tables.table-cell header>Health</x-tables.table-cell>
+                                                <x-tables.table-cell header>Activity evidence</x-tables.table-cell>
                                                 <x-tables.table-cell header class="text-right">Actions</x-tables.table-cell>
                                             </x-tables.table-row>
                                         </x-tables.table-header>
                                         <tbody>
                                             @foreach ($platform['connections'] as $connection)
+                                                @php
+                                                    $opState = $connection['operational_state'] ?? 'not_connected';
+                                                    $opTone = match ($opState) {
+                                                        'operational' => 'success',
+                                                        'action_required' => 'danger',
+                                                        'connected_unverified', 'connected_not_operational' => 'warning',
+                                                        default => 'neutral',
+                                                    };
+                                                @endphp
                                                 <x-tables.table-row>
                                                     <x-tables.table-cell>
                                                         <div class="space-y-0.5">
@@ -170,28 +279,52 @@
                                                     </x-tables.table-cell>
                                                     <x-tables.table-cell>
                                                         <div class="space-y-1">
-                                                            @if ($connection['is_successfully_connected'])
-                                                                <x-ui.badge tone="success">{{ $connection['status_label'] }}</x-ui.badge>
-                                                            @else
-                                                                <x-ui.badge tone="neutral">{{ $connection['status_label'] }}</x-ui.badge>
-                                                            @endif
+                                                            <x-ui.badge :tone="$opTone">
+                                                                {{ $connection['operational_state_label'] ?? $connection['status_label'] }}
+                                                            </x-ui.badge>
                                                             <p class="text-helper">
-                                                                Webhook {{ !empty($connection['webhook_ready']) ? 'ready' : 'not ready' }}
+                                                                Connection {{ $connection['status_label'] }}
+                                                                · Webhook {{ !empty($connection['webhook_ready']) ? 'ready' : 'not ready' }}
                                                                 · Outbound {{ !empty($connection['outbound_ready']) ? 'enabled' : 'stopped' }}
                                                             </p>
                                                             @if (!empty($connection['action_required']))
-                                                                <p class="text-sm text-danger">Action required: credential expired or needs refresh.</p>
+                                                                <p class="text-sm text-danger">
+                                                                    Action required — review credentials, webhook, or outbound failures.
+                                                                </p>
                                                             @endif
                                                         </div>
                                                     </x-tables.table-cell>
                                                     <x-tables.table-cell>
-                                                        <span class="text-muted">
-                                                            @if ($connection['last_checked_at'])
-                                                                {{ \Illuminate\Support\Carbon::parse($connection['last_checked_at'])->timezone($business->timezone)->format('Y-m-d H:i T') }}
-                                                            @else
-                                                                —
-                                                            @endif
-                                                        </span>
+                                                        <div class="space-y-1 text-sm text-muted">
+                                                            <p>
+                                                                Last inbound:
+                                                                @if (!empty($connection['last_successful_inbound_at']))
+                                                                    {{ \Illuminate\Support\Carbon::parse($connection['last_successful_inbound_at'])->timezone($business->timezone)->format('Y-m-d H:i T') }}
+                                                                @else
+                                                                    Unavailable
+                                                                @endif
+                                                            </p>
+                                                            <p>
+                                                                Last provider accepted:
+                                                                @if (!empty($connection['last_provider_accepted_at']))
+                                                                    {{ \Illuminate\Support\Carbon::parse($connection['last_provider_accepted_at'])->timezone($business->timezone)->format('Y-m-d H:i T') }}
+                                                                @else
+                                                                    Unavailable
+                                                                @endif
+                                                            </p>
+                                                            <p>
+                                                                Last delivered:
+                                                                @if (!empty($connection['last_delivered_at']))
+                                                                    {{ \Illuminate\Support\Carbon::parse($connection['last_delivered_at'])->timezone($business->timezone)->format('Y-m-d H:i T') }}
+                                                                @else
+                                                                    Unavailable
+                                                                @endif
+                                                            </p>
+                                                            <p class="text-helper">
+                                                                Failures (7d): webhook {{ (int) ($connection['recent_webhook_failures'] ?? 0) }}
+                                                                · outbound {{ (int) ($connection['recent_outbound_failures'] ?? 0) }}
+                                                            </p>
+                                                        </div>
                                                     </x-tables.table-cell>
                                                     <x-tables.table-cell class="text-right">
                                                         @if ($connection['status'] !== 'disconnected')
@@ -220,19 +353,55 @@
                 </div>
             </section>
 
-            <section aria-label="Subscription and credits">
+            <section aria-label="AI usage billing">
                 <x-ui.card>
                     <x-forms.form-section
-                        title="Subscription & AI credits"
-                        description="Usage-based billing is planned for a later phase. Shared AI provider credentials stay server-side and are never shown here."
+                        title="AI usage billing"
+                        description="{{ $billing['estimate_label'] ?? 'Hybrid monthly allowance plus estimated extra-usage charges.' }} Shared AI provider credentials stay server-side and are never shown here."
                     >
-                        @if ($billing['available'])
-                            {{-- Reserved for real package/credit records when billing tables exist. --}}
-                        @else
+                        @if (! ($billing['configured'] ?? false))
                             <x-feedback.empty-state
-                                title="Not available yet"
-                                description="{{ $billing['message'] }}"
+                                title="No billing plan assigned"
+                                description="{{ $billing['message'] ?? 'Ask FeederDigital to assign a billing plan for this business.' }}"
                             />
+                        @else
+                            @php($summary = $billing['summary'])
+                            @php($plan = $billing['plan'])
+                            <dl class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                                <div>
+                                    <dt class="text-helper">Plan</dt>
+                                    <dd class="font-medium text-foreground">{{ $plan['name'] }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">Period</dt>
+                                    <dd class="font-medium text-foreground">{{ $billing['period']['period_key'] }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">Allowance remaining</dt>
+                                    <dd class="font-medium text-foreground">
+                                        {{ number_format($summary['remaining_allowance']) }} / {{ number_format($summary['included_allowance']) }}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">Usage consumed</dt>
+                                    <dd class="font-medium text-foreground">{{ number_format($summary['total_eligible_units']) }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">Extra usage</dt>
+                                    <dd class="font-medium text-foreground">{{ number_format($summary['extra_billable_units']) }}</dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">Estimated extra charges</dt>
+                                    <dd class="font-medium text-foreground">
+                                        {{ $summary['estimated_extra_charges'] }} {{ $summary['currency'] }}
+                                    </dd>
+                                </div>
+                            </dl>
+                            <div class="mt-4">
+                                <x-ui.button href="{{ route('billing.usage') }}" variant="secondary" size="sm">
+                                    View usage history
+                                </x-ui.button>
+                            </div>
                         @endif
                     </x-forms.form-section>
                 </x-ui.card>

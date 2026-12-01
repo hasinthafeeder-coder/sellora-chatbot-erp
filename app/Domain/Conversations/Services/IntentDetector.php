@@ -3,9 +3,10 @@
 namespace App\Domain\Conversations\Services;
 
 /**
- * Detects customer intent from conversation context.
+ * Intentionally unused stub.
  *
- * Foundation stub — detection logic is intentionally not implemented yet.
+ * Live chat turns use SalesAssistantService + deterministic handover phrases in
+ * ConversationManager. Do not treat this empty class as a shipped feature.
  */
 class IntentDetector
 {

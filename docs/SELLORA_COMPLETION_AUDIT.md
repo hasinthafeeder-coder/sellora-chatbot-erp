@@ -1,11 +1,26 @@
 # SELLORA — COMPLETION AUDIT
 
-**Product:** Sellora by FeederDigital  
-**Document type:** Codebase completion audit (read-only)  
-**Audit date:** 2026-11-19 (updated 2026-11-27 for Control Center, sales engine, and conversation inbox/handover)  
-**Business rules authority:** `SELLORA_BUSINESS_RULES_V1` (do not invent competing identifiers)  
-**Status source of truth for tasks:** `docs/SELLORA_DEVELOPMENT_BACKLOG_V1.md`  
+**Product:** Sellora by FeederDigital
+**Document type:** Codebase completion audit (read-only)
+**Audit date:** 2026-11-19 (updated 2026-11-28 for manual WhatsApp Cloud API tenant connection; prior 2026-11-27 Control Center / Task 32 / staff order review updates retained)
+**Superseding local-completion evidence:** `docs/LOCAL_DEVELOPMENT_COMPLETION_REPORT_V1.md` (2026-11-28)
+**WhatsApp manual connection evidence:** `docs/chatbot/WHATSAPP_MANUAL_CONNECTION_COMPLETION_REPORT_V1.md` (2026-11-28)
+**AI sales E2E evidence:** `docs/AI_SALES_ORDER_E2E_COMPLETION_REPORT_V1.md` (2026-11-27) — prefer for chat confirmation gate, Messenger/IG adapters, and prior test counts.
+**Task 32 / LD-1 blocker audit:** `docs/SELLORA_TASK_32_LD1_BLOCKER_RESOLUTION_AUDIT_V1.md` (2026-11-27) — prefer for confirmation-path existence, decision request D-A…D-J, and post-release implementation plan.
+**Business rules authority:** `SELLORA_BUSINESS_RULES_V1` (do not invent competing identifiers)
+**Status source of truth for tasks:** `docs/SELLORA_DEVELOPMENT_BACKLOG_V1.md`
 **Sales lifecycle principles:** `docs/SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` (LD-1 – LD-17; Task 32 remains **Blocked**)
+
+**Corrections vs earlier rows in this file (do not re-open as P0):**
+
+- Catalog money float path is **fixed** (`ProductCatalogService::normalizeMoney` → `Money::of`).
+- Task 36 chat → validated `proposed` order is **Complete** (`ChatOrderProposalPipeline`), with explicit customer-confirmation + five-field gate.
+- Messenger/Instagram **text** inbound/outbound adapters exist when a `platform_connections` row is present; OAuth UI remains stubbed.
+- `OrderService` / `OrderStatus` comments aligned to locked principles + blocked Task 32 implementation.
+- `/sales` placeholder now points operators to Orders (no confirmation UI).
+- Customer chat confirmation is **not** ERP confirmation (LD-1).
+- **2026-11-27 Task 32/LD-1 audit:** no staff confirm workflow, no `confirm()` service/route/policy, no Task 32 implementation spec file, no `confirmed_at` columns; business behaviour unchanged; gate remains unresolved.
+- **2026-11-27 staff order review UI:** proposed orders display as **Pending Staff Review** (presentation only); Orders list/detail show full customer/delivery fields; Confirm sale control is **disabled** with Task 32 blocked copy; persisted status remains `proposed`; no confirmation endpoint/transition/stock mutation.
 
 ---
 
@@ -13,10 +28,15 @@
 
 | Item | Result | Classification |
 | --- | --- | --- |
-| Application / schema / business-rules changes | None performed | VERIFIED |
+| Application / schema / business-rules changes | Staff review UI only (presentation); no Task 32 schema/status/confirm; business rules identifier/version untouched | VERIFIED |
 | Workspace is a git repository | No (`.git` absent; `git rev-parse` fails) | VERIFIED |
-| Full PHPUnit suite | `composer test:with-sqlite` → **309 tests, 1655 assertions, 0 failures, 1 skipped** (re-verified after stock idempotency hardening) | VERIFIED |
-| Skipped test | `StockConcurrencyPostgresTest` (requires `RUN_POSTGRES_TESTS=1` + Postgres) | VERIFIED |
+| Full PHPUnit suite | `phpunit` (SQLite + pdo_sqlite) → **479 tests, 2546 assertions, 0 failures, 8 skipped** (2026-11-28 WhatsApp manual connection) | VERIFIED |
+| WhatsApp manual connection | `--filter="WhatsAppManualConnectionTest\|ChatbotControlCenterTest"` → **OK (29 tests, 186 assertions)**; regressions WhatsApp/Meta/Chatbot → **OK (77 tests, 2 skipped postgres)** | VERIFIED |
+| Task 32 / LD-1 focused regression | `--filter="OrderProposalValidationTest\|OrderFoundationTest\|OrderCustomerLinkTest\|ChatOrderProposalPipelineTest"` → **OK (32 tests, 205 assertions)** (2026-11-27 blocker audit) | VERIFIED |
+| Staff order review UI | `--filter="OrderStaffReviewUiTest\|OrderFoundationTest\|OrderProposalValidationTest\|OrderCustomerLinkTest\|ChatOrderProposalPipelineTest"` → **OK (38 tests, 258 assertions)** | VERIFIED |
+| Skipped tests | PostgreSQL `@group postgres` without `RUN_POSTGRES_TESTS=1` (8 skips in default CI) | VERIFIED |
+| Opt-in Postgres | `RUN_POSTGRES_TESTS=1 --group postgres` → **8 tests, 81 assertions** (2026-11-28) | VERIFIED |
+| Frontend build | Blade-only change this pass; `npm run build` **not required** (no Vite asset edits) | VERIFIED |
 | Docker / Compose runtime | Docker CLI not installed on audit machine; Compose files reviewed only | PARTIALLY VERIFIED |
 | Live Postgres concurrency / CHECK constraints | Not executed | UNVERIFIED |
 | UI click-through / live Gemini | Not executed (suite mocks Gemini) | UNVERIFIED |
@@ -79,19 +99,19 @@ Client/AI-supplied business IDs are hints only — membership is always verified
 
 ### 1.4 Persistence surface (VERIFIED)
 
-**Migrations present (app):** users/sessions/cache/jobs; products + variants; conversations + messages; orders + items; businesses + memberships; categories; stock_movements (+ legacy backfill); platform admin flag; customers; suppliers; purchases + items; expenses; order customer link / order business extensions; **chatbot_settings + platform_connections**; **business_knowledge**; **conversation inbox/handover columns + conversation_events + message.visibility**; **platform_oauth_states + platform_webhook_events + connection outbound/metadata** (2026-11-27).
+**Migrations present (app):** users/sessions/cache/jobs; products + variants; conversations + messages; orders + items; businesses + memberships; categories; stock_movements (+ legacy backfill); platform admin flag; customers; suppliers; purchases + items; expenses; order customer link / order business extensions; **chatbot_settings + platform_connections**; **business_knowledge**; **conversation inbox/handover columns + conversation_events + message.visibility**; **platform_oauth_states + platform_webhook_events + connection outbound/metadata**; **billing_plans + business_billing_plan_assignments + ai_usage_ledger_entries + ai_usage_billing_period_summaries**; **chatbot analytics query indexes** (2026-11-27).
 
-**Not present:** fulfilment batches, delivery/COD workflow tables, payments, discounts/taxes, returns, billing/subscriptions (tables), roles/permissions tables, channel webhook processors / OAuth callbacks, API tokens.
+**Not present:** fulfilment batches, delivery/COD workflow tables, payments/gateways, discounts/taxes, returns, prepaid credit packs / subscription lifecycle automation, roles/permissions tables, API tokens.
 
 ### 1.5 HTTP surface (VERIFIED)
 
 | Surface | What exists |
 | --- | --- |
-| Workspace (session) | Catalog, inventory, orders (index/create/store/show), customers, suppliers, purchases (+ receive), expenses, settings, **conversation inbox** (`/conversations`), AI proof chat (`/conversations/proof`), **Chatbot Control Center** (`/chatbot`), **Business knowledge** (`/chatbot/knowledge`), business create/switch, dashboard |
+| Workspace (session) | Catalog, inventory, orders (index/create/store/show), customers, suppliers, purchases (+ receive), expenses, settings, **conversation inbox** (`/conversations`), AI proof chat (`/conversations/proof`), **Chatbot Control Center** (`/chatbot`), **Chatbot operations analytics** (`/chatbot/analytics`), **Business knowledge** (`/chatbot/knowledge`), **AI usage estimates** (`/billing/usage`), business create/switch, dashboard |
 | Placeholders | `GET /sales`, `GET /reports` → `PlaceholderController` |
 | Chat JSON | `POST/GET /api/chat/*` on **web** middleware (auth + `business.context` + `throttle:chat`) |
 | Public API | `GET /api/health` only |
-| Admin | Platform-admin landing + business directory activate/deactivate |
+| Admin | Platform-admin landing + business directory + **platform chatbot analytics** (`/admin/analytics`) + **billing plans / assignments / usage ledger**; shell aligned to tenant design tokens (`x-layout.admin*` + shared UI components); reconciliation via Artisan only |
 | Deletes | No DELETE routes; soft-deactivate via `is_active` / `is_available` |
 
 ### 1.6 Chatbot architecture as implemented (VERIFIED)
@@ -102,14 +122,15 @@ Conversations Blade (Alpine salesProofChat)
   → ConversationManager::handleCustomerMessage
   → SalesAssistantService (sales_agent_tenant_v1 + SalesContextService)
   → GeminiProvider::generate()
-  → persist assistant Message (+ attribution metadata; no fabricated usage/credits)
+  → persist assistant Message (+ attribution metadata)
+  → AiUsageBillingService::recordSuccessfulAiReply (idempotent; estimates only; no payment)
 ```
 
-**Sales engine foundation (VERIFIED):** `BusinessKnowledge` + UI; `SalesContextService`; `SalesAssistantService`; `CreateProposedOrderAction` (no stock deduction).  
-**Inbox / handover foundation (VERIFIED):** tenant inbox + show; statuses `ai_handling|needs_human|assigned|resolved`; `HumanHandoverService` with locking; AI reply suppression; internal notes (`visibility=internal`); agent replies marked not delivered externally; `conversation_events` audit log; Control Center counts link to filtered inbox.  
-**Not wired into chat turns:** structured extraction → `CreateProposedOrderAction` (Task 36 still Partial).  
-**Stubs only:** `IntentDetector`, `ResponseGenerator`.  
-**Channel foundation (partial):** Meta WhatsApp OAuth + webhook ingest + **text E2E outbound** (`docs/integrations/META_PLATFORM_INTEGRATION_NOTES_V1.md`); Messenger/Instagram OAuth stubs; media transcription not implemented.
+**Sales engine foundation (VERIFIED):** `BusinessKnowledge` + UI; `SalesContextService`; `SalesAssistantService`; `CreateProposedOrderAction` (no stock deduction).
+**Inbox / handover foundation (VERIFIED):** tenant inbox + show; statuses `ai_handling|needs_human|assigned|resolved`; `HumanHandoverService` with locking; AI reply suppression; internal notes (`visibility=internal`); agent replies marked not delivered externally; `conversation_events` audit log; Control Center counts link to filtered inbox.
+**Chat → proposed (Task 36):** `ChatOrderProposalPipeline` wires extraction → confirmation/detail gate → validation → `CreateProposedOrderAction` (`proposed` only; stock unchanged).
+**Stubs only:** `IntentDetector`, `ResponseGenerator`.
+**Channel foundation:** Meta WhatsApp OAuth + webhook ingest + text E2E; Messenger/Instagram Page Messaging text adapters when a connection exists (OAuth UI stubbed); media transcription not implemented. See `docs/AI_SALES_ORDER_E2E_COMPLETION_REPORT_V1.md`.
 
 ### 1.7 Independence (VERIFIED)
 
@@ -141,13 +162,15 @@ Status meanings: **Complete** / **Partial** / **Missing** / **Broken** (plus evi
 | Draft orders (server pricing, snapshots, idempotency) | Complete | VERIFIED | `OrderService::createDraft`, OrderFoundationTest |
 | Customer link on draft orders | Complete | VERIFIED | Task 28, OrderCustomerLinkTest |
 | Order proposal validation + `createProposed` | Complete (domain) | VERIFIED | Task 29, OrderProposalValidationTest |
+| Tenant staff review of proposed/chatbot orders | Complete (presentation) | VERIFIED | Orders list/show: **Pending Staff Review** label; full customer/delivery fields; disabled Confirm sale (Task 32); `OrderStaffReviewUiTest` |
 | Expenses domain | Complete | VERIFIED | Task 30, ExpenseTenantIsolationTest |
 | Grounded staff chat (Gemini mocked in CI) | Complete (proof scope) | VERIFIED | ConversationManager, Chat/* tests, Unit AI tests |
 | Tenant Chatbot Control Center foundation | Complete (foundation) | VERIFIED | `/chatbot` UI; `chatbot_settings`; `platform_connections`; IntegrationRegistry; ChatbotControlCenterTest (13); ChatbotControlCenterPostgresTest (opt-in) |
+| Chatbot operations & analytics dashboards | Complete (foundation) | VERIFIED | `/chatbot/analytics` + `/admin/analytics`; Tenant/Platform analytics services; metric definitions in `docs/SELLORA_CHATBOT_OPERATIONS_ANALYTICS_V1.md`; ChatbotAnalyticsTest; ChatbotAnalyticsPostgresTest (opt-in) |
 | Tenant business knowledge + sales context engine | Complete (foundation) | VERIFIED | `business_knowledge`; `/chatbot/knowledge`; SalesContextService; SalesAssistantService; CreateProposedOrderAction; BusinessKnowledgeTest; SalesContextAndAssistantTest; BusinessKnowledgePostgresTest (opt-in) |
 | Conversation inbox + human handover | Complete (foundation) | VERIFIED | `/conversations` inbox/show; HumanHandoverService; AI suppression; ConversationInboxHandoverTest; ConversationHandoverPostgresTest (opt-in) |
-| Official Meta / WhatsApp connection foundation | Complete (foundation) | VERIFIED | OAuth state; encrypted credentials; WhatsApp Cloud provider; webhook verify+signature+durable inbox; async job; MetaPlatformIntegrationTest; notes dated 2026-11-27 |
-| WhatsApp Cloud API end-to-end messaging | Complete (foundation) | VERIFIED | Inbound text → AI (when allowed) → outbound Cloud API; delivery statuses; service window/template gate; WhatsAppMessagingTest; agent replies use same dispatcher |
+| Official Meta / WhatsApp connection foundation | Complete (foundation) | VERIFIED | Manual tenant connect (WABA/phone/token) + optional OAuth; encrypted credentials; WhatsApp Cloud provider; webhook verify+signature+durable inbox; async job; WhatsAppManualConnectionTest + MetaPlatformIntegrationTest; notes dated 2026-11-28 |
+| WhatsApp Cloud API end-to-end messaging | Complete (foundation) | VERIFIED | Inbound text → AI (when allowed) → outbound Cloud API; delivery statuses; service window/template gate; WhatsAppMessagingTest; agent replies use same dispatcher; queued jobs re-check connection before send |
 | Sales lifecycle **principles** lock (LD-1 – LD-17) | Complete (docs only) | VERIFIED | Task 31, `SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` |
 
 ### 2.2 Partially completed
@@ -159,15 +182,15 @@ Status meanings: **Complete** / **Partial** / **Missing** / **Broken** (plus evi
 | Phase G — AI sales assistant | Partial | VERIFIED | Tenant knowledge + sales context + inbox/handover foundation; Task 36 Partial; Tasks 37–38 product locks still open for fuller handover policy |
 | Variant lifecycle | Partial | VERIFIED | Optional initial variant at product create; later edits only; no rich variant UX |
 | Business settings | Partial | VERIFIED | Name editable; currency/timezone not editable via UI |
-| Chat → validated proposed order | Partial | VERIFIED | Validator/`createProposed` exist; no production caller from chat |
+| Chat → validated proposed order | Complete | VERIFIED | `ChatOrderProposalPipeline` + confirmation/5-field gate + ChatOrderProposalPipelineTest; proposed only |
 | Postgres stock concurrency | Partial | PARTIALLY VERIFIED | Code uses `lockForUpdate`; Postgres test skipped in default CI |
-| Catalog money normalization | Partial / risk | VERIFIED | `ProductCatalogService::normalizeMoney` uses `round((float)…)` |
+| Catalog money normalization | Complete | VERIFIED | `ProductCatalogService::normalizeMoney` → `Money::of` (BigDecimal HalfUp); see CatalogTenantIsolationTest |
 
 ### 2.3 Missing (by design or not started)
 
 | Feature | Status | Classification | Evidence |
 | --- | --- | --- | --- |
-| Order confirmation / freeze / `confirmed_at` | Missing — **Task 32 Blocked** | VERIFIED | `OrderStatus` = draft/proposed only; no confirm routes/policy methods |
+| Order confirmation / freeze / `confirmed_at` | Missing — **Task 32 Blocked** | VERIFIED | `OrderStatus` = draft/proposed only; no confirm routes/policy methods; UI shows disabled Confirm sale + Task 32 copy only |
 | Fulfilment batches + atomic issue at pick | Missing — **Task 32 Blocked** | VERIFIED | No migrations/services; `issue()` not order-linked |
 | Delivery / COD / failed-delivery workflows | Missing — **Task 32 Blocked** | VERIFIED | No schema or services |
 | Order amendment / cancellation / edit draft | Missing | VERIFIED | Create + show only; no update/cancel |
@@ -175,9 +198,9 @@ Status meanings: **Complete** / **Partial** / **Missing** / **Broken** (plus evi
 | Reports | Missing — Task 35 | VERIFIED | PlaceholderController |
 | COGS / profit engine | Missing — Tasks 33–34 Blocked | VERIFIED | Backlog |
 | Human handover operations | Partial — foundation implemented; Tasks 37–38 decision gates remain for full product lock | VERIFIED | HumanHandoverService + inbox; notifications/external delivery still absent |
-| Messenger/Instagram OAuth + WhatsApp media transcription | Missing / partial | VERIFIED | WhatsApp text E2E present; Messenger/IG OAuth stubbed; media inbound recorded as unsupported/pending |
+| Messenger/Instagram OAuth + WhatsApp media transcription | Partial | VERIFIED | Page Messaging text adapters when connection exists (`MetaPageMessagingTest`); OAuth UI stubbed; media inbound unsupported/pending |
 | Roles / permission matrix | Missing | VERIFIED | `business_memberships.role` stored, unused; Chatbot Control Center follows active-member convention |
-| Billing / subscriptions | Missing | PARTIALLY VERIFIED | Draft `SELLORA_BILLING_ARCHITECTURE_V1.md` only; Control Center shows honest “Not available yet” (no fake credits) |
+| Billing / subscriptions | Partial — hybrid AI usage foundation | VERIFIED | Plans, assignments, immutable ledger, period summaries, Super Admin + tenant estimate UI; no payment gateway; billable unit pending approval (`docs/SELLORA_HYBRID_AI_USAGE_BILLING_V1.md`) |
 | Token/public REST API for external portals | Missing | VERIFIED | `/api/health` only; chat is session-auth |
 | OpenAPI / Scribe API docs | Missing | VERIFIED | Not in `composer.json` |
 | Queue jobs / scheduled commands | Partial | VERIFIED | `ProcessPlatformWebhookEvent` present; no scheduler; workers required for async webhook processing |
@@ -187,14 +210,14 @@ Status meanings: **Complete** / **Partial** / **Missing** / **Broken** (plus evi
 
 | Issue | Severity | Classification | Evidence |
 | --- | --- | --- | --- |
-| Float money path on catalog prices | High (correctness) | VERIFIED | `ProductCatalogService::normalizeMoney` → `round((float) $value, 2)` |
+| Float money path on catalog prices | Resolved | VERIFIED | Now `Money::of`; historical audit row retained for traceability |
 | Stock idempotency matches key only (ignores variant/type/qty on replay) | Medium (integrity) — **addressed** | VERIFIED (code + tests) | `StockMovementService::assertIdempotentReplayMatches` rejects mismatched variant/type/`quantity_delta`; identical replay unchanged; tenant-scoped key reuse allowed |
 | Possible aborted-transaction follow-up after unique violation on Postgres | Medium — **mitigated for stock path** | PARTIALLY VERIFIED | Stock path catches `UniqueConstraintViolationException` **outside** the transaction then re-queries + mismatch-asserts; live Postgres concurrency still UNVERIFIED |
 | Cross-tenant 403 (existence leak) vs 404 | Low–Medium | VERIFIED | Unscoped route binding + policy deny |
 | Global unique `product_variants.sku` | Medium (tenant isolation) | VERIFIED | Migration `2026_09_13_000001` (product SKU later scoped; variant SKU not) |
 | Cascade FKs on business/product delete | Medium if misused | VERIFIED | Migrations; no app delete path found |
 | Unused AI badge copy implies customer confirmation | Low | VERIFIED | `ai-transaction-state-badge.blade.php` (unused); conflicts with LD-1 |
-| `OrderService` class doc still says stock timing “unlocked §32” | Low (doc drift) | VERIFIED | Comment vs Task 31 principle lock (implementation still blocked) |
+| `OrderService` / `OrderStatus` “unlocked §32” wording | Resolved | VERIFIED | Comments updated: principles locked; Task 32 implementation blocked |
 | Empty handover/intent/response classes look like features | Low (misleading) | VERIFIED | Stub class files |
 
 No failing automated tests were observed in the default SQLite suite.
@@ -203,8 +226,8 @@ No failing automated tests were observed in the default SQLite suite.
 
 ## 3. Task tracking snapshot
 
-**Latest completed implementation tasks (backlog):** Tasks 25–31 and baseline B1–B12 (Task 31 = documentation/policy lock only).  
-**Latest completed numbered task:** Task 31 (Complete).  
+**Latest completed implementation tasks (backlog):** Tasks 25–31 and baseline B1–B12 (Task 31 = documentation/policy lock only).
+**Latest completed numbered task:** Task 31 (Complete).
 **Next blocked critical path:** Task 32 (Blocked — needs implementation specification + explicit release).
 
 | Task | Status | Classification |
@@ -220,13 +243,26 @@ No failing automated tests were observed in the default SQLite suite.
 | 33 COGS decision gate | Blocked | VERIFIED |
 | 34 Profit calculations | Blocked | VERIFIED |
 | 35 Reports | Not implemented | VERIFIED |
-| 36 AI order proposal pipeline | **Partial** | VERIFIED |
+| 36 AI order proposal pipeline | **Complete** (proposed only) | VERIFIED |
 | 37 Handover decision gate | Blocked | VERIFIED |
 | 38 Handover operations | Blocked | VERIFIED |
 | 39 Sri Lanka production readiness | Not implemented | VERIFIED |
 | 40 Malaysia readiness | Not implemented | VERIFIED |
 
 **Code check:** No confirmation/fulfilment/delivery/COD implementation was found. Task 32 has not been bypassed. (VERIFIED)
+
+**2026-11-27 Task 32 / LD-1 blocker resolution audit (VERIFIED):**
+
+| Question | Finding |
+| --- | --- |
+| Meaning of LD-1 | Only authorized authenticated business member may confirm; AI/customers cannot |
+| Meaning of Task 32 | Confirm + fulfilment issue implementation; blocked until §5 spec exists **and** explicit release |
+| Staff confirmation workflow | **Absent** — no service/route/policy/UI/`confirmed_at` |
+| Action proposed→confirmed | **None** |
+| Customer confirm → ERP sale | **Forbidden** (LD-1) |
+| Spec file present | **No** `SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1` (or equivalent) |
+| Behaviour changed this audit | **No** — decision request + plan only (`docs/SELLORA_TASK_32_LD1_BLOCKER_RESOLUTION_AUDIT_V1.md`) |
+| Remaining decision | Product owner must approve D-A…D-J (status names, transitions, confirm failure/idempotency, editability, partial qty, money allocation, issue workflow, `/sales` IA, confirm auth vs roles) then release Task 32 |
 
 ---
 
@@ -237,9 +273,9 @@ Priority reflects shortest safe path to a usable ERP + chatbot **without** viola
 | Priority | Work item | Depends on | Notes |
 | --- | --- | --- | --- |
 | P0 | Author + approve **Task 32 implementation specification**, then explicitly release Task 32 | Task 31 (done) | Required before confirmation/fulfilment code |
-| P0 | Fix catalog float money (`Money::of` / BigDecimal) | None | Correctness; unblocks trustworthy pricing |
+| P0 | Fix catalog float money (`Money::of` / BigDecimal) | None | **Done** |
 | P1 | Harden stock idempotency semantics (reject mismatched replay) | None | **Done** — mismatched replay rejected; needed before Task 32 reuse of `issue()` |
-| P1 | **Task 36** — wire chat → extraction → validator → `createProposed` only | Task 29 (done) | Does **not** confirm sales; safe while 32 blocked |
+| P1 | **Task 36** — wire chat → extraction → validator → `createProposed` only | Task 29 (done) | **Done** — proposed only; stock unchanged |
 | P2 | Decide `/sales` IA (fold into Orders vs real module) | Task 32 spec | Avoid hollow placeholder post-sales |
 | P2 | Task 32 implementation (confirm freeze; fulfilment issue deducts stock) | Spec + release; B10; B12 | Confirmation ≠ stock deduction |
 | P3 | Task 33 lock → Task 34 profit | 32 + 33 | |
@@ -274,28 +310,28 @@ Priority reflects shortest safe path to a usable ERP + chatbot **without** viola
 
 Safe sequence that preserves existing functionality and respects Task 32 block:
 
-1. **Stabilize money + inventory primitives**  
+1. **Stabilize money + inventory primitives**
    Replace float `normalizeMoney`; ~~tighten idempotency mismatch rejection~~ (**done**); optionally add Postgres CI job for concurrency test.
 
-2. **Complete chatbot proposal path (Task 36)**  
+2. **Complete chatbot proposal path (Task 36)**
    Structured extraction → `OrderProposalValidator` → `OrderService::createProposed` only. Update prompts so the model may propose (still never confirm). Keep Gemini mocked in CI. No stock mutation.
 
-3. **Product-owner: Task 32 specification + release**  
+3. **Product-owner: Task 32 specification + release**
    Cover §5 of the sales lifecycle addendum (status names, transitions, partial quantities, money allocation, workflows). Do **not** start confirmation/fulfilment code before this.
 
-4. **Implement Task 32 per locked principles**  
-   - Confirm: validate + freeze + `confirmed_at` / `confirmed_by_user_id`; **no stock, no payment**.  
-   - Fulfilment: pick/issue to batch via `StockMovementService::issue` atomically; re-check stock; idempotent retries.  
-   - Keep order / fulfilment / delivery / payment states and money amounts distinct (LD-8 – LD-11).  
+4. **Implement Task 32 per locked principles**
+   - Confirm: validate + freeze + `confirmed_at` / `confirmed_by_user_id`; **no stock, no payment**.
+   - Fulfilment: pick/issue to batch via `StockMovementService::issue` atomically; re-check stock; idempotent retries.
+   - Keep order / fulfilment / delivery / payment states and money amounts distinct (LD-8 – LD-11).
    - Replace or fold `/sales` placeholder with documented IA.
 
-5. **Unlock profit/reports/handover as decisions land**  
+5. **Unlock profit/reports/handover as decisions land**
    Task 33→34; Task 35; Task 37→38.
 
-6. **External API for Feeder Reseller Portal (future)**  
+6. **External API for Feeder Reseller Portal (future)**
    After tenant ERP workflows are stable, add authenticated machine API (see §7) without coupling to Feeder ERP internals (AD-007).
 
-7. **Production readiness (Task 39)**  
+7. **Production readiness (Task 39)**
    Secrets/runbooks, Postgres verification, seed hygiene, launch checklist.
 
 **Do not:** mark Task 32 complete; invent roles/COGS/discounts/taxes; connect Feeder ERP; expose Gemini keys to Vite.
@@ -335,13 +371,19 @@ Until Task 32 is specified, portal APIs must not invent confirmation/fulfilment 
 composer test:with-sqlite
 ```
 
-**Result (2026-11-19):** 288 tests, 1542 assertions, 0 failures, 1 skipped.  
-**Re-verified (2026-11-27, after inbox/handover foundation):** 343 tests, 1858 assertions, 0 failures, 4 skipped (Postgres opt-in gates).  
-**Inbox/handover targeted:** ConversationInboxHandoverTest + chat/control-center suite → OK (57 tests, 322 assertions).  
-**PostgreSQL (opt-in, isolated):**  
-- `ChatbotControlCenterPostgresTest` → OK  
-- `BusinessKnowledgePostgresTest` → OK  
-- `ConversationHandoverPostgresTest` → OK (assignment/resume transitions on `sellora_testing`; **no multi-worker concurrency stress run in this pass**)  
+**Result (2026-11-19):** 288 tests, 1542 assertions, 0 failures, 1 skipped.
+**Re-verified (2026-11-27, after inbox/handover foundation):** 343 tests, 1858 assertions, 0 failures, 4 skipped (Postgres opt-in gates).
+**Inbox/handover targeted:** ConversationInboxHandoverTest + chat/control-center suite → OK (57 tests, 322 assertions).
+**Chatbot analytics (2026-11-27):**
+- `composer test:with-sqlite -- --filter=ChatbotAnalyticsTest` → OK (17 tests, 67 assertions)
+- `ChatbotControlCenterTest` → OK (13 tests, 82 assertions)
+- `ConversationInboxHandoverTest` → OK (8 tests, 51 assertions)
+- PostgreSQL opt-in: `RUN_POSTGRES_TESTS=1 vendor/bin/phpunit --filter=ChatbotAnalyticsPostgresTest` → OK (1 test, 12 assertions on `sellora_testing`)
+**PostgreSQL (opt-in, isolated):**
+- `ChatbotControlCenterPostgresTest` → OK
+- `BusinessKnowledgePostgresTest` → OK
+- `ConversationHandoverPostgresTest` → OK (assignment/resume transitions on `sellora_testing`; **no multi-worker concurrency stress run in this pass**)
+- `ChatbotAnalyticsPostgresTest` → OK
 **Note:** Plain `php artisan test` / `composer test` fails here unless SQLite extensions are enabled (`pdo_sqlite`, `sqlite3` not loaded by default in local `php -m`).
 
 ### 8.2 After money / inventory hardening
@@ -406,7 +448,7 @@ Use one prompt per PR-sized change. Each should run the listed verification befo
 > Change `StockMovementService` so replaying an idempotency key with a different variant, type, or quantity fails loudly instead of returning the prior movement. Add Feature tests. Do not implement fulfilment. Run Inventory + Purchases filters.
 
 ### Prompt C — Postgres idempotency / concurrency gate — **partial (stock path)**
-> Fix unique-violation handling so Postgres aborted transactions cannot leave follow-up queries failing. Enable documented `RUN_POSTGRES_TESTS=1` path in Compose. No Task 32 features.  
+> Fix unique-violation handling so Postgres aborted transactions cannot leave follow-up queries failing. Enable documented `RUN_POSTGRES_TESTS=1` path in Compose. No Task 32 features.
 > **Stock progress:** `StockMovementService` unique-violation catch is outside the transaction. Remaining: OrderService parity + actually run `StockConcurrencyPostgresTest` under Postgres.
 
 ### Prompt D — Task 36 extraction wiring (proposed only)
@@ -450,12 +492,10 @@ Use one prompt per PR-sized change. Each should run the listed verification befo
 
 ## 11. Concise project-state summary
 
-Sellora is a **working tenant-secure Laravel ERP foundation** with catalog, inventory, suppliers/purchases, customers, draft/`proposed` orders, expenses, platform admin, a **Gemini sales assistant** grounded by tenant knowledge, a **Chatbot Control Center**, a **conversation inbox with AI↔human handover**, and **WhatsApp Cloud API text messaging** (OAuth + durable webhook ingest + outbound delivery statuses). Full suite **361** tests green on Postgres (`sellora_testing`, excluding `@group postgres`); opt-in `@group postgres` **4/4** green. Default CI still targets SQLite when `pdo_sqlite` is available.
+Sellora is a **working tenant-secure Laravel ERP foundation** with catalog, inventory, suppliers/purchases, customers, draft/`proposed` orders, expenses, platform admin, a **Gemini sales assistant** grounded by tenant knowledge, a **Chatbot Control Center**, **chatbot operations analytics** (tenant + Super Admin), a **conversation inbox with AI↔human handover**, **WhatsApp Cloud API text messaging** (manual tenant connection + optional OAuth + durable webhook ingest + outbound delivery statuses), and a **hybrid AI usage billing foundation** (monthly allowance + estimated extra charges; no payment collection). Default CI still targets SQLite when `pdo_sqlite` is available; opt-in `@group postgres` covers concurrency including billing and analytics.
 
-It is **not** a complete ERP or complete omnichannel chatbot: Task 32 confirmation/fulfilment/delivery/COD remains blocked; proposed orders are not auto-created from chat (Task 36 Partial); Messenger/Instagram OAuth and media transcription remain absent; roles matrix, billing tables, and Feeder Reseller Portal API remain absent.
+It is **not** a complete ERP or complete omnichannel chatbot: Task 32 confirmation/fulfilment/delivery/COD remains blocked; WhatsApp Embedded Signup is not implemented; Messenger/Instagram OAuth UI and media transcription remain incomplete; roles matrix, payment gateway/invoices, and Feeder Reseller Portal API remain absent. Task 36 proposed-order wiring (with customer confirmation gate) is complete to `proposed` only. Staff can **review** proposed chatbot orders in Orders UI as Pending Staff Review; they still cannot confirm them. Live Meta E2E was **NOT RUN** in the 2026-11-28 manual-connection pass.
 
-**Highest-priority next implementation task (code):** **catalog float-money fix** (Prompt A / P0) for trustworthy pricing, then **Task 36 — finish the AI order proposal pipeline** (chat → validated `proposed` order only).
+**Highest-priority next product task (blocks ERP sales completion):** **Author and release the Task 32 implementation specification** — do not implement confirmation or fulfilment until that exists. Decision request D-A…D-J and post-release slices A–C: `docs/SELLORA_TASK_32_LD1_BLOCKER_RESOLUTION_AUDIT_V1.md`. Also see `docs/AI_SALES_ORDER_E2E_COMPLETION_REPORT_V1.md` and `docs/LOCAL_DEVELOPMENT_COMPLETION_REPORT_V1.md`.
 
-**Highest-priority next product task (blocks ERP sales completion):** **Author and release the Task 32 implementation specification** — do not implement confirmation or fulfilment until that exists.
-
-This audit does **not** claim the project is complete.
+This audit does **not** claim the project is complete or production-ready. Task 32 / LD-1 remains unresolved; ERP confirmation is not complete.

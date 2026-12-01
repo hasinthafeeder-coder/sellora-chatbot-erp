@@ -2,16 +2,22 @@
 
 namespace App\Providers;
 
+use App\Domain\AI\Contracts\AiGatewayInterface;
 use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Providers\GeminiProvider;
+use App\Domain\AI\Services\AiGateway;
+use App\Domain\Billing\Models\BillingPlan;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Chatbot\Models\BusinessFaq;
+use App\Domain\Chatbot\Models\BusinessFaqPendingQuestion;
 use App\Domain\Chatbot\Models\BusinessKnowledge;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Customers\Models\Customer;
 use App\Domain\Expenses\Models\Expense;
+use App\Domain\Integrations\Feeder\Models\FeederConnection;
 use App\Domain\Inventory\Models\StockMovement;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Products\Models\Category;
@@ -19,6 +25,8 @@ use App\Domain\Products\Models\Product;
 use App\Domain\Purchases\Models\Purchase;
 use App\Domain\Suppliers\Models\Supplier;
 use App\Http\View\Composers\WorkspaceComposer;
+use App\Policies\BillingPlanPolicy;
+use App\Policies\BusinessFaqPolicy;
 use App\Policies\BusinessKnowledgePolicy;
 use App\Policies\BusinessPolicy;
 use App\Policies\CategoryPolicy;
@@ -26,6 +34,7 @@ use App\Policies\ChatbotSettingPolicy;
 use App\Policies\ConversationPolicy;
 use App\Policies\CustomerPolicy;
 use App\Policies\ExpensePolicy;
+use App\Policies\FeederConnectionPolicy;
 use App\Policies\OrderPolicy;
 use App\Policies\PlatformConnectionPolicy;
 use App\Policies\ProductPolicy;
@@ -60,6 +69,8 @@ class AppServiceProvider extends ServiceProvider
                 ),
             };
         });
+
+        $this->app->singleton(AiGatewayInterface::class, AiGateway::class);
     }
 
     /**
@@ -69,10 +80,13 @@ class AppServiceProvider extends ServiceProvider
     {
         JsonResource::withoutWrapping();
 
+        Gate::policy(BillingPlan::class, BillingPlanPolicy::class);
         Gate::policy(Business::class, BusinessPolicy::class);
         Gate::policy(Conversation::class, ConversationPolicy::class);
         Gate::policy(ChatbotSetting::class, ChatbotSettingPolicy::class);
         Gate::policy(BusinessKnowledge::class, BusinessKnowledgePolicy::class);
+        Gate::policy(BusinessFaq::class, BusinessFaqPolicy::class);
+        Gate::policy(BusinessFaqPendingQuestion::class, BusinessFaqPolicy::class);
         Gate::policy(PlatformConnection::class, PlatformConnectionPolicy::class);
         Gate::policy(Product::class, ProductPolicy::class);
         Gate::policy(Category::class, CategoryPolicy::class);
@@ -80,6 +94,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Supplier::class, SupplierPolicy::class);
         Gate::policy(Purchase::class, PurchasePolicy::class);
         Gate::policy(Expense::class, ExpensePolicy::class);
+        Gate::policy(FeederConnection::class, FeederConnectionPolicy::class);
         Gate::policy(StockMovement::class, StockMovementPolicy::class);
         Gate::policy(Order::class, OrderPolicy::class);
 

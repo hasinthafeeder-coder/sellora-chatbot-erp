@@ -1,0 +1,47 @@
+# Copy to a path outside the web tree on the VPS, e.g.:
+#   /home/sellora/deploy/deploy.conf
+# Or keep next to the app as:
+#   /home/sellora/app/scripts/deploy/deploy.conf
+# (deploy.conf is gitignored via pattern below only when named deploy.conf in this dir —
+#  prefer /home/sellora/deploy/deploy.conf so local edits never risk being committed.)
+#
+# This file must NOT contain database passwords, API keys, or private keys.
+# Those stay in /home/sellora/app/.env and CI repository secrets.
+
+# Absolute Laravel application root on the VPS (must match Virtualmin app path).
+SELLORA_APP_PATH=/home/sellora/app
+
+# Linux user that owns the app and runs deploy commands (never root).
+SELLORA_DEPLOY_USER=sellora
+
+# Git branch that is allowed to deploy to production.
+SELLORA_DEPLOY_BRANCH=main
+
+# Optional: Git remote name used on the VPS working tree.
+SELLORA_GIT_REMOTE=origin
+
+# Directory for PostgreSQL backups (must be outside public/).
+SELLORA_DB_BACKUP_DIR=/home/sellora/backups/postgresql
+
+# Keep this many compressed pg_dump archives (oldest removed after a successful backup).
+SELLORA_DB_BACKUP_KEEP=10
+
+# Health checks (relative to APP_URL from .env unless overridden).
+SELLORA_HEALTH_PATH=/up
+SELLORA_API_HEALTH_PATH=/api/health
+
+# Optional absolute health URLs. Leave empty to derive from APP_URL in .env.
+SELLORA_HEALTH_URL=
+SELLORA_API_HEALTH_URL=
+
+# Set to 1 to run `npm ci && npm run build` on the VPS when public/build is missing.
+# Prefer building assets in CI and syncing public/build (see GitHub Actions workflow).
+SELLORA_BUILD_ASSETS_ON_SERVER=0
+
+# Optional PHP-FPM systemd unit to reload after deploy (leave empty to skip).
+# Discover with: systemctl list-units 'php*fpm*' --type=service
+# Example Virtualmin/Ubuntu: php8.3-fpm
+SELLORA_PHP_FPM_SERVICE=
+
+# Optional: require this file to exist before allowing non-dry-run deploys.
+SELLORA_DEPLOY_READY_FLAG=/home/sellora/deploy/READY

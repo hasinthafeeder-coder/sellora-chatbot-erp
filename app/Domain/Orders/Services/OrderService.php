@@ -22,9 +22,10 @@ use Illuminate\Support\Facades\DB;
  * Business-scoped sales order foundation.
  *
  * Controllers and AI must not persist orders or invent prices/totals.
- * Draft / proposed creation does not mutate inventory — stock timing for
- * confirmed sales is unlocked (SELLORA_BUSINESS_RULES_V1 §32) and is not
- * implemented here.
+ * Draft / proposed creation does not mutate inventory.
+ * Confirmation validates/freezes an order and does not deduct stock; stock is
+ * deducted at fulfilment issue (SELLORA_SALES_LIFECYCLE_DECISIONS_V1 LD-2/LD-6).
+ * Task 32 implementation remains blocked until its specification is released.
  */
 class OrderService
 {
@@ -116,7 +117,7 @@ class OrderService
      * Validate an untrusted proposal and, when valid, persist a `proposed` order.
      *
      * Invalid proposals are not persisted. A valid proposed order is never a
-     * confirmed sale — confirmation / stock issue remain unlocked (§32).
+     * confirmed sale — Task 32 confirmation / fulfilment issue remain blocked.
      *
      * @param  array<string, mixed>  $proposal
      * @param  array{user?: ?User}  $meta
@@ -238,7 +239,9 @@ class OrderService
                     'status' => $status->value,
                     'customer_name' => $customerName,
                     'customer_phone' => $customerPhone,
+                    'customer_phone_secondary' => $this->nullableString($input['customer_phone_secondary'] ?? null),
                     'delivery_address' => $this->nullableString($input['delivery_address'] ?? null),
+                    'postal_code' => $this->nullableString($input['postal_code'] ?? null),
                     'payment_method' => $this->nullableString($input['payment_method'] ?? null),
                     'subtotal' => $lines['subtotal'],
                     'total' => $lines['total'],

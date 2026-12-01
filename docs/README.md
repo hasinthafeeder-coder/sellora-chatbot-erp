@@ -47,16 +47,17 @@ Sellora has two login surfaces on the same session guard:
 php artisan migrate
 php artisan db:seed --class=DevWorkspaceSeeder
 php artisan db:seed --class=DevPlatformAdminSeeder
+php artisan sellora:seed-demo-catalog --business=test-catalog-business
 ```
 
-Production / explicit Super Admin provisioning (no default password):
+Production / explicit provisioning (no default passwords; see [LOCAL_AUTH_SETUP.md](LOCAL_AUTH_SETUP.md) §5 for VPS paths):
 
 ```bash
 php artisan sellora:create-platform-admin your@email.com
+php artisan sellora:create-demo-workspace your-owner@email.com --with-demo-catalog --confirm-demo-seed
 ```
 
-Full steps: [LOCAL_AUTH_SETUP.md](LOCAL_AUTH_SETUP.md)
-
+Demo catalog alone (25 fictional `DEMO-*` products) still accepts an explicit `--business=` selector via `sellora:seed-demo-catalog`. Full auth steps: [LOCAL_AUTH_SETUP.md](LOCAL_AUTH_SETUP.md).
 ## Start the chatbot (local)
 
 1. Copy and configure env:
@@ -95,6 +96,8 @@ black colour eka thiyenawada?
 API health: [http://127.0.0.1:8000/api/health](http://127.0.0.1:8000/api/health)
 
 Manual Gemini checklist: [chatbot/MANUAL_GEMINI_TEST.md](chatbot/MANUAL_GEMINI_TEST.md)
+Chatbot ops runbook: [chatbot/CHATBOT_OPERATIONS_RUNBOOK_V1.md](chatbot/CHATBOT_OPERATIONS_RUNBOOK_V1.md)
+Chatbot manual E2E checklist: [chatbot/CHATBOT_MANUAL_E2E_CHECKLIST_V1.md](chatbot/CHATBOT_MANUAL_E2E_CHECKLIST_V1.md)
 
 ## Docker (optional)
 
@@ -142,14 +145,25 @@ php artisan test
 - [docs/SELLORA_DEVELOPMENT_ROADMAP_V1.md](SELLORA_DEVELOPMENT_ROADMAP_V1.md) — **LOCKED** development roadmap (phases)
 - [docs/SELLORA_DEVELOPMENT_BACKLOG_V1.md](SELLORA_DEVELOPMENT_BACKLOG_V1.md) — active development backlog (tasks + status)
 - [docs/SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md](SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md) — Task 31 sales lifecycle addendum (**LOCKED** at business-principle level; implementation details deferred to the Task 32 specification)
-- [docs/SELLORA_BILLING_ARCHITECTURE_V1.md](SELLORA_BILLING_ARCHITECTURE_V1.md) — **DRAFT** subscription / AI credits / payments (implementation gated)
+- [docs/SELLORA_BILLING_ARCHITECTURE_V1.md](SELLORA_BILLING_ARCHITECTURE_V1.md) — **DRAFT** subscription / prepaid AI credits / payments (broader lifecycle; gated)
+- [docs/SELLORA_HYBRID_AI_USAGE_BILLING_V1.md](SELLORA_HYBRID_AI_USAGE_BILLING_V1.md) — hybrid monthly allowance + extra usage foundation (estimates; no payments)
+- [docs/SELLORA_CHATBOT_OPERATIONS_ANALYTICS_V1.md](SELLORA_CHATBOT_OPERATIONS_ANALYTICS_V1.md) — tenant + Super Admin chatbot operations analytics metric definitions
 - [docs/PROJECT_OVERVIEW.md](PROJECT_OVERVIEW.md)
 - [docs/ARCHITECTURE.md](ARCHITECTURE.md)
 - [docs/chatbot/CHATBOT_ARCHITECTURE.md](chatbot/CHATBOT_ARCHITECTURE.md)
 - [docs/chatbot/CONVERSATION_ENGINE.md](chatbot/CONVERSATION_ENGINE.md)
 - [docs/chatbot/MANUAL_GEMINI_TEST.md](chatbot/MANUAL_GEMINI_TEST.md)
+- [docs/chatbot/CHATBOT_OPERATIONS_RUNBOOK_V1.md](chatbot/CHATBOT_OPERATIONS_RUNBOOK_V1.md)
+- [docs/chatbot/CHATBOT_MANUAL_E2E_CHECKLIST_V1.md](chatbot/CHATBOT_MANUAL_E2E_CHECKLIST_V1.md)
+- [docs/integrations/META_PLATFORM_INTEGRATION_NOTES_V1.md](integrations/META_PLATFORM_INTEGRATION_NOTES_V1.md)
 - [docs/DECISIONS.md](DECISIONS.md)
+- [docs/DEPLOYMENT_RUNBOOK_V1.md](DEPLOYMENT_RUNBOOK_V1.md) — Virtualmin VPS production deploy (GitHub Actions + SSH)
 - [docs/LOCAL_AUTH_SETUP.md](LOCAL_AUTH_SETUP.md) — local sign-in / dev account
+- [docs/LOCAL_DEVELOPMENT_COMPLETION_REPORT_V1.md](LOCAL_DEVELOPMENT_COMPLETION_REPORT_V1.md) — local development completion pass (audit + evidence)
+- [docs/AI_SALES_ORDER_E2E_COMPLETION_REPORT_V1.md](AI_SALES_ORDER_E2E_COMPLETION_REPORT_V1.md) — AI sales → proposed-order E2E evidence (Task 32 still blocked)
+- [docs/chatbot/CHATBOT_FINISH_PASS_REPORT_V1.md](chatbot/CHATBOT_FINISH_PASS_REPORT_V1.md) — chatbot module finish-pass evidence
+- [docs/chatbot/SELLORA_TENANT_FAQ_LEARNING_SYSTEM_V1.md](chatbot/SELLORA_TENANT_FAQ_LEARNING_SYSTEM_V1.md) — tenant FAQ learning system (pending review → approve → reuse)
+- [docs/chatbot/SELLORA_TENANT_FAQ_LEARNING_COMPLETION_REPORT_V1.md](chatbot/SELLORA_TENANT_FAQ_LEARNING_COMPLETION_REPORT_V1.md) — FAQ learning completion evidence
 
 ## Independence
 

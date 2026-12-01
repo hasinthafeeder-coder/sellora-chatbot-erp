@@ -12,8 +12,9 @@ use RuntimeException;
 /**
  * Facebook Pages / Messenger provider boundary.
  *
- * Shares Meta webhook verification and encrypted credential storage patterns
- * with WhatsApp, but Page OAuth asset selection is not completed in this pass.
+ * Inbound/outbound text adapters exist under Meta\PageMessaging when a
+ * platform_connections row is present. OAuth Page asset selection UI remains
+ * stubbed — live binding still requires Meta Page permissions + credentials.
  */
 class MessengerProvider implements MessagingPlatformProvider
 {

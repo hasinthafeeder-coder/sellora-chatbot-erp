@@ -103,6 +103,7 @@ class ConversationInboxHandoverTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('complete')->never();
         $provider->shouldReceive('generate')->never();
         $this->app->instance(AIProviderInterface::class, $provider);
 
@@ -224,6 +225,7 @@ class ConversationInboxHandoverTest extends TestCase
         ]);
 
         $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('complete')->never();
         $provider->shouldReceive('generate')->never();
         $this->app->instance(AIProviderInterface::class, $provider);
 

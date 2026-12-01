@@ -31,7 +31,7 @@ This creates:
 | Membership role | `member` (infrastructure placeholder; not a locked permission matrix) |
 | Platform admin | **No** |
 
-It also seeds the fictional test catalog via `TestProductSeeder`.
+It also seeds the fictional linen-dress proof catalog via `TestProductSeeder`.
 
 Optional one-shot after migrate:
 
@@ -42,12 +42,51 @@ php artisan db:seed --class=DevWorkspaceSeeder
 
 `DatabaseSeeder` does **not** call `DevWorkspaceSeeder` automatically, so production `migrate --seed` will not create this account.
 
+### Demo store catalog (25 products) for chatbot manual testing
+
+After the test tenant exists, seed the fictional electronics / home / lifestyle demo catalog with an **explicit business selector**. This command is **not** part of `DatabaseSeeder` or production migrate-seed.
+
+```bash
+php artisan sellora:seed-demo-catalog --business=test-catalog-business
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--business=` | Required business **id** or **slug**. Never inferred; refuses ambiguous selectors. |
+| `--confirm-demo-seed` | Required when `APP_ENV` is not `local`/`testing`, or when the target is not `test-catalog-business`. |
+
+Behaviour:
+
+- Creates missing `DEMO-*` products (25) with categories, LKR prices, and opening stock via `StockMovementService`.
+- Re-runs are idempotent: no duplicate SKUs; existing on-hand quantities are never reset.
+- Prints created / already-present counts, stock initialization summary, and final `DEMO-*` count.
+- Does not create tenants, truncate tables, or call external AI/messaging APIs.
+
+VPS / non-local example (existing PostgreSQL tenant):
+
+```bash
+php artisan sellora:seed-demo-catalog --business=test-catalog-business --confirm-demo-seed
+```
+
+Manual check after seeding:
+
+1. Sign in at `/sign-in` as `dev@sellora.test` / `password` (or your VPS tenant owner).
+2. Open **Products** (`/products`) and **Inventory** (`/inventory`) — confirm the 25 `DEMO-*` rows.
+3. Open **Chatbot** (`/chatbot`), ensure knowledge/delivery rules are configured if you want real delivery answers (do not invent fees).
+4. Use Conversations / connected WhatsApp (or your usual chatbot test path) with sample questions such as:
+   - `Do you have Samsung Galaxy A15?`
+   - `Samsung Galaxy A15 eke price eka kiyada?`
+   - `Wireless headphones monawada thiyenne?`
+   - `Anker power bank 2k ganna puluwanda?`
+   - `iPhone 13 ekak stock thiyenawada?`
+
 ### Tenant provisioning (current process)
 
 Public self-registration is **not** implemented. Local/dev tenants are provisioned by:
 
 1. `DevWorkspaceSeeder` (above), or
-2. Creating a user in the database / tinker, then signing in at `/sign-in` and using **Create business** (`/businesses/create`) when the user has no membership.
+2. `php artisan sellora:create-demo-workspace …` (any environment; see §5), or
+3. Creating a user in the database / tinker, then signing in at `/sign-in` and using **Create business** (`/businesses/create`) when the user has no membership.
 
 Do not invent a new onboarding/billing registration flow here.
 
@@ -128,5 +167,76 @@ With Docker (when Compose is available), follow `docs/README.md` for Postgres/Re
 composer test:with-sqlite -- --filter=AuthenticationTest
 composer test:with-sqlite -- --filter=PlatformAdminAccessBoundaryTest
 composer test:with-sqlite -- --filter=AdminAuthenticationTest
+composer test:with-sqlite -- --filter=CreateDemoWorkspaceCommandTest
+composer test:with-sqlite -- --filter=DemoCatalogSeederTest
 composer test:with-sqlite
 ```
+
+---
+
+## 5. Production VPS provisioning (PostgreSQL already migrated)
+
+App path: `/home/sellora/app`. Run as the `sellora` Linux user (not root). Migrations are assumed already applied — do **not** run `migrate:fresh`, `db:wipe`, or truncate.
+
+Passwords must be supplied at execution time. Prefer an interactive prompt, or a short-lived shell variable. Do not commit passwords, put them in source, or leave them in shell history if you can avoid it.
+
+### 5.1 Create the Super Admin (platform admin)
+
+```bash
+sudo -u sellora -H bash -lc 'cd /home/sellora/app && php artisan sellora:create-platform-admin YOUR_ADMIN_EMAIL --name="Platform Admin"'
+```
+
+You will be prompted for a password (not echoed). Then open `/admin/sign-in` and sign in with that email.
+
+Verify:
+
+1. `/admin/sign-in` accepts the new credentials and lands on System Admin.
+2. The same user without a tenant membership still cannot open workspace catalog routes (expected 403).
+3. A Tenant Owner account still gets **403** on `/admin`.
+
+### 5.2 Create the Tenant Owner + demo business + sample catalog/stock
+
+This reuses `BusinessService` and `DemoCatalogSeeder` (25 fictional `DEMO-*` products with opening balances via `StockMovementService`). It does **not** run from ordinary `db:seed` / `DatabaseSeeder`.
+
+Interactive (recommended — password prompted, never printed):
+
+```bash
+sudo -u sellora -H bash -lc 'cd /home/sellora/app && php artisan sellora:create-demo-workspace YOUR_OWNER_EMAIL --name="Demo Owner" --with-demo-catalog --confirm-demo-seed'
+```
+
+Using a short-lived environment variable (still do not log or echo it):
+
+```bash
+sudo -u sellora -H bash -lc 'cd /home/sellora/app && read -s SELLORA_DEMO_WORKSPACE_PASSWORD && export SELLORA_DEMO_WORKSPACE_PASSWORD && php artisan sellora:create-demo-workspace YOUR_OWNER_EMAIL --name="Demo Owner" --with-demo-catalog --confirm-demo-seed && unset SELLORA_DEMO_WORKSPACE_PASSWORD'
+```
+
+Defaults:
+
+| Field | Value |
+| --- | --- |
+| Business name | `Test Catalog Business` |
+| Business slug | `test-catalog-business` |
+| Membership role | `member` (infrastructure placeholder; roles matrix unlocked) |
+| Platform admin | **No** |
+| Catalog | 25 `DEMO-*` products when `--with-demo-catalog` is set |
+
+Idempotent: re-running updates the user’s password/name, reuses the business slug, does not duplicate memberships/products, and does not reset existing stock.
+
+If the demo business already exists and you only need catalog/stock:
+
+```bash
+sudo -u sellora -H bash -lc 'cd /home/sellora/app && php artisan sellora:seed-demo-catalog --business=test-catalog-business --confirm-demo-seed'
+```
+
+### 5.3 Log in and verify
+
+| Check | How |
+| --- | --- |
+| Super Admin | Open `/admin/sign-in` → System Admin landing + tenant directory |
+| Tenant Owner | Open `/sign-in` → dashboard for `Test Catalog Business` |
+| Products | `/products` shows 25 `DEMO-*` SKUs for that business only |
+| Stock | `/inventory` shows opening quantities matching the demo seed |
+| Isolation | Tenant Owner gets **403** on `/admin`; Super Admin without membership gets **403** on `/products` |
+| Idempotency | Re-run §5.2 — product/stock counts must not double |
+
+Do not create fake Meta/WhatsApp connections as part of this provisioning.

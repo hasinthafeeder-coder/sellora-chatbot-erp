@@ -43,7 +43,7 @@ class ChatbotControlCenterTest extends TestCase
             ->assertSee('Facebook Pages / Messenger', false)
             ->assertSee('Instagram messaging', false)
             ->assertSee('Setup not configured', false)
-            ->assertSee('Not available yet', false)
+            ->assertSee('No billing plan assigned', false)
             ->assertSee('No accounts connected', false);
     }
 
@@ -65,8 +65,8 @@ class ChatbotControlCenterTest extends TestCase
             ->get(route('chatbot.index'));
 
         $response->assertOk()
-            ->assertSee('Not available yet', false)
-            ->assertSee('Subscription packages and AI credit balances are not available yet.', false)
+            ->assertSee('No billing plan assigned', false)
+            ->assertSee('No active billing plan is assigned to this business.', false)
             ->assertDontSee('credit_balance', false)
             ->assertDontSee('LKR 0.00 credits', false);
     }
@@ -193,8 +193,74 @@ class ChatbotControlCenterTest extends TestCase
             ->get(route('chatbot.index'))
             ->assertOk()
             ->assertSee('Live IG', false)
-            ->assertSee('Connected', false)
+            ->assertSee('Connected — messaging not enabled', false)
             ->assertDontSee('live-secret-token', false);
+    }
+
+    public function test_whatsapp_connection_without_activity_is_not_shown_as_operational(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+
+        app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => PlatformIdentifier::WhatsappBusiness,
+            'external_account_id' => 'wa-unverified',
+            'display_name' => 'Unverified WA',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => 'wa-secret',
+            'last_checked_at' => now(),
+            'webhook_subscribed' => true,
+            'outbound_enabled' => true,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->get(route('chatbot.index'));
+
+        $response->assertOk()
+            ->assertSee('Unverified WA', false)
+            ->assertSee('Connected — awaiting activity', false)
+            ->assertSee('Setup checklist', false)
+            ->assertSee('Last inbound:', false)
+            ->assertSee('Unavailable', false)
+            ->assertDontSee('wa-secret', false);
+
+        $this->assertDoesNotMatchRegularExpression(
+            '/>\s*Operational\s*</',
+            $response->getContent()
+        );
+    }
+
+    public function test_whatsapp_connection_with_inbound_evidence_is_operational(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+
+        $connection = app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => PlatformIdentifier::WhatsappBusiness,
+            'external_account_id' => 'wa-live',
+            'display_name' => 'Live WA',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => 'wa-live-secret',
+            'last_checked_at' => now(),
+            'webhook_subscribed' => true,
+            'outbound_enabled' => true,
+        ]);
+
+        Conversation::query()->create([
+            'business_id' => $business->id,
+            'channel' => PlatformIdentifier::WhatsappBusiness->value,
+            'status' => 'ai_handling',
+            'platform_connection_id' => $connection->id,
+            'last_customer_inbound_at' => now()->subMinute(),
+            'external_id' => 'customer-1',
+        ]);
+
+        $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->get(route('chatbot.index'))
+            ->assertOk()
+            ->assertSee('Live WA', false)
+            ->assertSee('Operational', false)
+            ->assertDontSee('wa-live-secret', false);
     }
 
     public function test_tenant_cannot_view_or_disconnect_another_tenants_platform_connection(): void
@@ -247,7 +313,7 @@ class ChatbotControlCenterTest extends TestCase
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
             ->post(route('chatbot.connections.disconnect', $connection))
-            ->assertRedirect(route('chatbot.index'));
+            ->assertRedirect(route('chatbot.platforms.setup', 'whatsapp_business'));
 
         $connection->refresh();
         $this->assertSame(PlatformConnectionStatus::Disconnected, $connection->status);
@@ -293,9 +359,15 @@ class ChatbotControlCenterTest extends TestCase
             ->withSession($this->businessSession($business))
             ->get(route('chatbot.platforms.setup', 'whatsapp_business'))
             ->assertOk()
-            ->assertSee('Setup not configured', false)
             ->assertSee('WhatsApp Business Platform', false)
+            ->assertSee('Manual WhatsApp Cloud API connection', false)
             ->assertDontSee('Authorize with Meta', false);
+
+        $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->get(route('chatbot.platforms.setup', 'facebook_messenger'))
+            ->assertOk()
+            ->assertSee('Setup not configured', false);
 
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
@@ -340,6 +412,9 @@ class ChatbotControlCenterTest extends TestCase
         ]));
         $this->assertTrue(Schema::hasTable('platform_oauth_states'));
         $this->assertTrue(Schema::hasTable('platform_webhook_events'));
+        $this->assertTrue(Schema::hasTable('billing_plans'));
+        $this->assertTrue(Schema::hasTable('ai_usage_ledger_entries'));
+        $this->assertTrue(Schema::hasTable('ai_usage_billing_period_summaries'));
 
         $connection = PlatformConnection::query()->create([
             'business_id' => $this->makeBusiness('Schema Shop', 'schema-shop')->id,

@@ -12,28 +12,51 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <style>[x-cloak]{display:none!important}</style>
     </head>
-    <body class="min-h-screen bg-background antialiased">
-        <header class="border-b border-border bg-surface shadow-sm">
-            <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
-                <div class="flex min-w-0 items-center gap-3">
-                    <span class="shell-brand-mark" aria-hidden="true">S</span>
-                    <div class="min-w-0">
-                        <p class="text-xs font-semibold tracking-wider text-muted uppercase">FeederDigital</p>
-                        <p class="truncate text-sm font-semibold text-foreground">Sellora System Administration</p>
-                    </div>
-                </div>
-                <form method="POST" action="{{ route('sign-out') }}">
-                    @csrf
-                    <x-ui.button type="submit" variant="secondary" size="sm">
-                        Sign out
-                    </x-ui.button>
-                </form>
+    <body
+        class="min-h-screen bg-background antialiased"
+        x-data="appShell()"
+        x-on:keydown.window="onShellKeydown($event)"
+    >
+        <div class="flex min-h-screen bg-background">
+            {{-- Desktop sidebar — same shell tokens as tenant workspace --}}
+            <div class="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:shrink-0 lg:shadow-sm">
+                <x-layout.admin-sidebar collapsible />
             </div>
-        </header>
 
-        <main class="mx-auto max-w-5xl px-4 py-8 sm:px-6">
-            {{ $slot }}
-        </main>
+            {{-- Mobile drawer --}}
+            <div
+                x-show="mobileOpen"
+                x-cloak
+                class="fixed inset-0 z-50 lg:hidden"
+                x-transition.opacity
+            >
+                <button
+                    type="button"
+                    aria-label="Close navigation"
+                    class="absolute inset-0 bg-secondary-900/45 backdrop-blur-[1px]"
+                    x-on:click="closeMobile()"
+                ></button>
+                <div
+                    x-ref="mobileDrawer"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="System administration navigation"
+                    class="relative z-10 h-full w-[min(100%,var(--sellora-sidebar-width))] shadow-lg"
+                    x-on:click.stop
+                >
+                    <x-layout.admin-sidebar mobile />
+                </div>
+            </div>
+
+            <div class="flex min-w-0 flex-1 flex-col">
+                <x-layout.admin-top-bar class="sticky top-0 z-30" />
+                <main class="min-w-0 flex-1">
+                    <x-layout.content-container>
+                        {{ $slot }}
+                    </x-layout.content-container>
+                </main>
+            </div>
+        </div>
 
         @include('layouts.partials.flash')
     </body>

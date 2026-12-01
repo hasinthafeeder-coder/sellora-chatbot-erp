@@ -1,8 +1,8 @@
 # Meta platform integration notes (Sellora)
 
-**Document type:** Implementation reference (not business-rules authority)  
-**Checked on:** 2026-11-27  
-**Scope:** Official WhatsApp Business Platform (Cloud API) end-to-end messaging; Messenger and Instagram Messaging share credential/webhook boundaries but remain OAuth-stubbed.
+**Document type:** Implementation reference (not business-rules authority)
+**Checked on:** 2026-11-28
+**Scope:** Official WhatsApp Business Platform (Cloud API) end-to-end messaging; **manual tenant connection** (WABA ID + Phone Number ID + access token) plus optional OAuth; Messenger and Instagram Page Messaging text inbound/outbound adapters when a `platform_connections` row exists; OAuth Page/IG asset-binding UI remains stubbed. Embedded Signup is **not** implemented.
 
 ## Official documentation URLs (checked 2026-11-27)
 
@@ -69,20 +69,52 @@ Send endpoint: `POST https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/mess
 - Run `php artisan queue:work` (or Horizon) so `ProcessPlatformWebhookEvent` and `DispatchWhatsAppOutboundMessage` execute.
 - PHPUnit uses `QUEUE_CONNECTION=sync` for deterministic tests.
 
+## Manual WhatsApp connection (primary tenant path)
+
+Tenants connect from Chatbot Control Center → WhatsApp setup without Embedded Signup:
+
+1. Enter **WABA ID**, **Phone Number ID**, and **Access Token** (password field; never prefills or returns a saved token).
+2. Sellora calls Graph (`META_GRAPH_VERSION`) to verify the token can read the phone number and that the phone belongs to the WABA.
+3. On success, credentials are stored encrypted on `platform_connections` (`credentials` cast `encrypted:array`). `external_account_id` = Phone Number ID.
+4. Sellora attempts `POST /{WABA_ID}/subscribed_apps`. Failure is reported honestly; connection may still be `connected` with `webhook_subscribed=false`.
+5. Meta **App Secret** is never collected from tenants. Platform `META_APP_SECRET` remains server-only for webhook HMAC and optional OAuth.
+6. Meta Business ID is **not** required by Sellora messaging and is rejected if submitted.
+7. **Connected** ≠ webhook ready ≠ operational messaging health (Control Center keeps these distinct).
+
+Route: `POST /chatbot/platforms/whatsapp_business/manual-connect` (auth + active business membership).
+
 ## Endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/integrations/meta/oauth/{platform}/start` | OAuth start |
+| POST | `/chatbot/platforms/whatsapp_business/manual-connect` | Manual WhatsApp connect / token replace |
+| POST | `/integrations/meta/oauth/{platform}/start` | OAuth start (optional when Meta app configured) |
 | GET | `/integrations/meta/oauth/callback` | OAuth callback |
 | GET | `/integrations/meta/webhook` | Hub challenge |
 | POST | `/integrations/meta/webhook` | Signed ingest |
 
+## Messenger / Instagram Page Messaging
+
+- Webhook object `page` → `facebook_messenger`; object `instagram` → `instagram`.
+- Inbound shape: `entry[].messaging[]` with `message.mid` / `message.text` (not WhatsApp `changes[].value.messages`).
+- Tenant resolution: `platform_connections.external_account_id` = Page ID (or IG business account id for `object=instagram`).
+- Outbound: `POST /{PAGE_ID}/messages` with Page access token (`credentials.page_access_token` or `access_token`), `messaging_type=RESPONSE`.
+- Standard messaging window enforced (default 24h). Outside the window free-form sends are `action_required` — no invented message tags.
+- OAuth Page/IG asset selection UI remains stubbed. Automated tests seed connections; live traffic still needs Meta permissions + credentials.
+- Without an active connection, Page Messaging events are `ignored` with an explicit “No active platform connection…” reason (never routed through WhatsApp).
+
 ## Known limitations
 
-- Messenger / Instagram OAuth completion still stubbed.
-- WhatsApp OAuth still selects the first available phone number asset (no multi-asset picker).
+- Messenger / Instagram OAuth completion still stubbed (adapters work when a connection row exists).
+- WhatsApp Embedded Signup is not implemented; manual token/ID connect is the supported tenant path.
+- WhatsApp OAuth (when configured) still selects the first available phone number asset (no multi-asset picker).
 - Template send uses configured name only; no template management UI.
 - Media/audio inbound: recorded as unsupported/pending — no download or transcription.
-- Production E2E with a live Meta app is **not** claimed by automated tests (HTTP mocked).
-- Without `META_APP_SECRET`, POST webhooks are rejected.
+- Production E2E with a live Meta app is **not** claimed by automated tests (HTTP mocked). Live verification: **NOT RUN** unless recorded in the completion report / E2E checklist.
+- Without `META_APP_SECRET`, POST webhooks are rejected (platform config — not a tenant form field).
+- Control Center “Connected” means token/asset verification succeeded. “Operational” requires durable inbound or provider-accepted outbound evidence.
+
+## Operations docs
+
+- Queue / env / deployment: `docs/chatbot/CHATBOT_OPERATIONS_RUNBOOK_V1.md`
+- Manual live verification: `docs/chatbot/CHATBOT_MANUAL_E2E_CHECKLIST_V1.md`

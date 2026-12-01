@@ -160,9 +160,9 @@ Recommended order (dependencies noted per task):
 33  Lock decisions gate: COGS / costing                 [Blocked — PO]
 34  Gross & net profit calculations                     [Blocked on 30+32+33]
 35  Business reports (sales / stock / expenses / profit)[Not implemented]
-36  AI order proposal pipeline (chat → validated draft) [Partial]
-37  Lock decisions gate: human handover                 [Blocked — PO]
-38  Human handover operations                           [Blocked on 37]
+36  AI order proposal pipeline (chat → validated draft) [Complete — proposed only]
+37  Lock decisions gate: human handover                 [Blocked — PO; inbox foundation exists]
+38  Human handover operations                           [Blocked on 37; foundation usable]
 39  Production readiness — Sri Lanka                    [Not implemented]
 40  Malaysia expansion readiness                        [Not implemented]
 ```
@@ -366,11 +366,11 @@ Tasks 31, 33, and 37 are **decision gates**, not feature builds. Task 31 is **Co
 | Objective | Chat turn can produce a structured proposal that passes Task 29 validation and may create a `proposed` order—never a confirmed sale |
 | Scope | Wire extraction → validator → optional `OrderService` proposed draft; keep Gemini mocked in CI; prompts versioned |
 | Dependencies | Task 29; B3 chat; catalog grounding |
-| Status | **Partial** |
-| Evidence | Chat replies grounded; Task 29 validation/`createProposed` ready; chat turn does not yet call extraction→validator→persist; docs say order creation from chat remains Task 36 |
+| Status | **Complete** (proposed-only; no confirmation) |
+| Evidence | `ChatOrderProposalPipeline` after successful assistant reply; `resources/ai/prompts/extraction/order_extraction_v1.md`; `CreateProposedOrderAction`; idempotency `chat_proposal:{conversation_id}:{customer_message_id}`; stock unchanged; `tests/Feature/Chatbot/ChatOrderProposalPipelineTest.php` |
 | Acceptance criteria | Proposal path respects AI boundaries (§20–§22); invalid proposals do not persist; confirmed sale impossible from AI alone |
 | Required tests | Feature tests with mocked provider returning proposal payloads; isolation; rejection cases |
-| Exclusions | Social channel webhooks; inventing confirmation/handover; billing/credits |
+| Exclusions | Inventing confirmation/handover; billing/credits; Task 32 workflows |
 
 ---
 
@@ -381,12 +381,12 @@ Tasks 31, 33, and 37 are **decision gates**, not feature builds. Task 31 is **Co
 | Phase | G |
 | Objective | Lock handover conditions and permissions |
 | Scope | Business-rules revision — decision only |
-| Dependencies | None (blocks 38) |
+| Dependencies | None (blocks fuller Task 38 product lock) |
 | Status | **Blocked** |
-| Evidence | Business rules §32 Human handover; `HumanHandoverService` empty stub; `docs/chatbot/HUMAN_HANDOVER.md` |
+| Evidence | Business rules §32 Human handover; foundation already usable via `HumanHandoverService` + inbox UI; `docs/chatbot/HUMAN_HANDOVER.md`; fuller policy (notifications, role matrix, external delivery) still gated |
 | Acceptance criteria | Locked triggers, permissions, and operator visibility rules |
 | Required tests | N/A |
-| Exclusions | Implementing routing/notifications before lock |
+| Exclusions | Inventing remaining policy before lock |
 
 ---
 
@@ -396,10 +396,10 @@ Tasks 31, 33, and 37 are **decision gates**, not feature builds. Task 31 is **Co
 | --- | --- |
 | Phase | G |
 | Objective | Implement handover per Task 37 lock |
-| Scope | `HumanHandoverService` + conversation flags already on schema (`needs_human`, `handed_over_at`, `status`); operator visibility in Conversations UI as locked |
+| Scope | Full product lock on top of existing foundation (`HumanHandoverService`, inbox, AI suppression, notes, events) |
 | Dependencies | Task 37 |
-| Status | **Blocked** |
-| Evidence | Stub service; schema hooks prepared |
+| Status | **Blocked** (foundation Complete; product-lock work gated) |
+| Evidence | `HumanHandoverService` + `/conversations` inbox; ConversationInboxHandoverTest; remaining notifications/external delivery/role splits await Task 37 |
 | Acceptance criteria | Matches locked rules; tenant isolation; AI cannot escalate another business’s conversation |
 | Required tests | Isolation; trigger cases from lock |
 | Exclusions | Inventing staff roles; external contact-center integrations unless approved |

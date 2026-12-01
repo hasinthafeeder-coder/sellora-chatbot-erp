@@ -18,6 +18,8 @@ class PlaceholderController extends Controller
             'description' => (string) ($request->route('description') ?? 'This workspace page is not available yet.'),
             'phaseNote' => $request->route('phaseNote'),
             'breadcrumbs' => $breadcrumbs,
+            'actionLabel' => $request->route('actionLabel'),
+            'actionHref' => $request->route('actionHref'),
         ]);
     }
 }

@@ -84,7 +84,7 @@ class OrderController extends Controller
         $business = $this->businessContext->business();
         $this->orders->assertBelongsToBusiness($business, $order);
 
-        $order->load(['items', 'createdByUser', 'customer']);
+        $order->load(['items', 'createdByUser', 'customer', 'conversation']);
 
         return view('orders.show', [
             'order' => $order,

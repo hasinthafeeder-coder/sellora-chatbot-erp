@@ -7,8 +7,9 @@ return [
     | Default AI Provider
     |--------------------------------------------------------------------------
     |
-    | The conversation layer depends on AIProviderInterface. Only Gemini is
-    | implemented for the AI Sales Proof phase. Do not put API keys in code.
+    | The conversation layer depends on AIProviderInterface / AiGatewayInterface.
+    | Only Gemini is implemented for the AI Sales Proof phase. Do not put API
+    | keys in code.
     |
     */
 
@@ -22,7 +23,38 @@ return [
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
         'temperature' => (float) env('GEMINI_TEMPERATURE', 0.2),
         'max_output_tokens' => (int) env('GEMINI_MAX_OUTPUT_TOKENS', 2048),
-        'timeout' => (int) env('GEMINI_TIMEOUT', 30),
+        // Overall HTTP request timeout (seconds). Keep below typical PHP max_execution_time
+        // so Guzzle can throw a catchable timeout instead of a FatalError.
+        // Local proof chat often sees 15–23s Gemini latency; 24s leaves a buffer under 30s PHP.
+        'timeout' => max(1, (int) env('GEMINI_TIMEOUT', 24)),
+        // TCP connect timeout (seconds); capped sensibly relative to overall timeout.
+        'connect_timeout' => max(1, (int) env('GEMINI_CONNECT_TIMEOUT', 5)),
+        // Shorter timeout for post-reply order extraction (best-effort; must not risk the reply).
+        'extraction_timeout' => max(1, (int) env('GEMINI_EXTRACTION_TIMEOUT', 8)),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Shared AI Gateway reliability
+    |--------------------------------------------------------------------------
+    |
+    | Bounded retries apply only to retryable provider failures (rate limits,
+    | transient 5xx, timeouts, connection errors). Auth/config/validation
+    | failures are never retried. Sleep can be disabled in tests.
+    | total_budget_ms caps wall time across attempts so nested retries cannot
+    | consume an entire PHP request.
+    |
+    */
+
+    'gateway' => [
+        // Extra attempts after the first try (0–5). Total attempts = max_retries + 1.
+        'max_retries' => max(0, min(5, (int) env('AI_GATEWAY_MAX_RETRIES', 1))),
+        'retry_backoff_ms' => max(0, (int) env('AI_GATEWAY_RETRY_BACKOFF_MS', 200)),
+        'max_backoff_ms' => max(0, (int) env('AI_GATEWAY_MAX_BACKOFF_MS', 2000)),
+        'max_retry_after_seconds' => max(0, (int) env('AI_GATEWAY_MAX_RETRY_AFTER_SECONDS', 5)),
+        // Hard wall-clock budget for one gateway.generate() call (all attempts + sleeps).
+        'total_budget_ms' => max(1000, (int) env('AI_GATEWAY_TOTAL_BUDGET_MS', 25000)),
+        'sleep_enabled' => filter_var(env('AI_GATEWAY_SLEEP_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
     ],
 
     /*

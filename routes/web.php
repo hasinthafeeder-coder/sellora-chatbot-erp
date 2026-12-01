@@ -1,15 +1,22 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminLandingController;
+use App\Http\Controllers\Admin\BillingAssignmentController;
+use App\Http\Controllers\Admin\BillingPlanController;
+use App\Http\Controllers\Admin\BillingUsageController as AdminBillingUsageController;
 use App\Http\Controllers\Admin\BusinessDirectoryController;
+use App\Http\Controllers\Admin\PlatformAnalyticsController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Chat\ConversationController;
 use App\Http\Controllers\Chat\MessageController;
+use App\Http\Controllers\Workspace\BillingUsageController;
 use App\Http\Controllers\Workspace\BusinessController;
 use App\Http\Controllers\Workspace\CategoryController;
+use App\Http\Controllers\Workspace\BusinessFaqController;
 use App\Http\Controllers\Workspace\BusinessKnowledgeController;
 use App\Http\Controllers\Integrations\MetaOAuthController;
 use App\Http\Controllers\Integrations\MetaWebhookController;
+use App\Http\Controllers\Workspace\ChatbotAnalyticsController;
 use App\Http\Controllers\Workspace\ChatbotControlCenterController;
 use App\Http\Controllers\Workspace\ConversationInboxController;
 use App\Http\Controllers\Workspace\ConversationsProofController;
@@ -17,6 +24,7 @@ use App\Http\Controllers\Workspace\CustomerController;
 use App\Http\Controllers\Workspace\SupplierController;
 use App\Http\Controllers\Workspace\DashboardController;
 use App\Http\Controllers\Workspace\ExpenseController;
+use App\Http\Controllers\Workspace\FeederConnectionController;
 use App\Http\Controllers\Workspace\InventoryController;
 use App\Http\Controllers\Workspace\OrderController;
 use App\Http\Controllers\Workspace\PlaceholderController;
@@ -95,12 +103,37 @@ Route::middleware(['auth', 'platform.admin'])
     ->group(function () {
         Route::get('/', AdminLandingController::class)->name('landing');
 
+        Route::get('/analytics', PlatformAnalyticsController::class)->name('analytics.index');
+
         Route::get('/businesses', [BusinessDirectoryController::class, 'index'])
             ->name('businesses.index');
         Route::post('/businesses/{business}/activate', [BusinessDirectoryController::class, 'activate'])
             ->name('businesses.activate');
         Route::post('/businesses/{business}/deactivate', [BusinessDirectoryController::class, 'deactivate'])
             ->name('businesses.deactivate');
+
+        Route::get('/billing/plans', [BillingPlanController::class, 'index'])
+            ->name('billing.plans.index');
+        Route::get('/billing/plans/create', [BillingPlanController::class, 'create'])
+            ->name('billing.plans.create');
+        Route::post('/billing/plans', [BillingPlanController::class, 'store'])
+            ->name('billing.plans.store');
+        Route::get('/billing/plans/{plan}/edit', [BillingPlanController::class, 'edit'])
+            ->name('billing.plans.edit');
+        Route::put('/billing/plans/{plan}', [BillingPlanController::class, 'update'])
+            ->name('billing.plans.update');
+        Route::post('/billing/plans/{plan}/activate', [BillingPlanController::class, 'activate'])
+            ->name('billing.plans.activate');
+        Route::post('/billing/plans/{plan}/deactivate', [BillingPlanController::class, 'deactivate'])
+            ->name('billing.plans.deactivate');
+
+        Route::get('/billing/assignments/create', [BillingAssignmentController::class, 'create'])
+            ->name('billing.assignments.create');
+        Route::post('/billing/assignments', [BillingAssignmentController::class, 'store'])
+            ->name('billing.assignments.store');
+
+        Route::get('/billing/usage', [AdminBillingUsageController::class, 'index'])
+            ->name('billing.usage.index');
     });
 
 Route::middleware('auth')->group(function () {
@@ -127,7 +160,12 @@ Route::middleware('auth')->group(function () {
     Route::get('/sales', PlaceholderController::class)
         ->defaults('title', 'Sales')
         ->defaults('description', 'Record and review sales activity.')
-        ->defaults('phaseNote', 'Sales management will be implemented in the Commerce phase.')
+        ->defaults(
+            'phaseNote',
+            'Confirmed sales, fulfilment, and delivery workflows are blocked until Task 32 is specified and released. Draft and proposed orders are available under Orders today.'
+        )
+        ->defaults('actionLabel', 'Go to Orders')
+        ->defaults('actionHref', '/orders') // draft/proposed orders; Task 32 sales lifecycle not released
         ->name('sales');
 
     Route::middleware('business.context')->group(function () {
@@ -155,19 +193,41 @@ Route::middleware('auth')->group(function () {
         | Chatbot Control Center: tenant-scoped status, platform connections, conversation
         | counts, and honest billing empty states. Meta OAuth start/callback below.
         */
+        Route::get('/billing/usage', [BillingUsageController::class, 'index'])->name('billing.usage');
+
         Route::get('/chatbot', [ChatbotControlCenterController::class, 'index'])->name('chatbot.index');
+        Route::get('/chatbot/analytics', ChatbotAnalyticsController::class)->name('chatbot.analytics');
         Route::post('/chatbot/activate', [ChatbotControlCenterController::class, 'activate'])
             ->name('chatbot.activate');
         Route::post('/chatbot/pause', [ChatbotControlCenterController::class, 'pause'])
             ->name('chatbot.pause');
         Route::get('/chatbot/platforms/{platform}/setup', [ChatbotControlCenterController::class, 'setup'])
             ->name('chatbot.platforms.setup');
+        Route::post('/chatbot/platforms/whatsapp_business/manual-connect', [ChatbotControlCenterController::class, 'connectWhatsAppManual'])
+            ->name('chatbot.platforms.whatsapp.manual-connect');
         Route::post('/chatbot/connections/{connection}/disconnect', [ChatbotControlCenterController::class, 'disconnect'])
             ->name('chatbot.connections.disconnect');
         Route::get('/chatbot/knowledge', [BusinessKnowledgeController::class, 'edit'])
             ->name('chatbot.knowledge.edit');
         Route::put('/chatbot/knowledge', [BusinessKnowledgeController::class, 'update'])
             ->name('chatbot.knowledge.update');
+
+        Route::get('/chatbot/faqs', [BusinessFaqController::class, 'index'])
+            ->name('chatbot.faqs.index');
+        Route::post('/chatbot/faqs', [BusinessFaqController::class, 'store'])
+            ->name('chatbot.faqs.store');
+        Route::put('/chatbot/faqs/{faq}', [BusinessFaqController::class, 'update'])
+            ->name('chatbot.faqs.update');
+        Route::post('/chatbot/faqs/{faq}/activate', [BusinessFaqController::class, 'activate'])
+            ->name('chatbot.faqs.activate');
+        Route::post('/chatbot/faqs/{faq}/deactivate', [BusinessFaqController::class, 'deactivate'])
+            ->name('chatbot.faqs.deactivate');
+        Route::post('/chatbot/faqs/{faq}/archive', [BusinessFaqController::class, 'archive'])
+            ->name('chatbot.faqs.archive');
+        Route::post('/chatbot/faqs/pending/{pending}/answer', [BusinessFaqController::class, 'answerPending'])
+            ->name('chatbot.faqs.pending.answer');
+        Route::post('/chatbot/faqs/pending/{pending}/dismiss', [BusinessFaqController::class, 'dismissPending'])
+            ->name('chatbot.faqs.pending.dismiss');
 
         Route::post('/integrations/meta/oauth/{platform}/start', [MetaOAuthController::class, 'start'])
             ->name('integrations.meta.oauth.start');
@@ -237,6 +297,17 @@ Route::middleware('auth')->group(function () {
         */
         Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');
         Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
+
+        /*
+        | Feeder Integration (Phase 2B): connect / status / revoke only.
+        | No catalog sync, order writes, stock changes, or package activation.
+        */
+        Route::get('/integrations/feeder', [FeederConnectionController::class, 'show'])
+            ->name('integrations.feeder.show');
+        Route::post('/integrations/feeder/connect', [FeederConnectionController::class, 'connect'])
+            ->name('integrations.feeder.connect');
+        Route::post('/integrations/feeder/revoke', [FeederConnectionController::class, 'revoke'])
+            ->name('integrations.feeder.revoke');
     });
 
     Route::get('/reports', PlaceholderController::class)

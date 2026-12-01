@@ -17,17 +17,17 @@
         'validated' => [
             'label' => 'Validated Transaction',
             'class' => 'border-[color:var(--sellora-tx-validated)] text-[color:var(--sellora-tx-validated)] bg-info-bg',
-            'description' => 'Domain-validated; not yet customer-confirmed',
+            'description' => 'Domain-validated proposed order; not yet staff-confirmed',
         ],
         'awaiting_confirmation' => [
             'label' => 'Awaiting Confirmation',
             'class' => 'border-[color:var(--sellora-tx-awaiting)] text-warning bg-warning-bg',
-            'description' => 'Waiting for customer confirmation',
+            'description' => 'Waiting for authorized business-member confirmation (customers cannot confirm)',
         ],
         'confirmed' => [
             'label' => 'Confirmed Transaction',
             'class' => 'border-[color:var(--sellora-tx-confirmed)] text-success bg-success-bg',
-            'description' => 'Confirmed transaction — system of record',
+            'description' => 'Staff-confirmed transaction — system of record (Task 32 when released)',
         ],
     ];
 

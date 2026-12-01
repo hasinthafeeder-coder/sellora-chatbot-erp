@@ -1,9 +1,8 @@
 *.log
 .DS_Store
 .env
-.env.backup
-.env.production
-.env.*.local
+.env.*
+!.env.example
 .phpactor.json
 .phpunit.result.cache
 /.fleet
@@ -33,3 +32,6 @@ Thumbs.db
 secrets/
 credentials.json
 service-account*.json
+
+# Local/VPS deploy overrides (non-secret settings only; still keep out of git)
+/scripts/deploy/deploy.conf

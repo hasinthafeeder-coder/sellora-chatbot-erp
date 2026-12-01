@@ -260,6 +260,16 @@ class ChatTenantIsolationTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('complete')->andReturnUsing(function (string $systemPrompt) use ($reply) {
+            if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+            }
+
+            return new \App\Domain\AI\Data\AiProviderResponse(
+                text: $reply,
+                provider: 'gemini',
+            );
+        });
         $provider->shouldReceive('generate')->andReturn($reply);
         $this->app->instance(AIProviderInterface::class, $provider);
     }

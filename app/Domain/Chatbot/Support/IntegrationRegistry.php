@@ -25,20 +25,20 @@ final class IntegrationRegistry
                 'label' => PlatformIdentifier::WhatsappBusiness->label(),
                 'oauth_ready' => $metaConfigured,
                 'setup_note' => $metaConfigured
-                    ? 'WhatsApp Cloud API OAuth is configured on this server. Complete Meta authorization to link a phone number.'
-                    : 'WhatsApp Business Platform OAuth is not configured yet. Set META_APP_ID, META_APP_SECRET, and META_OAUTH_REDIRECT_URI.',
+                    ? 'WhatsApp Cloud API OAuth is configured on this server. You can also connect manually with a WABA ID, Phone Number ID, and access token.'
+                    : 'WhatsApp Cloud API OAuth is not configured on this server. Tenants can still connect manually with a WABA ID, Phone Number ID, and access token from Meta.',
             ],
             [
                 'id' => PlatformIdentifier::FacebookMessenger,
                 'label' => PlatformIdentifier::FacebookMessenger->label(),
                 'oauth_ready' => false,
-                'setup_note' => 'Facebook Pages / Messenger OAuth asset selection is not enabled yet. Shared Meta webhook plumbing is prepared.',
+                'setup_note' => 'Messenger inbound/outbound text adapters are implemented when a Page connection exists. OAuth Page asset selection UI is not enabled yet — live binding still requires Meta Page credentials + pages_messaging.',
             ],
             [
                 'id' => PlatformIdentifier::Instagram,
                 'label' => PlatformIdentifier::Instagram->label(),
                 'oauth_ready' => false,
-                'setup_note' => 'Instagram messaging OAuth is not enabled yet. Authorization requirements differ from WhatsApp.',
+                'setup_note' => 'Instagram Page Messaging text adapters are implemented when a connection exists. OAuth asset binding UI is not enabled yet; Instagram Login vs Page-linked flows still require product decision + Meta permissions.',
             ],
         ];
     }
@@ -70,5 +70,30 @@ final class IntegrationRegistry
         return filled(config('meta.app_id'))
             && filled(config('meta.app_secret'))
             && filled(config('meta.oauth_redirect_uri'));
+    }
+
+    /**
+     * Server-side Meta webhook verification readiness (no secret values).
+     *
+     * Distinct from OAuth readiness and from tenant WABA subscribed_apps.
+     *
+     * @return array{
+     *     ready: bool,
+     *     app_secret_configured: bool,
+     *     verify_token_configured: bool,
+     *     callback_path: string
+     * }
+     */
+    public static function webhookInboundConfigured(): array
+    {
+        $secretConfigured = filled(config('meta.app_secret'));
+        $verifyConfigured = filled(config('meta.webhook_verify_token'));
+
+        return [
+            'ready' => $secretConfigured && $verifyConfigured,
+            'app_secret_configured' => $secretConfigured,
+            'verify_token_configured' => $verifyConfigured,
+            'callback_path' => '/integrations/meta/webhook',
+        ];
     }
 }

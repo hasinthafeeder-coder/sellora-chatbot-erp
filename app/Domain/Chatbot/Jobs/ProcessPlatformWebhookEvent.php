@@ -3,6 +3,8 @@
 namespace App\Domain\Chatbot\Jobs;
 
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
+use App\Domain\Chatbot\Integrations\Meta\PageMessaging\MetaPageMessagingInboundProcessor;
 use App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor;
 use App\Domain\Chatbot\Models\PlatformConnection;
@@ -16,6 +18,9 @@ use Throwable;
  * Asynchronous Meta webhook processing after durable accept.
  *
  * Does not run Gemini or outbound HTTP inside the public webhook request.
+ * Transient inbound AI failures after message persistence are retried with a
+ * bounded attempts budget; they must not mark the event processed until AI
+ * completes, is intentionally suppressed, or retries are exhausted.
  */
 class ProcessPlatformWebhookEvent implements ShouldQueue
 {
@@ -23,9 +28,29 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
 
     public function __construct(public readonly int $webhookEventId) {}
 
+    public function tries(): int
+    {
+        return max(1, (int) config('meta.whatsapp.inbound_ai_job_max_tries', 5));
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function backoff(): array
+    {
+        $backoff = config('meta.whatsapp.inbound_ai_job_backoff_seconds', [5, 15, 30, 60]);
+
+        if (! is_array($backoff) || $backoff === []) {
+            return [5, 15, 30, 60];
+        }
+
+        return array_values(array_map('intval', $backoff));
+    }
+
     public function handle(
         MetaWebhookIngestService $ingest,
         WhatsAppInboundProcessor $whatsApp,
+        MetaPageMessagingInboundProcessor $pageMessaging,
     ): void {
         /** @var PlatformWebhookEvent|null $event */
         $event = PlatformWebhookEvent::query()->whereKey($this->webhookEventId)->first();
@@ -38,6 +63,8 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
             return;
         }
 
+        $finalAttempt = $this->attempts() >= $this->tries();
+
         try {
             $payload = is_array($event->payload) ? $event->payload : [];
             $platform = $event->platform instanceof PlatformIdentifier
@@ -48,36 +75,59 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
                 ? PlatformConnection::query()->whereKey($event->platform_connection_id)->first()
                 : $ingest->resolveConnection($platform, $payload);
 
-            $hasInboundMessages = $this->payloadHasInboundMessages($payload);
-            $hasStatuses = $this->payloadHasStatuses($payload);
+            Log::info('platform_webhook_process_started', [
+                'webhook_event_id' => $this->webhookEventId,
+                'platform' => $platform->value,
+                'business_id' => $event->business_id ?? $connection?->business_id,
+                'platform_connection_id' => $connection?->id,
+                'attempt' => $this->attempts(),
+                'max_tries' => $this->tries(),
+                'final_attempt' => $finalAttempt,
+            ]);
 
             if ($platform === PlatformIdentifier::WhatsappBusiness) {
-                if ($hasStatuses) {
-                    $whatsApp->processStatusesOnly($payload);
-                }
+                $this->processWhatsApp($event, $connection, $whatsApp, $payload, $finalAttempt);
+            } elseif (in_array($platform, [
+                PlatformIdentifier::FacebookMessenger,
+                PlatformIdentifier::Instagram,
+            ], true)) {
+                $this->processPageMessaging($event, $connection, $pageMessaging, $payload, $finalAttempt);
+            } else {
+                $event->status = 'ignored';
+                $event->error_message = 'Unsupported messaging platform.';
+                $event->processed_at = now();
+                $event->save();
 
-                if ($hasInboundMessages) {
-                    if ($connection === null || ! $connection->isSuccessfullyConnected()) {
-                        $event->status = 'ignored';
-                        $event->error_message = 'No active platform connection for webhook asset.';
-                        $event->processed_at = now();
-                        $event->save();
+                Log::info('platform_webhook_ignored', [
+                    'webhook_event_id' => $this->webhookEventId,
+                    'reason' => 'unsupported_platform',
+                    'platform' => $platform->value,
+                ]);
 
-                        return;
-                    }
+                return;
+            }
+        } catch (WhatsAppInboundAiRetryableException $e) {
+            Log::warning('platform_webhook_inbound_ai_retry', [
+                'webhook_event_id' => $this->webhookEventId,
+                'attempt' => $this->attempts(),
+                'max_tries' => $this->tries(),
+                'final_attempt' => $finalAttempt,
+                'outcome' => $e->outcome->value,
+                'conversation_id' => $e->conversationId,
+                'provider_message_id' => $e->providerMessageId,
+                'error' => $this->redact($e->getMessage()),
+            ]);
 
-                    $event->platform_connection_id = $connection->id;
-                    $event->business_id = $connection->business_id;
-                    $event->save();
+            $event->status = 'failed';
+            $event->error_message = $this->redact($e->getMessage());
+            $event->processed_at = null;
+            $event->save();
 
-                    $whatsApp->processInboundMessages($event, $connection);
-                }
+            if ($finalAttempt) {
+                return;
             }
 
-            $event->status = 'processed';
-            $event->processed_at = now();
-            $event->error_message = null;
-            $event->save();
+            throw $e;
         } catch (Throwable $e) {
             Log::warning('platform_webhook_process_failed', [
                 'webhook_event_id' => $this->webhookEventId,
@@ -94,7 +144,128 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function payloadHasInboundMessages(array $payload): bool
+    private function processWhatsApp(
+        PlatformWebhookEvent $event,
+        ?PlatformConnection $connection,
+        WhatsAppInboundProcessor $whatsApp,
+        array $payload,
+        bool $finalAttempt,
+    ): void {
+        $hasInboundMessages = $this->payloadHasWhatsAppInboundMessages($payload);
+        $hasStatuses = $this->payloadHasWhatsAppStatuses($payload);
+
+        if ($hasStatuses) {
+            $whatsApp->processStatusesOnly($payload);
+        }
+
+        if ($hasInboundMessages) {
+            if ($connection === null || ! $connection->isSuccessfullyConnected()) {
+                $phoneNumberId = $this->extractWhatsAppPhoneNumberId($payload);
+                $event->status = 'ignored';
+                $event->error_message = 'No active platform connection for webhook asset.';
+                $event->processed_at = now();
+                $event->save();
+
+                Log::warning('platform_webhook_ignored', [
+                    'webhook_event_id' => $event->id,
+                    'reason' => 'no_active_connection',
+                    'platform' => PlatformIdentifier::WhatsappBusiness->value,
+                    'phone_number_id' => $phoneNumberId,
+                    'platform_connection_id' => $connection?->id,
+                    'connection_status' => $connection?->status?->value,
+                ]);
+
+                return;
+            }
+
+            $event->platform_connection_id = $connection->id;
+            $event->business_id = $connection->business_id;
+            $event->save();
+
+            Log::info('platform_webhook_whatsapp_inbound_ready', [
+                'webhook_event_id' => $event->id,
+                'business_id' => $connection->business_id,
+                'platform_connection_id' => $connection->id,
+                'phone_number_id' => $connection->external_account_id,
+                'has_statuses' => $hasStatuses,
+            ]);
+
+            $whatsApp->processInboundMessages(
+                $event,
+                $connection,
+                recoveryFinalAttempt: $finalAttempt,
+            );
+        } elseif (! $hasStatuses) {
+            Log::info('platform_webhook_ignored', [
+                'webhook_event_id' => $event->id,
+                'reason' => 'no_whatsapp_messages_or_statuses',
+                'platform' => PlatformIdentifier::WhatsappBusiness->value,
+            ]);
+        }
+
+        $event->status = 'processed';
+        $event->processed_at = now();
+        $event->error_message = null;
+        $event->save();
+
+        Log::info('platform_webhook_processed', [
+            'webhook_event_id' => $event->id,
+            'platform' => PlatformIdentifier::WhatsappBusiness->value,
+            'business_id' => $event->business_id,
+            'platform_connection_id' => $event->platform_connection_id,
+            'had_inbound_messages' => $hasInboundMessages,
+            'had_statuses' => $hasStatuses,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function processPageMessaging(
+        PlatformWebhookEvent $event,
+        ?PlatformConnection $connection,
+        MetaPageMessagingInboundProcessor $pageMessaging,
+        array $payload,
+        bool $finalAttempt,
+    ): void {
+        if (! $this->payloadHasPageMessaging($payload)) {
+            $event->status = 'ignored';
+            $event->error_message = 'No Page Messaging inbound events in payload.';
+            $event->processed_at = now();
+            $event->save();
+
+            return;
+        }
+
+        if ($connection === null || ! $connection->isSuccessfullyConnected()) {
+            $event->status = 'ignored';
+            $event->error_message = 'No active platform connection for Page Messaging webhook asset. OAuth Page binding remains required for live traffic.';
+            $event->processed_at = now();
+            $event->save();
+
+            return;
+        }
+
+        $event->platform_connection_id = $connection->id;
+        $event->business_id = $connection->business_id;
+        $event->save();
+
+        $pageMessaging->processInboundMessages(
+            $event,
+            $connection,
+            recoveryFinalAttempt: $finalAttempt,
+        );
+
+        $event->status = 'processed';
+        $event->processed_at = now();
+        $event->error_message = null;
+        $event->save();
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function payloadHasWhatsAppInboundMessages(array $payload): bool
     {
         foreach ($payload['entry'] ?? [] as $entry) {
             if (! is_array($entry)) {
@@ -117,7 +288,7 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function payloadHasStatuses(array $payload): bool
+    private function payloadHasWhatsAppStatuses(array $payload): bool
     {
         foreach ($payload['entry'] ?? [] as $entry) {
             if (! is_array($entry)) {
@@ -137,10 +308,52 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
         return false;
     }
 
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function payloadHasPageMessaging(array $payload): bool
+    {
+        foreach ($payload['entry'] ?? [] as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $messaging = $entry['messaging'] ?? null;
+            if (is_array($messaging) && $messaging !== []) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function extractWhatsAppPhoneNumberId(array $payload): ?string
+    {
+        foreach ($payload['entry'] ?? [] as $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            foreach ($entry['changes'] ?? [] as $change) {
+                if (! is_array($change)) {
+                    continue;
+                }
+                $phoneNumberId = data_get($change, 'value.metadata.phone_number_id');
+                if (filled($phoneNumberId)) {
+                    return (string) $phoneNumberId;
+                }
+            }
+        }
+
+        return null;
+    }
+
     private function redact(string $message): string
     {
         $redacted = preg_replace('/\bEAAG[A-Za-z0-9]+/', '[redacted-token]', $message) ?? $message;
         $redacted = preg_replace('/access_token=[^&\s]+/i', 'access_token=[redacted]', $redacted) ?? $redacted;
+        $redacted = preg_replace('/(AIza[0-9A-Za-z_-]{10,})/', '[REDACTED]', $redacted) ?? $redacted;
 
         return mb_substr($redacted, 0, 500);
     }

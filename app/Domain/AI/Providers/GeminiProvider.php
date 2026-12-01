@@ -3,11 +3,15 @@
 namespace App\Domain\AI\Providers;
 
 use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
+use App\Domain\AI\Data\AiTokenUsage;
+use App\Domain\AI\Enums\AiRequestOutcome;
+use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\AI\Support\AiRequestTimeBudget;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
-use RuntimeException;
 use Throwable;
 
 /**
@@ -38,15 +42,27 @@ class GeminiProvider implements AIProviderInterface
      */
     public function generate(string $systemPrompt, string $userMessage, array $options = []): string
     {
+        return $this->complete($systemPrompt, $userMessage, $options)->text;
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    public function complete(string $systemPrompt, string $userMessage, array $options = []): AiProviderResponse
+    {
         $apiKey = $this->apiKey ?? config('ai.gemini.api_key');
 
         if (blank($apiKey)) {
-            throw new RuntimeException(
-                'Gemini API key is not configured. Set GEMINI_API_KEY in the environment.'
+            throw new AiGatewayException(
+                message: 'Gemini API key is not configured. Set GEMINI_API_KEY in the environment.',
+                outcome: AiRequestOutcome::Configuration,
+                retryable: false,
+                provider: $this->name(),
+                model: $this->resolveModel($options),
             );
         }
 
-        $model = $options['model'] ?? $this->model ?? config('ai.gemini.model');
+        $model = $this->resolveModel($options);
         $baseUrl = rtrim(
             $this->baseUrl ?? (string) config('ai.gemini.base_url'),
             '/'
@@ -65,17 +81,33 @@ class GeminiProvider implements AIProviderInterface
         ];
 
         try {
-            $response = $this->client((string) $apiKey)
+            $response = $this->client((string) $apiKey, $options)
                 ->post("{$baseUrl}/interactions", $payload);
         } catch (ConnectionException $e) {
-            throw new RuntimeException(
-                'Gemini API network/timeout error: '.$this->safeExceptionMessage($e),
-                previous: $e
+            $message = $this->safeExceptionMessage($e);
+            $isTimeout = str_contains(strtolower($message), 'timed out')
+                || str_contains(strtolower($message), 'timeout');
+
+            throw new AiGatewayException(
+                message: $isTimeout
+                    ? 'Gemini API network/timeout error: '.$message
+                    : 'Gemini API connection error: '.$message,
+                outcome: $isTimeout ? AiRequestOutcome::Timeout : AiRequestOutcome::ConnectionError,
+                retryable: true,
+                provider: $this->name(),
+                model: $model,
+                previous: $e,
             );
+        } catch (AiGatewayException $e) {
+            throw $e;
         } catch (Throwable $e) {
-            throw new RuntimeException(
-                'Gemini API request failed: '.$this->safeExceptionMessage($e),
-                previous: $e
+            throw new AiGatewayException(
+                message: 'Gemini API request failed: '.$this->safeExceptionMessage($e),
+                outcome: AiRequestOutcome::ProviderError,
+                retryable: false,
+                provider: $this->name(),
+                model: $model,
+                previous: $e,
             );
         }
 
@@ -86,19 +118,50 @@ class GeminiProvider implements AIProviderInterface
         $json = $response->json();
 
         if (! is_array($json)) {
-            throw new RuntimeException(
-                'Gemini Interactions API returned a malformed response (expected JSON object).'
+            throw new AiGatewayException(
+                message: 'Gemini Interactions API returned a malformed response (expected JSON object).',
+                outcome: AiRequestOutcome::InvalidResponse,
+                retryable: false,
+                httpStatus: $response->status(),
+                provider: $this->name(),
+                model: $model,
             );
         }
 
         $status = $json['status'] ?? null;
         if (is_string($status) && $status !== '' && ! in_array($status, ['completed', 'ok'], true)) {
-            throw new RuntimeException(
-                "Gemini Interactions API interaction did not complete (status: {$status})."
+            throw new AiGatewayException(
+                message: "Gemini Interactions API interaction did not complete (status: {$status}).",
+                outcome: AiRequestOutcome::InvalidResponse,
+                retryable: false,
+                httpStatus: $response->status(),
+                provider: $this->name(),
+                model: $model,
             );
         }
 
-        return $this->extractAssistantText($json);
+        $text = $this->extractAssistantText($json, $model);
+        $usage = $this->extractTokenUsage($json);
+        $providerRequestId = $this->extractProviderRequestId($json);
+        $resolvedModel = is_string($json['model'] ?? null) && $json['model'] !== ''
+            ? (string) $json['model']
+            : $model;
+
+        return new AiProviderResponse(
+            text: $text,
+            provider: $this->name(),
+            model: $resolvedModel,
+            usage: $usage,
+            providerRequestId: $providerRequestId,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    private function resolveModel(array $options): string
+    {
+        return (string) ($options['model'] ?? $this->model ?? config('ai.gemini.model'));
     }
 
     /**
@@ -155,21 +218,19 @@ class GeminiProvider implements AIProviderInterface
     }
 
     /**
-     * Extract assistant text from an Interactions API response.
-     *
-     * Walks `steps` for `model_output` text blocks. Prefers the trailing
-     * consecutive text content (SDK `output_text` behaviour) rather than
-     * assuming the first field is always the final answer.
-     *
      * @param  array<string, mixed>  $payload
      */
-    private function extractAssistantText(array $payload): string
+    private function extractAssistantText(array $payload, string $model): string
     {
         $steps = $payload['steps'] ?? null;
 
         if (! is_array($steps)) {
-            throw new RuntimeException(
-                'Gemini Interactions API returned a malformed response (missing steps array).'
+            throw new AiGatewayException(
+                message: 'Gemini Interactions API returned a malformed response (missing steps array).',
+                outcome: AiRequestOutcome::InvalidResponse,
+                retryable: false,
+                provider: $this->name(),
+                model: $model,
             );
         }
 
@@ -193,24 +254,30 @@ class GeminiProvider implements AIProviderInterface
         }
 
         if ($modelOutputTextGroups === []) {
-            // Fallback: some responses may expose a convenience field.
             $fallback = $payload['output_text'] ?? null;
             if (is_string($fallback) && trim($fallback) !== '') {
                 return $fallback;
             }
 
-            throw new RuntimeException(
-                'Gemini Interactions API returned no usable assistant text in model_output steps.'
+            throw new AiGatewayException(
+                message: 'Gemini Interactions API returned no usable assistant text in model_output steps.',
+                outcome: AiRequestOutcome::InvalidResponse,
+                retryable: false,
+                provider: $this->name(),
+                model: $model,
             );
         }
 
-        // Mirror SDK output_text: join consecutive text blocks from the last model_output group.
         $lastGroup = $modelOutputTextGroups[array_key_last($modelOutputTextGroups)];
         $text = trim(implode('', $lastGroup));
 
         if ($text === '') {
-            throw new RuntimeException(
-                'Gemini Interactions API returned an empty assistant text response.'
+            throw new AiGatewayException(
+                message: 'Gemini Interactions API returned an empty assistant text response.',
+                outcome: AiRequestOutcome::InvalidResponse,
+                retryable: false,
+                provider: $this->name(),
+                model: $model,
             );
         }
 
@@ -250,7 +317,6 @@ class GeminiProvider implements AIProviderInterface
                 continue;
             }
 
-            // Accept explicit text blocks; also accept text-bearing blocks without type.
             if ($type === null || $type === 'text') {
                 $texts[] = $text;
             }
@@ -259,23 +325,148 @@ class GeminiProvider implements AIProviderInterface
         return $texts;
     }
 
-    private function httpFailureException(Response $response, string $model, string $baseUrl): RuntimeException
+    /**
+     * Extract provider-reported token usage only. Never invent counts.
+     *
+     * Supports Interactions-style `usage` and generateContent-style `usageMetadata`.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function extractTokenUsage(array $payload): AiTokenUsage
+    {
+        $usage = $payload['usage'] ?? null;
+        if (is_array($usage)) {
+            // Interactions API reports total_input_tokens / total_output_tokens;
+            // keep legacy aliases for generateContent-style payloads and fixtures.
+            $reported = AiTokenUsage::providerReported([
+                'input' => $usage['total_input_tokens']
+                    ?? $usage['input_tokens']
+                    ?? $usage['prompt_tokens']
+                    ?? $usage['promptTokenCount']
+                    ?? null,
+                'output' => $usage['total_output_tokens']
+                    ?? $usage['output_tokens']
+                    ?? $usage['completion_tokens']
+                    ?? $usage['candidatesTokenCount']
+                    ?? null,
+                'total' => $usage['total_tokens'] ?? $usage['totalTokenCount'] ?? null,
+            ]);
+
+            if ($reported->isProviderReported()) {
+                return $reported;
+            }
+        }
+
+        $meta = $payload['usageMetadata'] ?? $payload['usage_metadata'] ?? null;
+        if (is_array($meta)) {
+            return AiTokenUsage::providerReported([
+                'input' => $meta['promptTokenCount'] ?? $meta['prompt_token_count'] ?? $meta['input_tokens'] ?? null,
+                'output' => $meta['candidatesTokenCount'] ?? $meta['candidates_token_count'] ?? $meta['output_tokens'] ?? null,
+                'total' => $meta['totalTokenCount'] ?? $meta['total_token_count'] ?? $meta['total_tokens'] ?? null,
+            ]);
+        }
+
+        return AiTokenUsage::unavailable();
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function extractProviderRequestId(array $payload): ?string
+    {
+        foreach (['id', 'interaction_id', 'response_id'] as $key) {
+            $value = $payload[$key] ?? null;
+            if (is_string($value) && $value !== '') {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
+    private function httpFailureException(Response $response, string $model, string $baseUrl): AiGatewayException
     {
         $status = $response->status();
         $apiMessage = $this->extractApiErrorMessage($response);
-
         $detail = $apiMessage !== null ? " {$apiMessage}" : '';
+        $retryAfter = $this->parseRetryAfter($response);
 
-        $message = match (true) {
-            $status === 400 => "Gemini API bad request (HTTP 400).{$detail}",
-            $status === 401, $status === 403 => "Gemini API authentication/authorization failed (HTTP {$status}). Check GEMINI_API_KEY.{$detail}",
-            $status === 404 => "Gemini model or Interactions API endpoint is unavailable (HTTP 404). Configured model [{$model}] via [{$baseUrl}/interactions].{$detail}",
-            $status === 429 => "Gemini API rate limit exceeded (HTTP 429).{$detail}",
-            $status >= 500 => "Gemini API server error (HTTP {$status}).{$detail}",
-            default => "Gemini API request failed (HTTP {$status}).{$detail}",
+        return match (true) {
+            $status === 400 => new AiGatewayException(
+                message: $this->redactSecrets("Gemini API bad request (HTTP 400).{$detail}"),
+                outcome: AiRequestOutcome::InvalidResponse,
+                retryable: false,
+                httpStatus: $status,
+                provider: $this->name(),
+                model: $model,
+            ),
+            $status === 401, $status === 403 => new AiGatewayException(
+                message: $this->redactSecrets(
+                    "Gemini API authentication/authorization failed (HTTP {$status}). Check GEMINI_API_KEY.{$detail}"
+                ),
+                outcome: AiRequestOutcome::Authentication,
+                retryable: false,
+                httpStatus: $status,
+                provider: $this->name(),
+                model: $model,
+            ),
+            $status === 404 => new AiGatewayException(
+                message: $this->redactSecrets(
+                    "Gemini model or Interactions API endpoint is unavailable (HTTP 404). Configured model [{$model}] via [{$baseUrl}/interactions].{$detail}"
+                ),
+                outcome: AiRequestOutcome::Configuration,
+                retryable: false,
+                httpStatus: $status,
+                provider: $this->name(),
+                model: $model,
+            ),
+            $status === 429 => new AiGatewayException(
+                message: $this->redactSecrets("Gemini API rate limit exceeded (HTTP 429).{$detail}"),
+                outcome: AiRequestOutcome::RateLimited,
+                retryable: true,
+                httpStatus: $status,
+                retryAfterSeconds: $retryAfter,
+                provider: $this->name(),
+                model: $model,
+            ),
+            $status >= 500 => new AiGatewayException(
+                message: $this->redactSecrets("Gemini API server error (HTTP {$status}).{$detail}"),
+                outcome: AiRequestOutcome::ProviderError,
+                retryable: true,
+                httpStatus: $status,
+                retryAfterSeconds: $retryAfter,
+                provider: $this->name(),
+                model: $model,
+            ),
+            default => new AiGatewayException(
+                message: $this->redactSecrets("Gemini API request failed (HTTP {$status}).{$detail}"),
+                outcome: AiRequestOutcome::ProviderError,
+                retryable: false,
+                httpStatus: $status,
+                provider: $this->name(),
+                model: $model,
+            ),
         };
+    }
 
-        return new RuntimeException($this->redactSecrets($message));
+    private function parseRetryAfter(Response $response): ?int
+    {
+        $header = $response->header('Retry-After');
+        if (! is_string($header) || trim($header) === '') {
+            return null;
+        }
+
+        $header = trim($header);
+        if (ctype_digit($header)) {
+            return max(0, (int) $header);
+        }
+
+        $when = strtotime($header);
+        if ($when === false) {
+            return null;
+        }
+
+        return max(0, $when - time());
     }
 
     private function extractApiErrorMessage(Response $response): ?string
@@ -295,10 +486,7 @@ class GeminiProvider implements AIProviderInterface
             return null;
         }
 
-        // Keep diagnostics short; never echo huge payloads or secrets.
-        $snippet = mb_substr($this->redactSecrets($body), 0, 300);
-
-        return $snippet;
+        return mb_substr($this->redactSecrets($body), 0, 300);
     }
 
     private function safeExceptionMessage(Throwable $e): string
@@ -317,11 +505,22 @@ class GeminiProvider implements AIProviderInterface
         return $value;
     }
 
-    private function client(string $apiKey): PendingRequest
+    /**
+     * @param  array<string, mixed>  $options
+     */
+    private function client(string $apiKey, array $options = []): PendingRequest
     {
+        $configuredTimeout = max(1, (int) ($options['timeout'] ?? config('ai.gemini.timeout', 20)));
+        $configuredConnect = max(1, (int) ($options['connect_timeout'] ?? config('ai.gemini.connect_timeout', 5)));
+
+        // Cap under remaining PHP execution time so ConnectionException wins over FatalError.
+        $timeout = AiRequestTimeBudget::capTimeoutSeconds($configuredTimeout, bufferSeconds: 2);
+        $connectTimeout = min($configuredConnect, $timeout);
+
         return Http::acceptJson()
             ->asJson()
-            ->timeout((int) config('ai.gemini.timeout', 30))
+            ->timeout($timeout)
+            ->connectTimeout($connectTimeout)
             ->withHeaders([
                 'x-goog-api-key' => $apiKey,
             ]);

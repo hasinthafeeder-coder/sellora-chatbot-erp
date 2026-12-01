@@ -32,20 +32,30 @@ class MetaGraphClient
                     'code' => $code,
                 ]);
         } catch (ConnectionException $e) {
-            throw new RuntimeException('Meta token exchange network error.', previous: $e);
+            throw new MetaGraphException(
+                'Meta token exchange network error.',
+                retryable: true,
+                previous: $e,
+            );
         } catch (Throwable $e) {
-            throw new RuntimeException('Meta token exchange failed.', previous: $e);
+            throw new MetaGraphException(
+                'Meta token exchange failed.',
+                retryable: true,
+                previous: $e,
+            );
         }
 
         if ($response->failed()) {
-            throw new RuntimeException(
-                'Meta token exchange rejected (HTTP '.$response->status().').'
+            throw $this->failureFromResponse(
+                $response->status(),
+                is_array($response->json()) ? $response->json() : null,
+                'Meta token exchange rejected'
             );
         }
 
         $json = $response->json();
         if (! is_array($json) || blank($json['access_token'] ?? null)) {
-            throw new RuntimeException('Meta token exchange returned no access_token.');
+            throw new MetaGraphException('Meta token exchange returned no access_token.', retryable: false);
         }
 
         return $json;
@@ -53,6 +63,7 @@ class MetaGraphClient
 
     /**
      * @param  array<string, mixed>  $query
+     * @return array<string, mixed>
      */
     public function get(string $path, string $accessToken, array $query = []): array
     {
@@ -65,25 +76,39 @@ class MetaGraphClient
                 ->withToken($accessToken)
                 ->get("https://graph.facebook.com/{$version}/{$path}", $query);
         } catch (ConnectionException $e) {
-            throw new RuntimeException('Meta Graph network error.', previous: $e);
+            throw new MetaGraphException(
+                'Meta Graph network error. Check connectivity and try again.',
+                retryable: true,
+                previous: $e,
+            );
         } catch (Throwable $e) {
-            throw new RuntimeException('Meta Graph request failed.', previous: $e);
+            throw new MetaGraphException(
+                'Meta Graph request failed.',
+                retryable: true,
+                previous: $e,
+            );
         }
 
         if ($response->failed()) {
-            throw new RuntimeException(
-                'Meta Graph request rejected (HTTP '.$response->status().').'
+            throw $this->failureFromResponse(
+                $response->status(),
+                is_array($response->json()) ? $response->json() : null,
+                'Meta Graph request rejected'
             );
         }
 
         $json = $response->json();
         if (! is_array($json)) {
-            throw new RuntimeException('Meta Graph returned malformed JSON.');
+            throw new MetaGraphException('Meta Graph returned malformed JSON.', retryable: false);
         }
 
         return $json;
     }
 
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
     public function post(string $path, string $accessToken, array $payload = []): array
     {
         $version = (string) config('meta.graph_version', 'v21.0');
@@ -96,22 +121,71 @@ class MetaGraphClient
                 ->withToken($accessToken)
                 ->post("https://graph.facebook.com/{$version}/{$path}", $payload);
         } catch (ConnectionException $e) {
-            throw new RuntimeException('Meta Graph network error.', previous: $e);
+            throw new MetaGraphException(
+                'Meta Graph network error. Check connectivity and try again.',
+                retryable: true,
+                previous: $e,
+            );
         } catch (Throwable $e) {
-            throw new RuntimeException('Meta Graph request failed.', previous: $e);
+            throw new MetaGraphException(
+                'Meta Graph request failed.',
+                retryable: true,
+                previous: $e,
+            );
         }
 
         if ($response->failed()) {
-            throw new RuntimeException(
-                'Meta Graph request rejected (HTTP '.$response->status().').'
+            throw $this->failureFromResponse(
+                $response->status(),
+                is_array($response->json()) ? $response->json() : null,
+                'Meta Graph request rejected'
             );
         }
 
         $json = $response->json();
         if (! is_array($json)) {
-            throw new RuntimeException('Meta Graph returned malformed JSON.');
+            throw new MetaGraphException('Meta Graph returned malformed JSON.', retryable: false);
         }
 
         return $json;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $json
+     */
+    private function failureFromResponse(int $status, ?array $json, string $prefix): MetaGraphException
+    {
+        $code = isset($json['error']['code']) ? (int) $json['error']['code'] : null;
+        $providerMessage = isset($json['error']['message'])
+            ? $this->redact((string) $json['error']['message'])
+            : null;
+
+        $retryable = $status === 429 || $status >= 500;
+
+        $hint = match (true) {
+            $status === 401 || $code === 190 => 'Access token is invalid or revoked. Generate a new token in Meta and try again.',
+            $status === 403 || in_array($code, [10, 200, 230, 294], true) => 'Token lacks permission for this WhatsApp asset. Confirm WhatsApp permissions on the token.',
+            $status === 429 => 'Meta rate limit reached. Wait briefly and retry.',
+            $status >= 500 => 'Meta is temporarily unavailable. Retry shortly.',
+            default => $providerMessage !== null && $providerMessage !== ''
+                ? $providerMessage
+                : 'HTTP '.$status,
+        };
+
+        return new MetaGraphException(
+            $prefix.': '.$hint,
+            retryable: $retryable,
+            httpStatus: $status,
+            providerErrorCode: $code,
+        );
+    }
+
+    private function redact(string $message): string
+    {
+        $message = preg_replace('/\bEAAG[A-Za-z0-9]+/', '[redacted-token]', $message) ?? $message;
+        $message = preg_replace('/access_token=[^&\s]+/i', 'access_token=[redacted]', $message) ?? $message;
+        $message = preg_replace('/client_secret=[^&\s]+/i', 'client_secret=[redacted]', $message) ?? $message;
+
+        return mb_substr($message, 0, 300);
     }
 }

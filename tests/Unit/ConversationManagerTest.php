@@ -2,22 +2,21 @@
 
 namespace Tests\Unit;
 
-use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
+use App\Domain\AI\Data\AiTokenUsage;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
-use App\Domain\Chatbot\Services\SalesAssistantService;
 use App\Domain\Conversations\Models\Conversation;
-use App\Domain\Conversations\Services\ConversationManager;
 use App\Models\User;
 use Database\Seeders\TestProductSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Mockery;
-use RuntimeException;
+use Tests\Support\MocksAiProvider;
 use Tests\TestCase;
 
 class ConversationManagerTest extends TestCase
 {
     use RefreshDatabase;
+    use MocksAiProvider;
 
     private const TEST_ROLE = 'member';
 
@@ -40,25 +39,22 @@ class ConversationManagerTest extends TestCase
             'content' => 'Hello! How can I help?',
         ]);
 
-        $provider = Mockery::mock(AIProviderInterface::class);
-        $provider->shouldReceive('name')->andReturn('gemini');
-        $provider->shouldReceive('generate')
-            ->once()
-            ->withArgs(function (string $systemPrompt, string $userMessage, array $options) use ($business): bool {
-                $this->assertStringContainsString('tenant sales assistant', $systemPrompt);
-                $this->assertStringContainsString("Women's Linen Dress", $systemPrompt);
-                $this->assertStringContainsString('LKR', $systemPrompt);
-                $this->assertStringContainsString($business->name, $systemPrompt);
-                $this->assertSame('pink L thiyenawada?', $userMessage);
-                $this->assertCount(2, $options['history']);
-                $this->assertSame('user', $options['history'][0]['role']);
-                $this->assertSame('model', $options['history'][1]['role']);
+        $this->mockAiProvider(function (string $systemPrompt, string $userMessage, array $options) use ($business): AiProviderResponse {
+            $this->assertStringContainsString('tenant sales assistant', $systemPrompt);
+            $this->assertStringContainsString("Women's Linen Dress", $systemPrompt);
+            $this->assertStringContainsString('LKR', $systemPrompt);
+            $this->assertStringContainsString($business->name, $systemPrompt);
+            $this->assertSame('pink L thiyenawada?', $userMessage);
+            $this->assertCount(2, $options['history']);
+            $this->assertSame('user', $options['history'][0]['role']);
+            $this->assertSame('model', $options['history'][1]['role']);
 
-                return true;
-            })
-            ->andReturn('Pink L is currently unavailable.');
-
-        $this->app->instance(AIProviderInterface::class, $provider);
+            return new AiProviderResponse(
+                text: 'Pink L is currently unavailable.',
+                provider: 'gemini',
+                usage: AiTokenUsage::unavailable(),
+            );
+        });
 
         $manager = $this->app->make(\App\Domain\Conversations\Services\ConversationManager::class);
 
@@ -81,27 +77,31 @@ class ConversationManagerTest extends TestCase
             'status' => 'ai_handling',
         ]);
 
-        $provider = Mockery::mock(AIProviderInterface::class);
-        $provider->shouldReceive('name')->andReturn('gemini');
-        $provider->shouldReceive('generate')
-            ->once()
-            ->andThrow(new RuntimeException('boom AIzaSyLeakSecretKey1234567890'));
-
-        $this->app->instance(AIProviderInterface::class, $provider);
+        $this->mockAiProvider(new \App\Domain\AI\Exceptions\AiGatewayException(
+            message: 'boom AIzaSyLeakSecretKey1234567890',
+            outcome: \App\Domain\AI\Enums\AiRequestOutcome::ProviderError,
+            retryable: false,
+            httpStatus: 500,
+            provider: 'gemini',
+        ));
 
         $manager = $this->app->make(\App\Domain\Conversations\Services\ConversationManager::class);
 
         try {
             $manager->handleCustomerMessage($conversation, 'hello');
             $this->fail('Expected RuntimeException was not thrown.');
-        } catch (RuntimeException $e) {
+        } catch (\App\Domain\AI\Exceptions\AiGatewayException $e) {
             $this->assertStringContainsString('Failed to generate assistant response', $e->getMessage());
             $this->assertStringNotContainsString('AIzaSyLeakSecretKey1234567890', $e->getMessage());
+            $this->assertSame(\App\Domain\AI\Enums\AiRequestOutcome::ProviderError, $e->outcome);
+            $this->assertSame(500, $e->httpStatus);
         }
 
         $customer = $conversation->messages()->where('role', 'customer')->first();
         $this->assertNotNull($customer);
         $this->assertTrue((bool) data_get($customer->metadata, 'ai_error'));
+        $this->assertSame(500, data_get($customer->metadata, 'ai_http_status'));
+        $this->assertNotEmpty(data_get($customer->metadata, 'ai_request_id'));
         $this->assertStringNotContainsString(
             'AIzaSyLeakSecretKey1234567890',
             (string) data_get($customer->metadata, 'ai_error_message')

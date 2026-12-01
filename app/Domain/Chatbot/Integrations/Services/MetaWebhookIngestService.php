@@ -8,6 +8,7 @@ use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -26,7 +27,20 @@ class MetaWebhookIngestService
     public function accept(PlatformIdentifier $platform, array $payload, array $safeHeaders = []): array
     {
         $dedupeKey = $this->buildDedupeKey($platform, $payload);
+        $externalAccountId = $this->extractExternalAccountId($platform, $payload);
         $connection = $this->resolveConnection($platform, $payload);
+        $correlationId = isset($safeHeaders['correlation_id']) && is_string($safeHeaders['correlation_id'])
+            ? $safeHeaders['correlation_id']
+            : null;
+
+        Log::info('meta_webhook_tenant_resolution', [
+            'correlation_id' => $correlationId,
+            'platform' => $platform->value,
+            'external_account_id' => $externalAccountId,
+            'platform_connection_id' => $connection?->id,
+            'business_id' => $connection?->business_id,
+            'resolved' => $connection !== null,
+        ]);
 
         try {
             $event = DB::transaction(function () use ($platform, $payload, $safeHeaders, $dedupeKey, $connection): PlatformWebhookEvent {
@@ -57,10 +71,42 @@ class MetaWebhookIngestService
                 throw $e;
             }
 
+            Log::info('meta_webhook_duplicate_delivery', [
+                'correlation_id' => $correlationId,
+                'platform' => $platform->value,
+                'webhook_event_id' => $existing->id,
+                'dedupe_key' => $dedupeKey,
+                'existing_status' => $existing->status,
+                'external_account_id' => $externalAccountId,
+                'business_id' => $existing->business_id,
+            ]);
+
+            // Meta redelivery after durable accept but before a worker claimed the job.
+            if ($existing->status === 'accepted' && $existing->processed_at === null) {
+                ProcessPlatformWebhookEvent::dispatch($existing->id);
+
+                Log::info('meta_webhook_duplicate_requeued', [
+                    'correlation_id' => $correlationId,
+                    'webhook_event_id' => $existing->id,
+                    'dedupe_key' => $dedupeKey,
+                ]);
+            }
+
             return ['event' => $existing, 'duplicate' => true];
         }
 
         ProcessPlatformWebhookEvent::dispatch($event->id);
+
+        Log::info('meta_webhook_persisted', [
+            'correlation_id' => $correlationId,
+            'platform' => $platform->value,
+            'webhook_event_id' => $event->id,
+            'dedupe_key' => $dedupeKey,
+            'external_account_id' => $externalAccountId,
+            'platform_connection_id' => $connection?->id,
+            'business_id' => $connection?->business_id,
+            'job_dispatched' => true,
+        ]);
 
         return ['event' => $event, 'duplicate' => false];
     }

@@ -3,9 +3,10 @@
 namespace App\Domain\Conversations\Services;
 
 /**
- * Builds customer-facing chatbot replies.
+ * Intentionally unused stub.
  *
- * Foundation stub — generation logic is intentionally not implemented yet.
+ * Customer-facing replies are produced by SalesAssistantService via the shared
+ * AI gateway. Do not treat this empty class as a shipped feature.
  */
 class ResponseGenerator
 {

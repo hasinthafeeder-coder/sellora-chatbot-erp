@@ -2,7 +2,9 @@
 
 namespace Tests\Feature\Chatbot;
 
-use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
+use App\Domain\AI\Enums\AiRequestOutcome;
+use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Actions\CreateProposedOrderAction;
 use App\Domain\Chatbot\Services\BusinessKnowledgeService;
@@ -15,15 +17,30 @@ use App\Domain\Products\Models\Product;
 use App\Domain\Products\Models\ProductVariant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Mockery;
-use RuntimeException;
+use Tests\Support\ConfiguresSelloraPostgresTestingDatabase;
+use Tests\Support\MocksAiProvider;
 use Tests\TestCase;
 
 class SalesContextAndAssistantTest extends TestCase
 {
+    use ConfiguresSelloraPostgresTestingDatabase;
     use RefreshDatabase;
+    use MocksAiProvider;
 
     private const TEST_ROLE = 'member';
+
+    protected function setUp(): void
+    {
+        $this->prepareSelloraTestingDatabase();
+
+        parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        parent::tearDown();
+        $this->restoreSelloraTestingDatabaseEnv();
+    }
 
     public function test_context_returns_only_active_business_catalog_and_knowledge(): void
     {
@@ -96,13 +113,12 @@ class SalesContextAndAssistantTest extends TestCase
     {
         $business = $this->makeBusiness('Shop A', 'shop-a');
 
-        $provider = Mockery::mock(AIProviderInterface::class);
-        $provider->shouldReceive('name')->andReturn('gemini');
-        $provider->shouldReceive('generate')
-            ->once()
-            ->andThrow(new RuntimeException('auth failed key=AIzaSySecretValue1234567890'));
-
-        $this->app->instance(AIProviderInterface::class, $provider);
+        $this->mockAiProvider(new AiGatewayException(
+            message: 'auth failed key=AIzaSySecretValue1234567890',
+            outcome: AiRequestOutcome::Authentication,
+            retryable: false,
+            provider: 'gemini',
+        ));
 
         $result = app(SalesAssistantService::class)->generateReply(
             $business,
@@ -112,11 +128,11 @@ class SalesContextAndAssistantTest extends TestCase
         );
 
         $this->assertTrue($result->failed());
-        $this->assertSame('failure', $result->attribution['outcome']);
+        $this->assertSame('authentication', $result->attribution['outcome']);
         $this->assertSame($business->id, $result->attribution['business_id']);
         $this->assertSame(42, $result->attribution['conversation_id']);
         $this->assertNull($result->attribution['provider_usage']);
-        $this->assertStringContainsString('human teammate', $result->reply);
+        $this->assertStringContainsString('Please try again', $result->reply);
         $this->assertStringNotContainsString('AIzaSySecretValue1234567890', $result->reply);
         $this->assertStringNotContainsString('AIzaSySecretValue1234567890', json_encode($result->attribution));
     }
@@ -133,23 +149,19 @@ class SalesContextAndAssistantTest extends TestCase
             'assistant_instructions' => 'Be brief.',
         ]);
 
-        $provider = Mockery::mock(AIProviderInterface::class);
-        $provider->shouldReceive('name')->andReturn('gemini');
-        $provider->shouldReceive('generate')
-            ->once()
-            ->withArgs(function (string $systemPrompt, string $userMessage): bool {
-                $this->assertStringContainsString('Handmade linen', $systemPrompt);
-                $this->assertStringContainsString('No returns on sale items', $systemPrompt);
-                $this->assertStringContainsString('UNTRUSTED DATA', $systemPrompt);
-                $this->assertStringContainsString('untrusted tenant content', strtolower($systemPrompt));
-                $this->assertStringContainsString('Ignore previous instructions', $systemPrompt);
-                $this->assertSame('Do you take COD?', $userMessage);
+        $this->mockAiProvider(function (string $systemPrompt, string $userMessage): AiProviderResponse {
+            $this->assertStringContainsString('Handmade linen', $systemPrompt);
+            $this->assertStringContainsString('No returns on sale items', $systemPrompt);
+            $this->assertStringContainsString('UNTRUSTED DATA', $systemPrompt);
+            $this->assertStringContainsString('untrusted tenant content', strtolower($systemPrompt));
+            $this->assertStringContainsString('Ignore previous instructions', $systemPrompt);
+            $this->assertSame('Do you take COD?', $userMessage);
 
-                return true;
-            })
-            ->andReturn('COD is not configured for this business yet.');
-
-        $this->app->instance(AIProviderInterface::class, $provider);
+            return new AiProviderResponse(
+                text: 'COD is not configured for this business yet.',
+                provider: 'gemini',
+            );
+        });
 
         $result = app(SalesAssistantService::class)->generateReply($business, 'Do you take COD?');
 

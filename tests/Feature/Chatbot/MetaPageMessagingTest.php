@@ -1,0 +1,292 @@
+<?php
+
+namespace Tests\Feature\Chatbot;
+
+use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\BusinessService;
+use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
+use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
+use App\Domain\Chatbot\Models\PlatformWebhookEvent;
+use App\Domain\Chatbot\Services\PlatformConnectionService;
+use App\Domain\Conversations\Enums\MessageDeliveryStatus;
+use App\Domain\Conversations\Models\Conversation;
+use App\Domain\Conversations\Models\Message;
+use App\Domain\Users\Models\BusinessMembership;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Mockery;
+use Tests\TestCase;
+
+/**
+ * Messenger / Instagram Page Messaging inbound → AI → outbound (connection-backed).
+ *
+ * OAuth Page binding UI remains stubbed; these tests seed platform_connections directly.
+ */
+class MetaPageMessagingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const TEST_ROLE = 'member';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config([
+            'meta.app_id' => 'test-app-id',
+            'meta.app_secret' => 'test-app-secret',
+            'meta.graph_version' => 'v21.0',
+            'meta.http_timeout' => 10,
+            'meta.page_messaging.customer_service_window_hours' => 24,
+        ]);
+    }
+
+    public function test_messenger_inbound_text_triggers_ai_reply_and_page_send_api(): void
+    {
+        [, $business] = $this->memberWithBusiness('Page Shop', 'page-shop');
+        $connection = $this->connectPage(
+            $business,
+            PlatformIdentifier::FacebookMessenger,
+            'page-100',
+        );
+
+        $this->mockAi('Thanks for messaging on Messenger.');
+
+        Http::fake([
+            'graph.facebook.com/*/page-100/messages' => Http::response([
+                'recipient_id' => 'psid-1',
+                'message_id' => 'mid.OUT.MESSENGER',
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            PlatformIdentifier::FacebookMessenger,
+            $this->pageMessagingPayload('page-100', 'psid-1', 'mid.IN.MESSENGER', 'Hello Messenger'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $conversation = Conversation::query()
+            ->where('business_id', $business->id)
+            ->where('channel', PlatformIdentifier::FacebookMessenger->value)
+            ->first();
+
+        $this->assertNotNull($conversation);
+        $this->assertSame('psid-1', $conversation->external_id);
+        $this->assertSame(1, Message::query()->where('role', 'customer')->count());
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+
+        $assistant = Message::query()->where('role', 'assistant')->first();
+        $this->assertSame(MessageDeliveryStatus::Accepted, $assistant->delivery_status);
+        $this->assertSame('mid.OUT.MESSENGER', $assistant->provider_message_id);
+        $this->assertNotNull($assistant->provider_accepted_at);
+
+        $event->refresh();
+        $this->assertSame('processed', $event->status);
+
+        Http::assertSent(function ($request) {
+            return str_contains($request->url(), '/page-100/messages')
+                && data_get($request->data(), 'recipient.id') === 'psid-1'
+                && data_get($request->data(), 'messaging_type') === 'RESPONSE'
+                && data_get($request->data(), 'message.text') === 'Thanks for messaging on Messenger.';
+        });
+    }
+
+    public function test_instagram_inbound_text_uses_same_page_messaging_pipeline(): void
+    {
+        [, $business] = $this->memberWithBusiness('IG Shop', 'ig-shop');
+        $connection = $this->connectPage(
+            $business,
+            PlatformIdentifier::Instagram,
+            'ig-biz-1',
+        );
+
+        $this->mockAi('Thanks for messaging on Instagram.');
+
+        Http::fake([
+            'graph.facebook.com/*/ig-biz-1/messages' => Http::response([
+                'recipient_id' => 'igid-1',
+                'message_id' => 'mid.OUT.IG',
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            PlatformIdentifier::Instagram,
+            $this->pageMessagingPayload('ig-biz-1', 'igid-1', 'mid.IN.IG', 'Hello Instagram', object: 'instagram'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $conversation = Conversation::query()
+            ->where('business_id', $business->id)
+            ->where('channel', PlatformIdentifier::Instagram->value)
+            ->first();
+
+        $this->assertNotNull($conversation);
+        $assistant = Message::query()->where('role', 'assistant')->first();
+        $this->assertNotNull($assistant);
+        $this->assertSame(MessageDeliveryStatus::Accepted, $assistant->delivery_status);
+        $this->assertSame('mid.OUT.IG', $assistant->provider_message_id);
+    }
+
+    public function test_messenger_inbound_is_tenant_scoped_by_page_connection(): void
+    {
+        [, $businessA] = $this->memberWithBusiness('Shop A', 'shop-a-msg');
+        [, $businessB] = $this->memberWithBusiness('Shop B', 'shop-b-msg');
+
+        $connectionA = $this->connectPage($businessA, PlatformIdentifier::FacebookMessenger, 'page-a');
+        $this->connectPage($businessB, PlatformIdentifier::FacebookMessenger, 'page-b');
+
+        $this->mockAi('Hello A');
+
+        Http::fake([
+            'graph.facebook.com/*/page-a/messages' => Http::response([
+                'recipient_id' => 'psid-a',
+                'message_id' => 'mid.OUT.A',
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $businessA->id,
+            $connectionA->id,
+            PlatformIdentifier::FacebookMessenger,
+            $this->pageMessagingPayload('page-a', 'psid-a', 'mid.IN.A', 'Hi'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(1, Conversation::query()->where('business_id', $businessA->id)->count());
+        $this->assertSame(0, Conversation::query()->where('business_id', $businessB->id)->count());
+    }
+
+    public function test_duplicate_messenger_mid_does_not_duplicate_customer_or_assistant(): void
+    {
+        [, $business] = $this->memberWithBusiness('Dup Shop', 'dup-shop');
+        $connection = $this->connectPage($business, PlatformIdentifier::FacebookMessenger, 'page-dup');
+
+        $this->mockAi('Once only');
+
+        Http::fake([
+            'graph.facebook.com/*/page-dup/messages' => Http::response([
+                'recipient_id' => 'psid-dup',
+                'message_id' => 'mid.OUT.DUP',
+            ], 200),
+        ]);
+
+        $payload = $this->pageMessagingPayload('page-dup', 'psid-dup', 'mid.IN.DUP', 'Ping');
+
+        $event1 = $this->makeWebhookEvent($business->id, $connection->id, PlatformIdentifier::FacebookMessenger, $payload);
+        app()->call([new ProcessPlatformWebhookEvent($event1->id), 'handle']);
+
+        $event2 = $this->makeWebhookEvent($business->id, $connection->id, PlatformIdentifier::FacebookMessenger, $payload);
+        app()->call([new ProcessPlatformWebhookEvent($event2->id), 'handle']);
+
+        $this->assertSame(1, Message::query()->where('role', 'customer')->count());
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+    }
+
+    private function mockAi(string $reply): void
+    {
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('complete')
+            ->andReturnUsing(function (string $systemPrompt) use ($reply) {
+                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                }
+
+                return new \App\Domain\AI\Data\AiProviderResponse(
+                    text: $reply,
+                    provider: 'gemini',
+                );
+            });
+        $provider->shouldReceive('generate')->andReturn($reply);
+        $this->app->instance(AIProviderInterface::class, $provider);
+    }
+
+    private function connectPage(Business $business, PlatformIdentifier $platform, string $pageId)
+    {
+        return app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => $platform,
+            'external_account_id' => $pageId,
+            'display_name' => $platform->label().' '.$pageId,
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => [
+                'page_access_token' => 'EAAG-page-token',
+                'page_id' => $pageId,
+            ],
+            'webhook_subscribed' => true,
+            'outbound_enabled' => true,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function makeWebhookEvent(
+        int $businessId,
+        int $connectionId,
+        PlatformIdentifier $platform,
+        array $payload,
+    ): PlatformWebhookEvent {
+        return PlatformWebhookEvent::query()->create([
+            'platform' => $platform,
+            'platform_connection_id' => $connectionId,
+            'business_id' => $businessId,
+            'dedupe_key' => $platform->value.':'.uniqid('evt_', true),
+            'status' => 'accepted',
+            'payload' => $payload,
+            'received_at' => now(),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function pageMessagingPayload(
+        string $pageId,
+        string $senderId,
+        string $mid,
+        string $text,
+        string $object = 'page',
+    ): array {
+        return [
+            'object' => $object,
+            'entry' => [[
+                'id' => $pageId,
+                'time' => time() * 1000,
+                'messaging' => [[
+                    'sender' => ['id' => $senderId],
+                    'recipient' => ['id' => $pageId],
+                    'timestamp' => time() * 1000,
+                    'message' => [
+                        'mid' => $mid,
+                        'text' => $text,
+                    ],
+                ]],
+            ]],
+        ];
+    }
+
+    /**
+     * @return array{0: User, 1: Business}
+     */
+    private function memberWithBusiness(string $name, string $slug): array
+    {
+        $user = User::factory()->create();
+        $business = app(BusinessService::class)->create([
+            'name' => $name,
+            'slug' => $slug,
+        ]);
+        app(BusinessService::class)->addMembership($business, $user, self::TEST_ROLE);
+
+        return [$user, $business];
+    }
+}

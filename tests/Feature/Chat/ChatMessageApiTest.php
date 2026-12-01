@@ -3,6 +3,8 @@
 namespace Tests\Feature\Chat;
 
 use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Enums\AiRequestOutcome;
+use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
@@ -12,6 +14,7 @@ use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Database\Seeders\TestProductSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Mockery;
 use Tests\TestCase;
 
@@ -64,15 +67,23 @@ class ChatMessageApiTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
-        $provider->shouldReceive('generate')
-            ->once()
-            ->withArgs(function (string $systemPrompt, string $userMessage, array $options): bool {
-                return str_contains($systemPrompt, "Women's Linen Dress")
-                    && str_contains($systemPrompt, 'Authoritative business and product knowledge')
-                    && $userMessage === 'black colour eka thiyenawada?'
-                    && array_key_exists('history', $options);
-            })
-            ->andReturn('Ow, Black colour eka thiyenawa. Size eka mokadda?');
+        $provider->shouldReceive('complete')
+            ->andReturnUsing(function (string $systemPrompt, string $userMessage, array $options = []) {
+                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                }
+
+                $this->assertStringContainsString("Women's Linen Dress", $systemPrompt);
+                $this->assertStringContainsString('Authoritative business and product knowledge', $systemPrompt);
+                $this->assertSame('black colour eka thiyenawada?', $userMessage);
+                $this->assertArrayHasKey('history', $options);
+
+                return new \App\Domain\AI\Data\AiProviderResponse(
+                    text: 'Ow, Black colour eka thiyenawa. Size eka mokadda?',
+                    provider: 'gemini',
+                );
+            });
+        $provider->shouldReceive('generate')->andReturn('Ow, Black colour eka thiyenawa. Size eka mokadda?');
 
         $this->app->instance(AIProviderInterface::class, $provider);
 
@@ -104,14 +115,36 @@ class ChatMessageApiTest extends TestCase
 
     public function test_chat_message_returns_502_without_leaking_provider_errors(): void
     {
+        config([
+            'ai.gateway.max_retries' => 0,
+            'ai.gateway.sleep_enabled' => false,
+        ]);
+
         [$user, $business] = $this->memberWithBusiness();
         $conversation = $this->conversationFor($business);
 
+        $logged = [];
+        Log::listen(function (\Illuminate\Log\Events\MessageLogged $event) use (&$logged): void {
+            $logged[] = [
+                'level' => $event->level,
+                'message' => $event->message,
+                'context' => $event->context,
+            ];
+        });
+
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
-        $provider->shouldReceive('generate')
+        $provider->shouldReceive('complete')
             ->once()
-            ->andThrow(new \RuntimeException('Gemini API request failed: 500 secret-key-xyz'));
+            ->andThrow(new AiGatewayException(
+                message: 'Gemini API request failed: 500 secret-key-xyz',
+                outcome: AiRequestOutcome::ProviderError,
+                retryable: true,
+                httpStatus: 500,
+                provider: 'gemini',
+                model: 'gemini-3.6-flash',
+            ));
+        $provider->shouldReceive('generate')->andThrow(new \RuntimeException('Gemini API request failed: 500 secret-key-xyz'));
 
         $this->app->instance(AIProviderInterface::class, $provider);
 
@@ -122,7 +155,7 @@ class ChatMessageApiTest extends TestCase
             ]);
 
         $response->assertStatus(502)
-            ->assertJsonPath('message', 'The assistant could not generate a reply.')
+            ->assertJsonPath('message', 'The assistant could not generate a reply right now. Please try again.')
             ->assertJsonMissingPath('error');
 
         $this->assertStringNotContainsString('secret-key-xyz', $response->getContent());
@@ -138,6 +171,254 @@ class ChatMessageApiTest extends TestCase
             'conversation_id' => $conversation->id,
             'role' => 'assistant',
         ]);
+
+        $customer = Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('role', 'customer')
+            ->first();
+        $this->assertNotNull($customer);
+        $this->assertSame(AiRequestOutcome::ProviderError->value, data_get($customer->metadata, 'ai_outcome'));
+        $this->assertSame(500, data_get($customer->metadata, 'ai_http_status'));
+        $this->assertTrue((bool) data_get($customer->metadata, 'ai_retryable'));
+        $this->assertNotEmpty(data_get($customer->metadata, 'ai_request_id'));
+
+        $generationFailed = collect($logged)->first(
+            fn (array $entry): bool => ($entry['message'] ?? null) === 'chat.assistant_generation_failed'
+        );
+        $this->assertNotNull($generationFailed);
+        $this->assertSame(AiRequestOutcome::ProviderError->value, $generationFailed['context']['outcome'] ?? null);
+        $this->assertSame(500, $generationFailed['context']['http_status'] ?? null);
+        $this->assertSame('gemini', $generationFailed['context']['provider'] ?? null);
+        $this->assertStringNotContainsString('secret-key-xyz', json_encode($generationFailed['context']) ?: '');
+
+        $apiUnavailable = collect($logged)->first(
+            fn (array $entry): bool => ($entry['message'] ?? null) === 'chat.api.assistant_reply_unavailable'
+        );
+        $this->assertNotNull($apiUnavailable);
+        $this->assertSame(AiRequestOutcome::ProviderError->value, $apiUnavailable['context']['outcome'] ?? null);
+        $this->assertSame(500, $apiUnavailable['context']['http_status'] ?? null);
+        $this->assertStringNotContainsString('secret-key-xyz', json_encode($apiUnavailable['context']) ?: '');
+    }
+
+    public function test_chat_message_returns_502_when_gemini_api_key_missing(): void
+    {
+        [$user, $business] = $this->memberWithBusiness();
+        $conversation = $this->conversationFor($business);
+
+        config(['ai.gemini.api_key' => null]);
+
+        $logged = [];
+        Log::listen(function (\Illuminate\Log\Events\MessageLogged $event) use (&$logged): void {
+            $logged[] = [
+                'message' => $event->message,
+                'context' => $event->context,
+            ];
+        });
+
+        $response = $this->actingAs($user)
+            ->withHeaders($this->businessHeaders($business))
+            ->postJson("/api/chat/conversations/{$conversation->id}/messages", [
+                'message' => 'hello',
+            ]);
+
+        $response->assertStatus(502)
+            ->assertJsonPath('message', 'The assistant could not generate a reply right now. Please try again.')
+            ->assertJsonMissingPath('error');
+
+        $this->assertStringNotContainsString('GEMINI_API_KEY', $response->getContent());
+
+        $this->assertDatabaseHas('messages', [
+            'conversation_id' => $conversation->id,
+            'role' => 'customer',
+            'content' => 'hello',
+        ]);
+
+        $this->assertDatabaseMissing('messages', [
+            'conversation_id' => $conversation->id,
+            'role' => 'assistant',
+        ]);
+
+        $customer = Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('role', 'customer')
+            ->first();
+        $this->assertSame(AiRequestOutcome::Configuration->value, data_get($customer?->metadata, 'ai_outcome'));
+
+        $generationFailed = collect($logged)->first(
+            fn (array $entry): bool => ($entry['message'] ?? null) === 'chat.assistant_generation_failed'
+        );
+        $this->assertNotNull($generationFailed);
+        $this->assertSame(AiRequestOutcome::Configuration->value, $generationFailed['context']['outcome'] ?? null);
+        $this->assertFalse((bool) ($generationFailed['context']['retryable'] ?? true));
+    }
+
+    public function test_chat_message_returns_502_on_empty_provider_response(): void
+    {
+        [$user, $business] = $this->memberWithBusiness();
+        $conversation = $this->conversationFor($business);
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('complete')
+            ->once()
+            ->andThrow(new AiGatewayException(
+                message: 'Gemini Interactions API returned an empty assistant text response.',
+                outcome: AiRequestOutcome::InvalidResponse,
+                retryable: false,
+                httpStatus: 200,
+                provider: 'gemini',
+            ));
+
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        $this->actingAs($user)
+            ->withHeaders($this->businessHeaders($business))
+            ->postJson("/api/chat/conversations/{$conversation->id}/messages", [
+                'message' => 'hello',
+            ])
+            ->assertStatus(502)
+            ->assertJsonPath('message', 'The assistant could not generate a reply right now. Please try again.');
+
+        $this->assertDatabaseMissing('messages', [
+            'conversation_id' => $conversation->id,
+            'role' => 'assistant',
+        ]);
+    }
+
+    public function test_chat_message_returns_502_on_authentication_failure(): void
+    {
+        [$user, $business] = $this->memberWithBusiness();
+        $conversation = $this->conversationFor($business);
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('complete')
+            ->once()
+            ->andThrow(new AiGatewayException(
+                message: 'Gemini API authentication/authorization failed (HTTP 401). Check GEMINI_API_KEY.',
+                outcome: AiRequestOutcome::Authentication,
+                retryable: false,
+                httpStatus: 401,
+                provider: 'gemini',
+            ));
+
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        $response = $this->actingAs($user)
+            ->withHeaders($this->businessHeaders($business))
+            ->postJson("/api/chat/conversations/{$conversation->id}/messages", [
+                'message' => 'hello',
+            ]);
+
+        $response->assertStatus(502)
+            ->assertJsonPath('message', 'The assistant could not generate a reply right now. Please try again.');
+
+        $this->assertStringNotContainsString('GEMINI_API_KEY', $response->getContent());
+        $this->assertDatabaseMissing('messages', [
+            'conversation_id' => $conversation->id,
+            'role' => 'assistant',
+        ]);
+    }
+
+    public function test_chat_message_timeout_returns_user_friendly_502_without_leaking_internals(): void
+    {
+        config([
+            'ai.gateway.max_retries' => 0,
+            'ai.gateway.sleep_enabled' => false,
+        ]);
+
+        [$user, $business] = $this->memberWithBusiness();
+        $conversation = $this->conversationFor($business);
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('complete')
+            ->once()
+            ->andThrow(new AiGatewayException(
+                message: 'Gemini API network/timeout error: cURL error 28: Operation timed out after 20001 milliseconds',
+                outcome: AiRequestOutcome::Timeout,
+                retryable: true,
+                provider: 'gemini',
+                model: 'gemini-3.6-flash',
+            ));
+
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        $response = $this->actingAs($user)
+            ->withHeaders($this->businessHeaders($business))
+            ->postJson("/api/chat/conversations/{$conversation->id}/messages", [
+                'message' => 'hello timeout',
+            ]);
+
+        $response->assertStatus(502)
+            ->assertJsonPath(
+                'message',
+                'The response could not be generated right now. Please try again in a moment.'
+            );
+
+        $this->assertStringNotContainsString('cURL', $response->getContent());
+        $this->assertStringNotContainsString('timed out', $response->getContent());
+        $this->assertStringNotContainsString('Gemini', $response->getContent());
+        $this->assertStringNotContainsString('Maximum execution time', $response->getContent());
+
+        $this->assertDatabaseHas('messages', [
+            'conversation_id' => $conversation->id,
+            'role' => 'customer',
+            'content' => 'hello timeout',
+        ]);
+        $this->assertDatabaseMissing('messages', [
+            'conversation_id' => $conversation->id,
+            'role' => 'assistant',
+        ]);
+
+        $customer = Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('role', 'customer')
+            ->first();
+        $this->assertSame(AiRequestOutcome::Timeout->value, data_get($customer?->metadata, 'ai_outcome'));
+    }
+
+    public function test_chat_message_connection_timeout_returns_user_friendly_502(): void
+    {
+        config([
+            'ai.gateway.max_retries' => 0,
+            'ai.gateway.sleep_enabled' => false,
+        ]);
+
+        [$user, $business] = $this->memberWithBusiness();
+        $conversation = $this->conversationFor($business);
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('complete')
+            ->once()
+            ->andThrow(new AiGatewayException(
+                message: 'Gemini API connection error: cURL error 7: Failed to connect',
+                outcome: AiRequestOutcome::ConnectionError,
+                retryable: true,
+                provider: 'gemini',
+            ));
+
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        $this->actingAs($user)
+            ->withHeaders($this->businessHeaders($business))
+            ->postJson("/api/chat/conversations/{$conversation->id}/messages", [
+                'message' => 'hello connect',
+            ])
+            ->assertStatus(502)
+            ->assertJsonPath(
+                'message',
+                'The response could not be generated right now. Please try again in a moment.'
+            )
+            ->assertJsonMissingPath('error');
+
+        $this->assertDatabaseHas('messages', [
+            'conversation_id' => $conversation->id,
+            'role' => 'customer',
+            'content' => 'hello connect',
+        ]);
+        $this->assertSame(1, Message::query()->where('conversation_id', $conversation->id)->count());
     }
 
     public function test_conversation_can_be_created_and_fetched(): void

@@ -3,7 +3,7 @@
 namespace App\Domain\Conversations\Services;
 
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
-use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppOutboundDispatcher;
+use App\Domain\Chatbot\Services\PlatformOutboundRouter;
 use App\Domain\Conversations\Enums\ConversationEventType;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
@@ -15,14 +15,14 @@ use InvalidArgumentException;
 /**
  * Human agent replies and internal notes.
  *
- * Customer-visible human replies use the WhatsApp outbound dispatcher when a
- * real WhatsApp transport is linked. Internal notes are never dispatched.
+ * Customer-visible human replies use the channel outbound router when a real
+ * messaging transport is linked. Internal notes are never dispatched.
  */
 class ConversationAgentService
 {
     public function __construct(
         private readonly ConversationEventLogger $events,
-        private readonly WhatsAppOutboundDispatcher $outbound,
+        private readonly PlatformOutboundRouter $outbound,
     ) {}
 
     public function addHumanReply(Conversation $conversation, User $actor, string $content): Message

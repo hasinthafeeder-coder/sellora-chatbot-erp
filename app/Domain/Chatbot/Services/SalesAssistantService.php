@@ -2,11 +2,15 @@
 
 namespace App\Domain\Chatbot\Services;
 
-use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Contracts\AiGatewayInterface;
+use App\Domain\AI\Data\AiGatewayRequest;
+use App\Domain\AI\Enums\AiRequestOutcome;
+use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\AI\Services\PromptLoader;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Data\SalesAssistantResult;
 use App\Domain\Chatbot\Data\SalesContext;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -17,13 +21,15 @@ use Throwable;
  * Accepts trusted server-side Business + optional conversation id.
  * Customer messages and tenant FAQ/instruction text are untrusted content.
  * Does not write orders, mutate inventory, or expose provider credentials.
+ * Provider HTTP goes through the shared AI gateway (timeouts/retries/telemetry).
  */
 class SalesAssistantService
 {
     public function __construct(
-        private readonly AIProviderInterface $ai,
+        private readonly AiGatewayInterface $gateway,
         private readonly PromptLoader $prompts,
         private readonly SalesContextService $salesContext,
+        private readonly FaqLearningService $faqLearning,
     ) {}
 
     /**
@@ -43,38 +49,79 @@ class SalesAssistantService
         $attributionBase = [
             'business_id' => (int) $business->id,
             'conversation_id' => $conversationId,
-            'provider' => $this->ai->name(),
+            'provider' => (string) config('ai.default', 'gemini'),
             'model' => $model,
             'request_id' => $requestId,
             'provider_usage' => null,
             'error_class' => null,
+            'attempt_count' => null,
+            'duration_ms' => null,
         ];
 
         try {
-            $reply = $this->ai->generate(
-                $systemPrompt,
-                $customerMessage,
-                [
-                    'history' => $history,
-                    'model' => $model,
-                ]
-            );
-        } catch (Throwable $e) {
+            $result = $this->gateway->generate(new AiGatewayRequest(
+                systemPrompt: $systemPrompt,
+                userMessage: $customerMessage,
+                history: $history,
+                model: $model,
+                correlationId: $requestId,
+                businessId: (int) $business->id,
+                conversationId: $conversationId,
+            ));
+        } catch (AiGatewayException $e) {
+            // Gateway already recorded ai.gateway.request telemetry. Preserve safe
+            // diagnostic fields so ConversationManager / chat API can log outcomes
+            // without exposing prompts, credentials, or raw provider payloads.
             return new SalesAssistantResult(
                 success: false,
-                reply: 'I could not generate a reply right now. A human teammate can help if you prefer.',
+                reply: 'The response could not be generated right now. Please try again in a moment.',
                 attribution: array_merge($attributionBase, [
-                    'outcome' => 'failure',
+                    'outcome' => $e->outcome->value,
                     'error_class' => class_basename($e),
+                    'provider' => $e->provider !== '' ? $e->provider : $attributionBase['provider'],
+                    'model' => $e->model ?? $model,
+                    'http_status' => $e->httpStatus,
+                    'retryable' => $e->isRetryable(),
+                    // Categorical only — detailed (already-redacted) text lives in ai.gateway.request.
+                    'error_code' => $this->categoricalErrorCode($e->outcome, $e->httpStatus),
+                    'duration_ms' => null,
+                    'attempt_count' => null,
+                ]),
+            );
+        } catch (Throwable $e) {
+            Log::warning('chat.sales_assistant.unexpected_failure', [
+                'business_id' => (int) $business->id,
+                'conversation_id' => $conversationId,
+                'request_id' => $requestId,
+                'provider' => $attributionBase['provider'],
+                'model' => $model,
+                'outcome' => AiRequestOutcome::Unknown->value,
+                'error_class' => class_basename($e),
+            ]);
+
+            return new SalesAssistantResult(
+                success: false,
+                reply: 'The response could not be generated right now. Please try again in a moment.',
+                attribution: array_merge($attributionBase, [
+                    'outcome' => AiRequestOutcome::Unknown->value,
+                    'error_class' => class_basename($e),
+                    'http_status' => null,
+                    'retryable' => false,
+                    'error_code' => $this->categoricalErrorCode(AiRequestOutcome::Unknown, null),
                 ]),
             );
         }
 
+        $parsed = $this->faqLearning->parseKnowledgeGapMarker($result->text);
+
         return new SalesAssistantResult(
             success: true,
-            reply: $reply,
-            attribution: array_merge($attributionBase, [
-                'outcome' => 'success',
+            reply: $parsed['reply'],
+            attribution: array_merge($attributionBase, $result->attribution(), [
+                'business_id' => (int) $business->id,
+                'conversation_id' => $conversationId,
+                'knowledge_gap' => $parsed['knowledge_gap'],
+                'answer_source' => 'ai_generated',
             ]),
         );
     }
@@ -106,11 +153,21 @@ class SalesAssistantService
         $result = $this->generateReply($business, $customerMessage, $history, $conversationId);
 
         if ($result->failed()) {
+            $outcome = $result->attribution['outcome'] ?? 'failure';
+            $errorClass = $result->attribution['error_class'] ?? 'unknown';
+
             throw new RuntimeException(
-                'Failed to generate assistant response: provider failure ('.$result->attribution['error_class'].').'
+                'Failed to generate assistant response: provider failure ('.$errorClass.'; outcome='.$outcome.').'
             );
         }
 
         return $result;
+    }
+
+    private function categoricalErrorCode(AiRequestOutcome $outcome, ?int $httpStatus): string
+    {
+        return $httpStatus !== null
+            ? $outcome->value.'.http_'.$httpStatus
+            : $outcome->value;
     }
 }

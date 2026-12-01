@@ -3,16 +3,24 @@
 ## Contract
 
 ```text
-AIProviderInterface
+SalesAssistantService
+        ↓
+ AiGatewayInterface / AiGateway   (timeouts, bounded retries, telemetry)
+        ↓
+ AIProviderInterface
         ↓
  GeminiProvider  (only implementation in this phase)
         ↓
  Gemini Interactions API  (model from config)
 ```
 
-Conversation services must type-hint `AIProviderInterface`, never `GeminiProvider`, except in the service-provider binding.
+Chatbot services should prefer `AiGatewayInterface` for completions. Provider adapters implement `AIProviderInterface` (`complete()` → structured response; `generate()` → text convenience). Never type-hint `GeminiProvider` outside the service-provider binding.
 
 Gemini is the initial AI provider for the AI Sales Proof. Replacing the provider later should not require rewriting the chatbot domain/application layer.
+
+Gateway failures are normalized (`timeout`, `rate_limited`, `provider_error`, `invalid_response`, `authentication`, `configuration`, `connection_error`) and never become empty successful replies. Provider token usage is recorded only when the provider supplies it (`provider_reported`); otherwise `unavailable`. Token usage is operational telemetry — not the tenant `successful_ai_reply` billing unit.
+
+`AiRequestTelemetry` writes structured logs **and** one durable `ai_request_events` row per finalized `AiGateway::generate()` call (best-effort; never breaks the reply path). Analytics aggregate from that table — never by parsing log files on page load.
 
 ## Configuration
 
@@ -24,7 +32,16 @@ All Gemini settings come from environment variables via `config/ai.php` (applica
 - `GEMINI_BASE_URL` (Interactions endpoint base; provider calls `{base}/interactions`)
 - `GEMINI_TEMPERATURE`
 - `GEMINI_MAX_OUTPUT_TOKENS`
-- `GEMINI_TIMEOUT`
+- `GEMINI_TIMEOUT` (default 24s; kept below typical PHP `max_execution_time` so HTTP timeouts are catchable)
+- `GEMINI_CONNECT_TIMEOUT` (default 5s)
+- `GEMINI_EXTRACTION_TIMEOUT` (default 8s; post-reply order extraction only)
+- `AI_GATEWAY_MAX_RETRIES` (bounded extra attempts; auth/validation never retried; default 1)
+- `AI_GATEWAY_RETRY_BACKOFF_MS` / `AI_GATEWAY_MAX_BACKOFF_MS`
+- `AI_GATEWAY_MAX_RETRY_AFTER_SECONDS` (default 5; capped sleep for 429 Retry-After)
+- `AI_GATEWAY_TOTAL_BUDGET_MS` (wall-clock budget across attempts for one `generate()` call)
+- `AI_GATEWAY_SLEEP_ENABLED` (disable in tests)
+
+Provider HTTP timeouts are also capped against remaining PHP execution time. Post-reply order extraction uses a shorter timeout, disables gateway retries, and is skipped when insufficient request time remains so a successful assistant reply is never turned into a PHP FatalError.
 
 ## Interactions API (inside GeminiProvider only)
 

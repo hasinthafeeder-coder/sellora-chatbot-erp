@@ -2,9 +2,11 @@
 
 namespace App\Domain\Chatbot\Services;
 
+use App\Domain\Billing\Services\AiUsageBillingService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Enums\ChatbotStatus;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
+use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Support\IntegrationRegistry;
@@ -17,13 +19,15 @@ use InvalidArgumentException;
  * Aggregates tenant-scoped Chatbot Control Center data.
  *
  * Does not invent packages, credits, connected accounts, or successful connection states.
- * Billing surfaces remain unavailable until subscription/credit tables exist.
+ * Billing overview is sourced from AiUsageBillingService (estimates only).
  */
 class ChatbotControlCenterService
 {
     public function __construct(
         private readonly PlatformConnectionService $connections,
         private readonly ConversationInboxService $inbox,
+        private readonly AiUsageBillingService $aiUsageBilling,
+        private readonly PlatformOperationalHealthService $operationalHealth,
     ) {}
 
     /**
@@ -37,7 +41,8 @@ class ChatbotControlCenterService
      *     conversations_resolved: int,
      *     platforms: list<array<string, mixed>>,
      *     connections: Collection<int, PlatformConnection>,
-     *     billing: array{available: false, package: null, credit_balance: null, usage_summary: null, message: string}
+     *     billing: array<string, mixed>,
+     *     health: array<string, mixed>
      * }
      */
     public function overviewForBusiness(Business $business): array
@@ -49,6 +54,7 @@ class ChatbotControlCenterService
         $status = $this->resolveStatus($setting);
         $conversationCounts = $this->inbox->countsForBusiness($business);
         $connections = $this->connections->listForBusiness($business);
+        $health = $this->operationalHealth->forBusiness($business, $connections);
 
         return [
             'chatbot_status' => $status,
@@ -58,15 +64,10 @@ class ChatbotControlCenterService
             'conversations_needing_human' => $conversationCounts['needs_human'],
             'conversations_assigned' => $conversationCounts['assigned'],
             'conversations_resolved' => $conversationCounts['resolved'],
-            'platforms' => $this->platformRows($connections),
+            'platforms' => $this->platformRows($connections, $health['connection_health']),
             'connections' => $connections,
-            'billing' => [
-                'available' => false,
-                'package' => null,
-                'credit_balance' => null,
-                'usage_summary' => null,
-                'message' => 'Subscription packages and AI credit balances are not available yet.',
-            ],
+            'billing' => $this->aiUsageBilling->tenantUsageOverview($business),
+            'health' => $health,
         ];
     }
 
@@ -129,9 +130,10 @@ class ChatbotControlCenterService
 
     /**
      * @param  Collection<int, PlatformConnection>  $connections
+     * @param  array<int, array<string, mixed>>  $connectionHealth
      * @return list<array<string, mixed>>
      */
-    private function platformRows(Collection $connections): array
+    private function platformRows(Collection $connections, array $connectionHealth = []): array
     {
         $byPlatform = $connections->groupBy(
             fn (PlatformConnection $connection) => $connection->platform->value
@@ -147,17 +149,26 @@ class ChatbotControlCenterService
                 ->filter(fn (PlatformConnection $connection) => $connection->isSuccessfullyConnected())
                 ->values();
 
+            $payloads = $platformConnections
+                ->map(fn (PlatformConnection $connection) => $this->publicConnectionPayload(
+                    $connection,
+                    $connectionHealth[(int) $connection->id] ?? null,
+                ))
+                ->values()
+                ->all();
+
             $rows[] = [
                 'id' => $platform['id']->value,
                 'label' => $platform['label'],
                 'oauth_ready' => $platform['oauth_ready'],
                 'setup_note' => $platform['setup_note'],
+                'messaging_supported' => $platform['id'] === PlatformIdentifier::WhatsappBusiness,
                 'has_successful_connection' => $activeConnections->isNotEmpty(),
-                'connections' => $platformConnections
-                    ->map(fn (PlatformConnection $connection) => $this->publicConnectionPayload($connection))
-                    ->values()
-                    ->all(),
-                'display_status' => $this->platformDisplayStatus($platformConnections, $platform['oauth_ready']),
+                'has_operational_connection' => collect($payloads)->contains(
+                    fn (array $row) => ($row['operational_state'] ?? null) === 'operational'
+                ),
+                'connections' => $payloads,
+                'display_status' => $this->platformDisplayStatus($platformConnections, $payloads, $platform['oauth_ready']),
             ];
         }
 
@@ -166,9 +177,26 @@ class ChatbotControlCenterService
 
     /**
      * @param  Collection<int, PlatformConnection>  $connections
+     * @param  list<array<string, mixed>>  $payloads
      */
-    private function platformDisplayStatus(Collection $connections, bool $oauthReady): string
+    private function platformDisplayStatus(Collection $connections, array $payloads, bool $oauthReady): string
     {
+        if (collect($payloads)->contains(fn (array $row) => ($row['operational_state'] ?? null) === 'operational')) {
+            return 'Operational';
+        }
+
+        if (collect($payloads)->contains(fn (array $row) => ($row['operational_state'] ?? null) === 'action_required')) {
+            return 'Action required';
+        }
+
+        if (collect($payloads)->contains(fn (array $row) => ($row['operational_state'] ?? null) === 'connected_unverified')) {
+            return 'Connected — awaiting activity';
+        }
+
+        if (collect($payloads)->contains(fn (array $row) => ($row['operational_state'] ?? null) === 'connected_not_operational')) {
+            return 'Connected — messaging not enabled';
+        }
+
         if ($connections->contains(fn (PlatformConnection $c) => $c->isSuccessfullyConnected())) {
             return PlatformConnectionStatus::Connected->label();
         }
@@ -186,10 +214,18 @@ class ChatbotControlCenterService
     /**
      * Safe fields only — credentials never included.
      *
+     * @param  array<string, mixed>|null  $health
      * @return array<string, mixed>
      */
-    private function publicConnectionPayload(PlatformConnection $connection): array
+    private function publicConnectionPayload(PlatformConnection $connection, ?array $health = null): array
     {
+        $tokenExpired = $connection->status->value === 'expired'
+            || ($connection->token_expires_at !== null && $connection->token_expires_at->isPast());
+
+        $operationalState = $health['operational_state'] ?? (
+            $connection->isSuccessfullyConnected() ? 'connected_unverified' : 'not_connected'
+        );
+
         return [
             'id' => $connection->id,
             'platform' => $connection->platform->value,
@@ -204,8 +240,21 @@ class ChatbotControlCenterService
             'connection_ready' => $connection->isSuccessfullyConnected(),
             'webhook_ready' => $connection->isSuccessfullyConnected() && (bool) $connection->webhook_subscribed,
             'outbound_ready' => $connection->allowsOutboundDispatch(),
-            'action_required' => $connection->status->value === 'expired'
-                || ($connection->token_expires_at !== null && $connection->token_expires_at->isPast()),
+            'operational_state' => $operationalState,
+            'operational_state_label' => $health['operational_state_label']
+                ?? ($connection->isSuccessfullyConnected() ? 'Connected — awaiting activity' : 'Not connected'),
+            'is_operational' => $operationalState === 'operational',
+            'messaging_supported' => (bool) ($health['messaging_supported'] ?? (
+                $connection->platform === PlatformIdentifier::WhatsappBusiness
+            )),
+            'last_successful_inbound_at' => $health['last_successful_inbound_at'] ?? null,
+            'last_provider_accepted_at' => $health['last_provider_accepted_at'] ?? null,
+            'last_delivered_at' => $health['last_delivered_at'] ?? null,
+            'recent_webhook_failures' => (int) ($health['recent_webhook_failures'] ?? 0),
+            'recent_outbound_failures' => (int) ($health['recent_outbound_failures'] ?? 0),
+            'next_actions' => $health['next_actions'] ?? [],
+            'action_required' => $tokenExpired
+                || $operationalState === 'action_required',
             'token_expires_at' => $connection->token_expires_at?->toIso8601String(),
             'last_checked_at' => $connection->last_checked_at?->toIso8601String(),
             'disconnected_at' => $connection->disconnected_at?->toIso8601String(),

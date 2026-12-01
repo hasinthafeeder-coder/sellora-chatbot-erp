@@ -110,8 +110,9 @@ class ChatbotControlCenterPostgresTest extends TestCase
         $overview = app(ChatbotControlCenterService::class)->overviewForBusiness($business);
 
         $this->assertSame('not_configured', $overview['chatbot_status']);
-        $this->assertFalse($overview['billing']['available']);
-        $this->assertNull($overview['billing']['credit_balance']);
+        $this->assertTrue($overview['billing']['available']);
+        $this->assertFalse($overview['billing']['configured']);
+        $this->assertNull($overview['billing']['plan']);
 
         $labels = collect($overview['platforms'])
             ->flatMap(fn (array $platform) => collect($platform['connections'])->pluck('display_name'))

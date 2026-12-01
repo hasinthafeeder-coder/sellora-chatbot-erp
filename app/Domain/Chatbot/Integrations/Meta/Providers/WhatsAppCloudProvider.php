@@ -47,12 +47,12 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
     public function prerequisites(): array
     {
         return [
-            'Create a Meta app with WhatsApp product / Cloud API access.',
-            'Add the Sellora OAuth redirect URI to the Meta App Dashboard.',
-            'Configure META_APP_ID, META_APP_SECRET, META_OAUTH_REDIRECT_URI, and META_WEBHOOK_VERIFY_TOKEN.',
-            'Complete Meta business verification and App Review for production messaging permissions.',
-            'Subscribe the app webhook callback URL and verify token in the Meta dashboard.',
-            'Prefer Embedded Signup v4 for partner onboarding when operating as a Solution Partner.',
+            'Create a Meta app with the WhatsApp product / Cloud API, or use an existing WhatsApp Business Account.',
+            'In Meta Developer → WhatsApp → API Setup (or WhatsApp Manager), copy the Phone Number ID and WhatsApp Business Account ID (WABA ID).',
+            'Generate a System User or temporary access token that can message with that phone number. Paste it into Sellora — never share Meta App Secret with tenants.',
+            'Platform operators configure META_APP_SECRET and META_WEBHOOK_VERIFY_TOKEN server-side for webhook signature verification (not entered by tenants).',
+            'Subscribe the Sellora webhook callback URL in the Meta App Dashboard so inbound messages reach this business.',
+            'Optional: when META_APP_ID / META_APP_SECRET / META_OAUTH_REDIRECT_URI are set, OAuth authorization is also available. Manual connection does not require Embedded Signup.',
         ];
     }
 

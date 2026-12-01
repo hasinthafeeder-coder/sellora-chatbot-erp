@@ -2,10 +2,12 @@
 
 namespace App\Domain\Businesses\Models;
 
+use App\Domain\Billing\Models\BusinessBillingPlanAssignment;
 use App\Domain\Chatbot\Models\BusinessKnowledge;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Conversations\Models\Conversation;
+use App\Domain\Integrations\Feeder\Models\FeederConnection;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Products\Models\Category;
 use App\Domain\Products\Models\Product;
@@ -65,6 +67,11 @@ class Business extends Model
         return $this->hasMany(PlatformConnection::class);
     }
 
+    public function feederConnections(): HasMany
+    {
+        return $this->hasMany(FeederConnection::class);
+    }
+
     public function products(): HasMany
     {
         return $this->hasMany(Product::class);
@@ -78,5 +85,10 @@ class Business extends Model
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class);
+    }
+
+    public function billingPlanAssignments(): HasMany
+    {
+        return $this->hasMany(BusinessBillingPlanAssignment::class);
     }
 }

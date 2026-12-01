@@ -11,7 +11,9 @@ use RuntimeException;
 
 /**
  * Instagram Messaging provider boundary (Page-linked or Instagram Login).
- * Not enabled in this pass — architecture mirrors WhatsApp/Messenger.
+ *
+ * Inbound/outbound text adapters exist under Meta\PageMessaging when a
+ * platform_connections row is present. OAuth asset binding UI remains stubbed.
  */
 class InstagramMessagingProvider implements MessagingPlatformProvider
 {

@@ -129,6 +129,20 @@ return [
                     'icon' => 'sparkles',
                 ],
                 [
+                    'id' => 'chatbot-faqs',
+                    'label' => 'FAQ learning',
+                    'href' => '/chatbot/faqs',
+                    'route' => 'chatbot.faqs.index',
+                    'icon' => 'message-square',
+                ],
+                [
+                    'id' => 'chatbot-analytics',
+                    'label' => 'Chatbot analytics',
+                    'href' => '/chatbot/analytics',
+                    'route' => 'chatbot.analytics',
+                    'icon' => 'bar-chart-3',
+                ],
+                [
                     'id' => 'conversations',
                     'label' => 'Conversations',
                     'href' => '/conversations',
@@ -147,6 +161,79 @@ return [
                     'href' => '/settings',
                     'route' => 'settings',
                     'icon' => 'settings',
+                ],
+                [
+                    'id' => 'feeder-integration',
+                    'label' => 'Feeder connection',
+                    'href' => '/integrations/feeder',
+                    'route' => 'integrations.feeder.show',
+                    'icon' => 'link',
+                ],
+            ],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | System Admin navigation
+    |--------------------------------------------------------------------------
+    |
+    | Separate from tenant workspace navigation. Routes remain under /admin
+    | and require platform.admin. Visual shell reuses tenant design tokens.
+    |
+    */
+    'admin_navigation' => [
+        [
+            'id' => 'overview',
+            'label' => 'Overview',
+            'items' => [
+                [
+                    'id' => 'landing',
+                    'label' => 'Dashboard',
+                    'href' => '/admin',
+                    'route' => 'admin.landing',
+                    'icon' => 'layout-dashboard',
+                ],
+                [
+                    'id' => 'analytics',
+                    'label' => 'Analytics',
+                    'href' => '/admin/analytics',
+                    'route' => 'admin.analytics.index',
+                    'icon' => 'bar-chart-3',
+                ],
+                [
+                    'id' => 'businesses',
+                    'label' => 'Businesses',
+                    'href' => '/admin/businesses',
+                    'route' => 'admin.businesses.index',
+                    'icon' => 'users',
+                ],
+            ],
+        ],
+        [
+            'id' => 'billing',
+            'label' => 'Billing',
+            'items' => [
+                [
+                    'id' => 'plans',
+                    'label' => 'Plans',
+                    'href' => '/admin/billing/plans',
+                    'route' => 'admin.billing.plans.index',
+                    'icon' => 'clipboard-list',
+                ],
+                [
+                    'id' => 'assignments',
+                    'label' => 'Assign plan',
+                    'href' => '/admin/billing/assignments/create',
+                    'route' => 'admin.billing.assignments.create',
+                    'icon' => 'plus',
+                ],
+                [
+                    'id' => 'usage',
+                    'label' => 'Usage & ledger',
+                    'href' => '/admin/billing/usage',
+                    'route' => 'admin.billing.usage.index',
+                    'icon' => 'wallet',
                 ],
             ],
         ],

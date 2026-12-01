@@ -17,6 +17,13 @@ class AIProviderBindingTest extends TestCase
         $this->assertSame('gemini', $provider->name());
     }
 
+    public function test_ai_gateway_interface_resolves(): void
+    {
+        $gateway = $this->app->make(\App\Domain\AI\Contracts\AiGatewayInterface::class);
+
+        $this->assertInstanceOf(\App\Domain\AI\Services\AiGateway::class, $gateway);
+    }
+
     public function test_prompt_loader_reads_versioned_prompt_files(): void
     {
         $loader = new PromptLoader;

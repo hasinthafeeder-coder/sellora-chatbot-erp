@@ -29,6 +29,9 @@
             @csrf
             @method('PUT')
 
+            @if (session('success'))
+                <x-feedback.alert tone="success">{{ session('success') }}</x-feedback.alert>
+            @endif
             @if ($errors->has('knowledge'))
                 <x-feedback.alert tone="danger">{{ $errors->first('knowledge') }}</x-feedback.alert>
             @endif

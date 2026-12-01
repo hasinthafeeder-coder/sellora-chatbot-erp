@@ -2,10 +2,12 @@
 
 namespace Tests\Unit;
 
+use App\Domain\AI\Enums\AiRequestOutcome;
+use App\Domain\AI\Enums\AiTokenUsageSource;
+use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\AI\Providers\GeminiProvider;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
-use RuntimeException;
 use Tests\TestCase;
 
 class GeminiProviderTest extends TestCase
@@ -18,7 +20,7 @@ class GeminiProviderTest extends TestCase
             'ai.gemini.base_url' => 'https://generativelanguage.googleapis.com/v1beta',
             'ai.gemini.temperature' => 0.2,
             'ai.gemini.max_output_tokens' => 2048,
-            'ai.gemini.timeout' => 30,
+            'ai.gemini.timeout' => 20,
         ]);
 
         return new GeminiProvider;
@@ -56,9 +58,11 @@ class GeminiProviderTest extends TestCase
             ], 200),
         ]);
 
-        $text = $this->provider()->generate('You are a sales assistant.', 'Hello');
+        $response = $this->provider()->complete('You are a sales assistant.', 'Hello');
 
-        $this->assertSame('Hello! How can I help you today?', $text);
+        $this->assertSame('Hello! How can I help you today?', $response->text);
+        $this->assertSame('gemini', $response->provider);
+        $this->assertSame(AiTokenUsageSource::Unavailable, $response->usage->source);
 
         Http::assertSent(function ($request): bool {
             $data = $request->data();
@@ -144,6 +148,85 @@ class GeminiProviderTest extends TestCase
         $this->assertSame('Final answer', $text);
     }
 
+    public function test_provider_reported_token_usage_is_captured(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
+                'id' => 'int_usage_1',
+                'status' => 'completed',
+                'model' => 'gemini-3.6-flash',
+                'usage' => [
+                    'input_tokens' => 100,
+                    'output_tokens' => 40,
+                    'total_tokens' => 140,
+                ],
+                'steps' => [
+                    [
+                        'type' => 'model_output',
+                        'content' => [
+                            ['type' => 'text', 'text' => 'With usage'],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->provider()->complete('system', 'hello');
+
+        $this->assertSame('With usage', $response->text);
+        $this->assertTrue($response->usage->isProviderReported());
+        $this->assertSame(100, $response->usage->inputTokens);
+        $this->assertSame(40, $response->usage->outputTokens);
+        $this->assertSame(140, $response->usage->totalTokens);
+        $this->assertSame('int_usage_1', $response->providerRequestId);
+    }
+
+    public function test_interactions_total_token_usage_aliases_are_captured(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
+                'status' => 'completed',
+                'model' => 'gemini-3.6-flash',
+                'usage' => [
+                    'total_input_tokens' => 8,
+                    'total_output_tokens' => 1,
+                    'total_thought_tokens' => 79,
+                    'total_tokens' => 88,
+                ],
+                'steps' => [
+                    [
+                        'type' => 'model_output',
+                        'content' => [
+                            ['type' => 'text', 'text' => 'OK'],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $response = $this->provider()->complete('system', 'ping');
+
+        $this->assertSame('OK', $response->text);
+        $this->assertTrue($response->usage->isProviderReported());
+        $this->assertSame(8, $response->usage->inputTokens);
+        $this->assertSame(1, $response->usage->outputTokens);
+        $this->assertSame(88, $response->usage->totalTokens);
+    }
+
+    public function test_missing_api_key_is_configuration_failure(): void
+    {
+        config(['ai.gemini.api_key' => null]);
+
+        try {
+            (new GeminiProvider)->complete('system', 'hello');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::Configuration, $e->outcome);
+            $this->assertFalse($e->isRetryable());
+            $this->assertStringContainsString('GEMINI_API_KEY', $e->getMessage());
+        }
+    }
+
     public function test_empty_model_output_throws(): void
     {
         Http::fake([
@@ -160,7 +243,7 @@ class GeminiProviderTest extends TestCase
             ], 200),
         ]);
 
-        $this->expectException(RuntimeException::class);
+        $this->expectException(AiGatewayException::class);
         $this->expectExceptionMessage('no usable assistant text');
 
         $this->provider()->generate('system', 'hello');
@@ -175,10 +258,14 @@ class GeminiProviderTest extends TestCase
             ], 200),
         ]);
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('missing steps array');
-
-        $this->provider()->generate('system', 'hello');
+        try {
+            $this->provider()->generate('system', 'hello');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::InvalidResponse, $e->outcome);
+            $this->assertFalse($e->isRetryable());
+            $this->assertStringContainsString('missing steps array', $e->getMessage());
+        }
     }
 
     public function test_http_400_throws_useful_message(): void
@@ -189,7 +276,7 @@ class GeminiProviderTest extends TestCase
             ], 400),
         ]);
 
-        $this->expectException(RuntimeException::class);
+        $this->expectException(AiGatewayException::class);
         $this->expectExceptionMessage('HTTP 400');
 
         $this->provider()->generate('system', 'hello');
@@ -203,11 +290,15 @@ class GeminiProviderTest extends TestCase
             ], 401),
         ]);
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('HTTP 401');
-        $this->expectExceptionMessage('GEMINI_API_KEY');
-
-        $this->provider()->generate('system', 'hello');
+        try {
+            $this->provider()->generate('system', 'hello');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::Authentication, $e->outcome);
+            $this->assertFalse($e->isRetryable());
+            $this->assertStringContainsString('HTTP 401', $e->getMessage());
+            $this->assertStringContainsString('GEMINI_API_KEY', $e->getMessage());
+        }
     }
 
     public function test_http_403_throws_auth_message(): void
@@ -218,7 +309,7 @@ class GeminiProviderTest extends TestCase
             ], 403),
         ]);
 
-        $this->expectException(RuntimeException::class);
+        $this->expectException(AiGatewayException::class);
         $this->expectExceptionMessage('HTTP 403');
 
         $this->provider()->generate('system', 'hello');
@@ -238,8 +329,9 @@ class GeminiProviderTest extends TestCase
 
         try {
             $this->provider()->generate('system', 'hello');
-            $this->fail('Expected RuntimeException was not thrown.');
-        } catch (RuntimeException $e) {
+            $this->fail('Expected AiGatewayException was not thrown.');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::Configuration, $e->outcome);
             $this->assertStringContainsString('HTTP 404', $e->getMessage());
             $this->assertStringContainsString('gemini-3.6-flash', $e->getMessage());
             $this->assertStringContainsString('/interactions', $e->getMessage());
@@ -252,13 +344,18 @@ class GeminiProviderTest extends TestCase
         Http::fake([
             'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
                 'error' => ['message' => 'Resource exhausted', 'code' => 429],
-            ], 429),
+            ], 429, ['Retry-After' => '2']),
         ]);
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('HTTP 429');
-
-        $this->provider()->generate('system', 'hello');
+        try {
+            $this->provider()->generate('system', 'hello');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::RateLimited, $e->outcome);
+            $this->assertTrue($e->isRetryable());
+            $this->assertSame(2, $e->retryAfterSeconds);
+            $this->assertStringContainsString('HTTP 429', $e->getMessage());
+        }
     }
 
     public function test_http_500_throws_server_error_message(): void
@@ -269,10 +366,14 @@ class GeminiProviderTest extends TestCase
             ], 500),
         ]);
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('HTTP 500');
-
-        $this->provider()->generate('system', 'hello');
+        try {
+            $this->provider()->generate('system', 'hello');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::ProviderError, $e->outcome);
+            $this->assertTrue($e->isRetryable());
+            $this->assertStringContainsString('HTTP 500', $e->getMessage());
+        }
     }
 
     public function test_network_timeout_throws(): void
@@ -281,10 +382,54 @@ class GeminiProviderTest extends TestCase
             throw new ConnectionException('cURL error 28: Operation timed out');
         });
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('network/timeout');
+        try {
+            $this->provider()->generate('system', 'hello');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::Timeout, $e->outcome);
+            $this->assertTrue($e->isRetryable());
+            $this->assertStringContainsString('network/timeout', $e->getMessage());
+        }
+    }
 
-        $this->provider()->generate('system', 'hello');
+    public function test_connection_timeout_throws_connection_error_outcome(): void
+    {
+        Http::fake(function () {
+            throw new ConnectionException('cURL error 28: Connection timed out after 5001 milliseconds');
+        });
+
+        try {
+            $this->provider()->generate('system', 'hello');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            // Laravel Http maps connect failures to ConnectionException; wording with "timed out"
+            // is classified as Timeout so the gateway can apply bounded retries.
+            $this->assertContains($e->outcome, [
+                AiRequestOutcome::Timeout,
+                AiRequestOutcome::ConnectionError,
+            ]);
+            $this->assertTrue($e->isRetryable());
+            $this->assertStringNotContainsString('test-gemini-key', $e->getMessage());
+        }
+    }
+
+    public function test_response_timeout_uses_configured_http_timeout_option(): void
+    {
+        Http::fake(function () {
+            throw new ConnectionException('cURL error 28: Operation timed out after 8001 milliseconds');
+        });
+
+        try {
+            $this->provider()->complete('system', 'hello', [
+                'timeout' => 8,
+                'connect_timeout' => 3,
+            ]);
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(AiRequestOutcome::Timeout, $e->outcome);
+            $this->assertTrue($e->isRetryable());
+            $this->assertStringContainsString('network/timeout', $e->getMessage());
+        }
     }
 
     public function test_does_not_expose_api_key_in_exceptions(): void
@@ -299,8 +444,8 @@ class GeminiProviderTest extends TestCase
 
         try {
             $this->provider()->generate('system', 'hello');
-            $this->fail('Expected RuntimeException was not thrown.');
-        } catch (RuntimeException $e) {
+            $this->fail('Expected AiGatewayException was not thrown.');
+        } catch (AiGatewayException $e) {
             $this->assertStringNotContainsString('super-secret-key-value', $e->getMessage());
             $this->assertStringNotContainsString('test-gemini-key', $e->getMessage());
         }

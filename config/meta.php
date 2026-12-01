@@ -60,6 +60,17 @@ return [
         */
         'fallback_template_name' => env('META_WHATSAPP_FALLBACK_TEMPLATE_NAME'),
         'fallback_template_language' => env('META_WHATSAPP_FALLBACK_TEMPLATE_LANGUAGE', 'en'),
+
+        /*
+        | Bounded queue retries for ProcessPlatformWebhookEvent when inbound AI
+        | fails transiently after the customer message is already persisted.
+        | Permanent auth/config failures do not use the full retry budget.
+        */
+        'inbound_ai_job_max_tries' => max(1, min(10, (int) env('META_WHATSAPP_INBOUND_AI_JOB_MAX_TRIES', 5))),
+        'inbound_ai_job_backoff_seconds' => array_values(array_filter(array_map(
+            static fn ($v) => max(0, (int) trim((string) $v)),
+            explode(',', (string) env('META_WHATSAPP_INBOUND_AI_JOB_BACKOFF', '5,15,30,60'))
+        ), static fn (int $v) => $v > 0)),
     ],
 
     'messenger' => [
@@ -77,6 +88,14 @@ return [
                 'instagram_basic,instagram_manage_messages,pages_show_list,pages_messaging'
             ))
         ))),
+    ],
+
+    /*
+    | Shared Messenger / Instagram Page Messaging Send API window.
+    | Free-form RESPONSE sends require an open standard messaging window.
+    */
+    'page_messaging' => [
+        'customer_service_window_hours' => (int) env('META_PAGE_MESSAGING_SERVICE_WINDOW_HOURS', 24),
     ],
 
 ];

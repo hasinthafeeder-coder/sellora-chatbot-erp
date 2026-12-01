@@ -69,10 +69,7 @@ class WhatsAppMessagingTest extends TestCase
 
         $event = $this->makeWebhookEvent($business->id, $connection->id, $this->inboundPayload('wamid.IN1', 'Hello'));
 
-        (new ProcessPlatformWebhookEvent($event->id))->handle(
-            app(\App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService::class),
-            app(\App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor::class),
-        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
 
         $this->assertSame(1, Message::query()->where('role', 'customer')->count());
         $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
@@ -86,10 +83,7 @@ class WhatsAppMessagingTest extends TestCase
 
         // Replay same inbound id — no duplicate customer/assistant.
         $event2 = $this->makeWebhookEvent($business->id, $connection->id, $this->inboundPayload('wamid.IN1', 'Hello'));
-        (new ProcessPlatformWebhookEvent($event2->id))->handle(
-            app(\App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService::class),
-            app(\App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor::class),
-        );
+        app()->call([new ProcessPlatformWebhookEvent($event2->id), 'handle']);
 
         $this->assertSame(1, Message::query()->where('role', 'customer')->count());
         $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
@@ -101,6 +95,7 @@ class WhatsAppMessagingTest extends TestCase
         $connection = $this->connectWhatsApp($business, 'phone-1');
 
         $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldNotReceive('complete');
         $provider->shouldNotReceive('generate');
         $this->app->instance(AIProviderInterface::class, $provider);
 
@@ -114,10 +109,7 @@ class WhatsAppMessagingTest extends TestCase
         ])->save();
 
         $event = $this->makeWebhookEvent($business->id, $connection->id, $this->inboundPayload('wamid.IN2', 'Need help'));
-        (new ProcessPlatformWebhookEvent($event->id))->handle(
-            app(\App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService::class),
-            app(\App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor::class),
-        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
 
         $this->assertSame(1, Message::query()->where('role', 'customer')->count());
         $this->assertSame(0, Message::query()->where('role', 'assistant')->count());
@@ -130,6 +122,7 @@ class WhatsAppMessagingTest extends TestCase
         $connection = $this->connectWhatsApp($business, 'phone-1');
 
         $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldNotReceive('complete');
         $provider->shouldNotReceive('generate');
         $this->app->instance(AIProviderInterface::class, $provider);
 
@@ -142,10 +135,7 @@ class WhatsAppMessagingTest extends TestCase
         ])->save();
 
         $event = $this->makeWebhookEvent($business->id, $connection->id, $this->inboundPayload('wamid.IN3', 'Hello again'));
-        (new ProcessPlatformWebhookEvent($event->id))->handle(
-            app(\App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService::class),
-            app(\App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor::class),
-        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
 
         $this->assertSame(0, Message::query()->where('role', 'assistant')->count());
     }
@@ -330,10 +320,7 @@ class WhatsAppMessagingTest extends TestCase
             phoneNumberId: 'phone-a',
         ));
 
-        (new ProcessPlatformWebhookEvent($event->id))->handle(
-            app(\App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService::class),
-            app(\App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor::class),
-        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
 
         $conversation = Conversation::query()->where('business_id', $businessA->id)->first();
         $this->assertNotNull($conversation);
@@ -355,13 +342,107 @@ class WhatsAppMessagingTest extends TestCase
         Queue::assertPushed(DispatchWhatsAppOutboundMessage::class);
     }
 
+    public function test_http_webhook_to_ai_reply_to_outbound_accept_end_to_end(): void
+    {
+        config([
+            'meta.app_secret' => 'test-app-secret',
+            'meta.webhook_verify_token' => 'verify-token-test',
+        ]);
+
+        [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $this->connectWhatsApp($business, 'phone-1');
+        $this->mockAi('Thanks via WhatsApp Cloud API.');
+
+        Http::fake([
+            'graph.facebook.com/*/phone-1/messages' => Http::response([
+                'messaging_product' => 'whatsapp',
+                'messages' => [['id' => 'wamid.OUT_E2E']],
+            ], 200),
+        ]);
+
+        $payload = $this->inboundPayload('wamid.IN_E2E', 'Hello Cloud API');
+        $raw = json_encode($payload, JSON_THROW_ON_ERROR);
+        $sig = 'sha256='.hash_hmac('sha256', $raw, 'test-app-secret');
+
+        $this->call(
+            'POST',
+            route('integrations.meta.webhook.receive'),
+            [],
+            [],
+            [],
+            [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => $sig,
+            ],
+            $raw
+        )
+            ->assertOk()
+            ->assertSee('EVENT_RECEIVED', false);
+
+        $this->assertSame(1, PlatformWebhookEvent::query()->count());
+        $this->assertSame('processed', PlatformWebhookEvent::query()->first()->status);
+        $this->assertSame(1, Message::query()->where('role', 'customer')->count());
+        $assistant = Message::query()->where('role', 'assistant')->first();
+        $this->assertNotNull($assistant);
+        $this->assertSame(MessageDeliveryStatus::Accepted, $assistant->delivery_status);
+        $this->assertSame('wamid.OUT_E2E', $assistant->provider_message_id);
+    }
+
+    public function test_outbound_expired_credentials_mark_failed_without_retry_loop(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $connection = $this->connectWhatsApp($business, 'phone-1');
+        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
+
+        Http::fake([
+            'graph.facebook.com/*/phone-1/messages' => Http::response([
+                'error' => [
+                    'message' => 'Session has expired',
+                    'code' => 190,
+                    'error_subcode' => 463,
+                ],
+            ], 401),
+        ]);
+
+        $reply = app(ConversationAgentService::class)->addHumanReply($conversation, $user, 'Still there?');
+        $this->assertSame(MessageDeliveryStatus::Failed, $reply->delivery_status);
+        $this->assertStringContainsString('rejected the send', (string) $reply->delivery_error);
+    }
+
+    public function test_outbound_timeout_marks_action_required(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $connection = $this->connectWhatsApp($business, 'phone-1');
+        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
+
+        Http::fake(function () {
+            throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Operation timed out');
+        });
+
+        $reply = app(ConversationAgentService::class)->addHumanReply($conversation, $user, 'Ping');
+        $this->assertSame(MessageDeliveryStatus::ActionRequired, $reply->delivery_status);
+    }
+
     private function mockAi(string $reply): void
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
-        $provider->shouldReceive('generate')
-            ->once()
-            ->andReturn($reply);
+        $provider->shouldReceive('complete')
+            ->andReturnUsing(function (string $systemPrompt) use ($reply) {
+                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                }
+
+                return new \App\Domain\AI\Data\AiProviderResponse(
+                    text: $reply,
+                    provider: 'gemini',
+                );
+            });
+        $provider->shouldReceive('generate')->andReturn($reply);
         $this->app->instance(AIProviderInterface::class, $provider);
     }
 

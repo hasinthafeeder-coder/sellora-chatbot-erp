@@ -55,7 +55,10 @@ class MetaPlatformIntegrationTest extends TestCase
             ->assertOk()
             ->assertSee('Authorize with Meta', false)
             ->assertSee('Prerequisites', false)
-            ->assertDontSee('test-app-secret', false);
+            ->assertSee('Inbound webhook readiness (platform)', false)
+            ->assertSee('Webhook signature verification and GET challenge token are configured', false)
+            ->assertDontSee('test-app-secret', false)
+            ->assertDontSee('verify-token-test', false);
     }
 
     public function test_oauth_start_redirects_to_allowed_meta_host_with_persisted_state(): void
@@ -197,6 +200,79 @@ class MetaPlatformIntegrationTest extends TestCase
         ]))->assertForbidden();
     }
 
+    public function test_webhook_challenge_rejects_when_verify_token_not_configured(): void
+    {
+        config(['meta.webhook_verify_token' => '']);
+
+        $this->get(route('integrations.meta.webhook.verify', [
+            'hub.mode' => 'subscribe',
+            'hub.verify_token' => 'anything',
+            'hub.challenge' => 'challenge-123',
+        ]))->assertForbidden();
+    }
+
+    public function test_webhook_rejects_when_app_secret_not_configured(): void
+    {
+        config(['meta.app_secret' => '']);
+
+        $payload = ['object' => 'whatsapp_business_account', 'entry' => []];
+        $raw = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        $this->call(
+            'POST',
+            route('integrations.meta.webhook.receive'),
+            [],
+            [],
+            [],
+            [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $raw, 'irrelevant'),
+            ],
+            $raw
+        )->assertForbidden();
+
+        $this->assertSame(0, PlatformWebhookEvent::query()->count());
+    }
+
+    public function test_webhook_rejects_missing_signature_header(): void
+    {
+        $payload = ['object' => 'whatsapp_business_account', 'entry' => []];
+        $raw = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        $this->call(
+            'POST',
+            route('integrations.meta.webhook.receive'),
+            [],
+            [],
+            [],
+            ['CONTENT_TYPE' => 'application/json'],
+            $raw
+        )->assertForbidden();
+
+        $this->assertSame(0, PlatformWebhookEvent::query()->count());
+    }
+
+    public function test_webhook_rejects_malformed_json_with_valid_signature(): void
+    {
+        $raw = '{not-json';
+        $sig = 'sha256='.hash_hmac('sha256', $raw, 'test-app-secret');
+
+        $this->call(
+            'POST',
+            route('integrations.meta.webhook.receive'),
+            [],
+            [],
+            [],
+            [
+                'CONTENT_TYPE' => 'application/json',
+                'HTTP_X_HUB_SIGNATURE_256' => $sig,
+            ],
+            $raw
+        )->assertStatus(400);
+
+        $this->assertSame(0, PlatformWebhookEvent::query()->count());
+    }
+
     public function test_webhook_rejects_invalid_signature_and_accepts_valid_payload_durably(): void
     {
         Queue::fake();
@@ -273,7 +349,7 @@ class MetaPlatformIntegrationTest extends TestCase
 
         Queue::assertPushed(ProcessPlatformWebhookEvent::class);
 
-        // Replay / duplicate delivery
+        // Replay / duplicate delivery while still accepted — requeue for recovery.
         $this->call(
             'POST',
             route('integrations.meta.webhook.receive'),
@@ -288,6 +364,116 @@ class MetaPlatformIntegrationTest extends TestCase
         )->assertOk();
 
         $this->assertSame(1, PlatformWebhookEvent::query()->count());
+        Queue::assertPushed(ProcessPlatformWebhookEvent::class, 2);
+    }
+
+    public function test_status_only_webhook_is_processed_without_creating_customer_messages(): void
+    {
+        Queue::fake();
+
+        [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $connection = app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => PlatformIdentifier::WhatsappBusiness,
+            'external_account_id' => 'phone-1',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => ['access_token' => 'token', 'phone_number_id' => 'phone-1'],
+            'outbound_enabled' => true,
+        ]);
+
+        $conversation = app(PlatformConversationResolver::class)->findOrCreateForInbound($connection, '94771112222');
+        $outbound = $conversation->messages()->create([
+            'role' => 'assistant',
+            'visibility' => \App\Domain\Conversations\Enums\MessageVisibility::Customer,
+            'content' => 'Hello',
+            'delivery_status' => \App\Domain\Conversations\Enums\MessageDeliveryStatus::Accepted,
+            'provider_message_id' => 'wamid.STATUS1',
+            'provider_accepted_at' => now(),
+        ]);
+
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => 'waba-1',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'metadata' => ['phone_number_id' => 'phone-1'],
+                        'statuses' => [[
+                            'id' => 'wamid.STATUS1',
+                            'status' => 'delivered',
+                            'timestamp' => (string) time(),
+                            'recipient_id' => '94771112222',
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+
+        $event = PlatformWebhookEvent::query()->create([
+            'platform' => PlatformIdentifier::WhatsappBusiness,
+            'platform_connection_id' => $connection->id,
+            'business_id' => $business->id,
+            'dedupe_key' => 'whatsapp_business:status:wamid.STATUS1:delivered',
+            'status' => 'accepted',
+            'payload' => $payload,
+            'received_at' => now(),
+        ]);
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $event->refresh();
+        $outbound->refresh();
+        $this->assertSame('processed', $event->status);
+        $this->assertSame(
+            \App\Domain\Conversations\Enums\MessageDeliveryStatus::Delivered,
+            $outbound->delivery_status
+        );
+        $this->assertSame(0, $conversation->messages()->where('role', 'customer')->count());
+    }
+
+    public function test_unknown_phone_number_id_is_ignored_without_creating_conversations(): void
+    {
+        [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => PlatformIdentifier::WhatsappBusiness,
+            'external_account_id' => 'phone-known',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => ['access_token' => 'token', 'phone_number_id' => 'phone-known'],
+        ]);
+
+        $payload = [
+            'object' => 'whatsapp_business_account',
+            'entry' => [[
+                'id' => 'waba-1',
+                'changes' => [[
+                    'field' => 'messages',
+                    'value' => [
+                        'metadata' => ['phone_number_id' => 'phone-unknown'],
+                        'messages' => [[
+                            'from' => '94771112222',
+                            'id' => 'wamid.UNKNOWN1',
+                            'type' => 'text',
+                            'text' => ['body' => 'Hello'],
+                        ]],
+                    ],
+                ]],
+            ]],
+        ];
+
+        $event = PlatformWebhookEvent::query()->create([
+            'platform' => PlatformIdentifier::WhatsappBusiness,
+            'dedupe_key' => 'whatsapp_business:wamid.UNKNOWN1',
+            'status' => 'accepted',
+            'payload' => $payload,
+            'received_at' => now(),
+        ]);
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $event->refresh();
+        $this->assertSame('ignored', $event->status);
+        $this->assertStringContainsString('No active platform connection', (string) $event->error_message);
+        $this->assertSame(0, Conversation::query()->where('business_id', $business->id)->where('channel', 'whatsapp_business')->count());
     }
 
     public function test_platform_conversation_resolver_keeps_internal_web_chats_distinct(): void
@@ -371,10 +557,7 @@ class MetaPlatformIntegrationTest extends TestCase
             'received_at' => now(),
         ]);
 
-        (new ProcessPlatformWebhookEvent($event->id))->handle(
-            app(\App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService::class),
-            app(\App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor::class),
-        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
 
         $event->refresh();
         $this->assertSame('processed', $event->status);
@@ -395,6 +578,42 @@ class MetaPlatformIntegrationTest extends TestCase
             ->post(route('integrations.meta.oauth.start', 'facebook_messenger'))
             ->assertRedirect(route('chatbot.platforms.setup', 'facebook_messenger'))
             ->assertSessionHasErrors('oauth');
+    }
+
+    public function test_messenger_webhook_without_connection_is_ignored_not_routed_through_whatsapp(): void
+    {
+        [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+
+        $payload = [
+            'object' => 'page',
+            'entry' => [[
+                'id' => 'page-1',
+                'messaging' => [[
+                    'sender' => ['id' => 'user-1'],
+                    'recipient' => ['id' => 'page-1'],
+                    'message' => [
+                        'mid' => 'mid.MESSENGER1',
+                        'text' => 'Hello from Messenger',
+                    ],
+                ]],
+            ]],
+        ];
+
+        $event = PlatformWebhookEvent::query()->create([
+            'platform' => PlatformIdentifier::FacebookMessenger,
+            'business_id' => $business->id,
+            'dedupe_key' => 'facebook_messenger:mid.MESSENGER1',
+            'status' => 'accepted',
+            'payload' => $payload,
+            'received_at' => now(),
+        ]);
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $event->refresh();
+        $this->assertSame('ignored', $event->status);
+        $this->assertStringContainsString('No active platform connection', (string) $event->error_message);
+        $this->assertSame(0, Conversation::query()->where('business_id', $business->id)->count());
     }
 
     /**
