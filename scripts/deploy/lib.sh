@@ -289,7 +289,7 @@ sellora_backup_application() {
   # Tracked storage/*/.gitignore placeholders are allowed; uploads and log files are not.
   if printf '%s\n' "${listing}" \
     | grep -Ev '(^|/)\.env\.example$' \
-    | grep -Eq '(^|/)\.env$|(^|/)\.env\.[^/]+$|(^|/)\.git/|(^|/)vendor/|(^|/)node_modules/'; then
+    | grep -Eq '(^|/)\.env$|(^|/)\.env\.[^/]+$|^\.git/|^vendor/|^node_modules/'; then
     _sellora_app_backup_cleanup_temps
     sellora_die "Application-code archive contains excluded paths (.env/.git/vendor/node_modules); refusing deploy"
   fi
