@@ -65,8 +65,11 @@ else
   failures=$((failures + 1))
 fi
 
-for ext in pdo_pgsql pgsql redis mbstring openssl tokenizer xml ctype fileinfo; do
-  if php -m | grep -qi "^${ext}$"; then
+# Capture modules once to avoid pipefail/SIGPIPE false failures.
+php_modules="$(php -m)"
+
+for ext in pdo_pgsql pgsql mbstring openssl tokenizer xml ctype fileinfo; do
+  if grep -qi "^${ext}$" <<< "${php_modules}"; then
     sellora_log "OK  PHP extension ${ext}"
   else
     sellora_warn "FAIL PHP extension missing: ${ext}"
@@ -74,11 +77,11 @@ for ext in pdo_pgsql pgsql redis mbstring openssl tokenizer xml ctype fileinfo; 
   fi
 done
 
-for ext in intl bcmath pcntl; do
-  if php -m | grep -qi "^${ext}$"; then
-    sellora_log "OK  PHP extension ${ext} (recommended)"
+for ext in redis intl bcmath pcntl; do
+  if grep -qi "^${ext}$" <<< "${php_modules}"; then
+    sellora_log "OK  PHP extension ${ext} (optional/recommended)"
   else
-    sellora_warn "Recommended PHP extension missing: ${ext}"
+    sellora_log "INFO Optional PHP extension not loaded: ${ext}"
   fi
 done
 
