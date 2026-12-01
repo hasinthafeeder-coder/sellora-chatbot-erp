@@ -14,6 +14,7 @@
 # - Never deletes storage uploads
 # - Never runs git reset --hard on a dirty tree
 # - Never runs composer update
+# - Backs up application code (git archive) before any Git/composer/asset mutation
 # - Backs up PostgreSQL before migrate (unless --skip-migrate)
 # - Fails on any command error; concurrency locked via flock
 
@@ -36,7 +37,7 @@ usage() {
 Sellora production deploy
 
 Options:
-  --dry-run              Print actions without mutating Git, vendor, DB, or caches
+  --dry-run              Print actions without mutating Git, vendor, DB, caches, or backups
   --ref <sha|tag>        Deploy this commit/ref (must be on the allowed branch ancestry)
   --conf <path>          Path to deploy.conf
   --skip-migrate         Skip DB backup + php artisan migrate --force
@@ -88,6 +89,9 @@ sellora_git_assert_clean_for_deploy
 
 PREVIOUS_COMMIT="$(git rev-parse HEAD)"
 sellora_log "Current commit: ${PREVIOUS_COMMIT}"
+
+# --- Application-code backup (must run before any deploy mutation) ---
+sellora_backup_application "${DRY_RUN}"
 
 # --- Fetch & checkout ---
 if [[ "${DRY_RUN}" -eq 1 ]]; then

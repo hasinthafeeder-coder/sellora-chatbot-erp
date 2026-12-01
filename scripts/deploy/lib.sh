@@ -56,8 +56,10 @@ sellora_load_conf() {
   SELLORA_DEPLOY_USER="${SELLORA_DEPLOY_USER:-sellora}"
   SELLORA_DEPLOY_BRANCH="${SELLORA_DEPLOY_BRANCH:-main}"
   SELLORA_GIT_REMOTE="${SELLORA_GIT_REMOTE:-origin}"
-  SELLORA_DB_BACKUP_DIR="${SELLORA_DB_BACKUP_DIR:-/home/sellora/backups/postgresql}"
+  SELLORA_DB_BACKUP_DIR="${SELLORA_DB_BACKUP_DIR:-/home/sellora/deploy/backups/postgresql}"
   SELLORA_DB_BACKUP_KEEP="${SELLORA_DB_BACKUP_KEEP:-10}"
+  SELLORA_APP_BACKUP_DIR="${SELLORA_APP_BACKUP_DIR:-/home/sellora/deploy/backups/application}"
+  SELLORA_APP_BACKUP_KEEP="${SELLORA_APP_BACKUP_KEEP:-10}"
   SELLORA_HEALTH_PATH="${SELLORA_HEALTH_PATH:-/up}"
   SELLORA_API_HEALTH_PATH="${SELLORA_API_HEALTH_PATH:-/api/health}"
   SELLORA_HEALTH_URL="${SELLORA_HEALTH_URL:-}"
@@ -76,6 +78,7 @@ sellora_load_conf() {
 
   export SELLORA_APP_PATH SELLORA_DEPLOY_USER SELLORA_DEPLOY_BRANCH SELLORA_GIT_REMOTE
   export SELLORA_DB_BACKUP_DIR SELLORA_DB_BACKUP_KEEP
+  export SELLORA_APP_BACKUP_DIR SELLORA_APP_BACKUP_KEEP
   export SELLORA_HEALTH_PATH SELLORA_API_HEALTH_PATH SELLORA_HEALTH_URL SELLORA_API_HEALTH_URL
   export SELLORA_BUILD_ASSETS_ON_SERVER SELLORA_PHP_FPM_SERVICE SELLORA_DEPLOY_READY_FLAG
 }
@@ -174,6 +177,162 @@ sellora_record_revision() {
 
   printf '%s\t%s\t%s\t%s\n' "${stamp}" "${status}" "${commit}" "${note}" >>"${dir}/deployments.log"
   chmod 600 "${dir}/REVISION" "${dir}/deployments.log" 2>/dev/null || true
+}
+
+sellora_assert_positive_int() {
+  local name="$1"
+  local value="$2"
+  if [[ ! "${value}" =~ ^[1-9][0-9]*$ ]]; then
+    sellora_die "Invalid ${name}='${value}' (must be a positive integer; zero/empty/non-numeric are refused)"
+  fi
+}
+
+# Backup currently deployed tracked application code (and deployed public/build assets if present)
+# before any deploy mutation. Excludes .env, .git, vendor, runtime storage, uploads, and secrets.
+sellora_backup_application() {
+  local dry_run="${1:-0}"
+  local app_path="${SELLORA_APP_PATH}"
+  local backup_dir="${SELLORA_APP_BACKUP_DIR}"
+  local keep="${SELLORA_APP_BACKUP_KEEP}"
+  local stamp commit_full commit_short outfile tmp_tar="" tmp_gz="" listing
+
+  # Explicit cleanup only — do not install an EXIT trap here (would clobber deploy.sh maintenance trap).
+  _sellora_app_backup_cleanup_temps() {
+    rm -f "${tmp_tar}" "${tmp_gz}"
+    tmp_tar=""
+    tmp_gz=""
+  }
+
+  sellora_require_cmd git
+  sellora_require_cmd tar
+  sellora_require_cmd gzip
+  sellora_assert_positive_int "SELLORA_APP_BACKUP_KEEP" "${keep}"
+
+  if [[ ! -d "${app_path}/.git" ]]; then
+    sellora_die "Cannot create application-code backup: not a Git working tree at ${app_path}"
+  fi
+
+  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+  commit_full="$(git -C "${app_path}" rev-parse HEAD)"
+  commit_short="$(git -C "${app_path}" rev-parse --short=12 HEAD)"
+  outfile="${backup_dir}/sellora-app-${stamp}-${commit_short}.tar.gz"
+
+  if sellora_is_truthy "${dry_run}"; then
+    sellora_log "DRY-RUN: would archive application commit=${commit_full} -> ${outfile} (keep=${keep}; excludes .env/.git/vendor/storage uploads)"
+    if [[ -d "${app_path}/public/build" ]]; then
+      sellora_log "DRY-RUN: would also include deployed public/build assets in the archive"
+    else
+      sellora_log "DRY-RUN: public/build absent — archive would contain tracked Git tree only"
+    fi
+    return 0
+  fi
+
+  if ! mkdir -p "${backup_dir}"; then
+    sellora_die "Failed to create application-code backup directory ${backup_dir}; refusing deploy"
+  fi
+  if [[ ! -d "${backup_dir}" ]]; then
+    sellora_die "Application-code backup path is not a directory: ${backup_dir}; refusing deploy"
+  fi
+  if ! chmod 700 "${backup_dir}"; then
+    sellora_die "Failed to set mode 0700 on ${backup_dir}; refusing deploy"
+  fi
+
+  # Refuse to overwrite an existing archive (same UTC second + commit short SHA).
+  if [[ -e "${outfile}" ]]; then
+    sellora_die "Application-code backup archive already exists: ${outfile}; refusing to overwrite"
+  fi
+
+  tmp_tar="$(mktemp "${TMPDIR:-/tmp}/sellora-app-backup.XXXXXX.tar")"
+  tmp_gz="$(mktemp "${TMPDIR:-/tmp}/sellora-app-backup.XXXXXX.tar.gz")"
+  # Restrictive perms on temps are mandatory (may contain app source before publish).
+  if ! chmod 600 "${tmp_tar}" "${tmp_gz}"; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Failed to set mode 0600 on temporary application-code archive files; refusing deploy"
+  fi
+
+  sellora_log "Backing up application code at commit ${commit_full} -> ${outfile}"
+
+  # Tracked tree only (never .env, vendor, node_modules, runtime storage, or .git).
+  if ! git -C "${app_path}" archive --format=tar HEAD >"${tmp_tar}"; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "git archive failed for ${app_path} @ ${commit_full}; refusing to mutate application code"
+  fi
+
+  # Include currently deployed Vite build assets when present (gitignored, but needed for rollback).
+  if [[ -d "${app_path}/public/build" ]]; then
+    if ! tar -rf "${tmp_tar}" -C "${app_path}" public/build; then
+      _sellora_app_backup_cleanup_temps
+      sellora_die "Failed to append public/build to application-code archive; refusing deploy"
+    fi
+  fi
+
+  if ! gzip -c "${tmp_tar}" >"${tmp_gz}"; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Failed to compress application-code archive; refusing deploy"
+  fi
+  rm -f "${tmp_tar}"
+  tmp_tar=""
+
+  if [[ ! -s "${tmp_gz}" ]]; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Application-code archive is empty; refusing deploy"
+  fi
+
+  listing="$(tar -tzf "${tmp_gz}" 2>/dev/null || true)"
+  if [[ -z "${listing}" ]]; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Application-code archive failed verification (unreadable); refusing deploy"
+  fi
+
+  # Hard-fail if excluded / secret-bearing / runtime paths appear in the archive.
+  # Tracked .env.example is allowed; .env and other .env.* (e.g. .env.production) are not.
+  # Tracked storage/*/.gitignore placeholders are allowed; uploads and log files are not.
+  if printf '%s\n' "${listing}" \
+    | grep -Ev '(^|/)\.env\.example$' \
+    | grep -Eq '(^|/)\.env$|(^|/)\.env\.[^/]+$|(^|/)\.git/|(^|/)vendor/|(^|/)node_modules/'; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Application-code archive contains excluded paths (.env/.git/vendor/node_modules); refusing deploy"
+  fi
+  if printf '%s\n' "${listing}" | grep -E '^storage/app/public/' | grep -Ev '^storage/app/public/(\.gitignore)?$' >/dev/null; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Application-code archive contains storage uploads; refusing deploy"
+  fi
+  if printf '%s\n' "${listing}" | grep -E '^storage/logs/' | grep -Ev '^storage/logs/(\.gitignore)?$' >/dev/null; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Application-code archive contains runtime log files; refusing deploy"
+  fi
+
+  # Re-check immediately before publish (TOCTOU); never clobber an existing archive.
+  if [[ -e "${outfile}" ]]; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Application-code backup archive already exists: ${outfile}; refusing to overwrite"
+  fi
+
+  umask 077
+  # No mv -f: fail rather than overwrite if the target appeared between checks.
+  if ! mv "${tmp_gz}" "${outfile}"; then
+    _sellora_app_backup_cleanup_temps
+    sellora_die "Failed to write application-code archive to ${outfile}; refusing deploy"
+  fi
+  tmp_gz=""
+
+  if ! chmod 600 "${outfile}"; then
+    # Restrictive perms are mandatory. Remove only the NEW archive; preserve any existing backups.
+    rm -f "${outfile}"
+    sellora_die "Failed to set mode 0600 on application-code archive ${outfile}; refusing deploy"
+  fi
+
+  sellora_log "Application-code backup written: ${outfile}"
+
+  # Prune only after a verified successful archive.
+  mapfile -t old_files < <(ls -1t "${backup_dir}"/sellora-app-*.tar.gz 2>/dev/null || true)
+  if [[ "${#old_files[@]}" -gt "${keep}" ]]; then
+    local i
+    for ((i = keep; i < ${#old_files[@]}; i++)); do
+      rm -f "${old_files[$i]}"
+      sellora_log "Pruned old application-code backup: ${old_files[$i]}"
+    done
+  fi
 }
 
 sellora_backup_postgres() {

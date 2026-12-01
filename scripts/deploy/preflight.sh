@@ -54,6 +54,8 @@ check "php present" command -v php >/dev/null
 check "composer present" command -v composer >/dev/null
 check "git present" command -v git >/dev/null
 check "curl present" command -v curl >/dev/null
+check "tar present" command -v tar >/dev/null
+check "gzip present" command -v gzip >/dev/null
 check "pg_dump present" command -v pg_dump >/dev/null
 check "flock present" command -v flock >/dev/null
 
@@ -159,6 +161,19 @@ if [[ -n "${SELLORA_PHP_FPM_SERVICE}" ]]; then
   fi
 else
   sellora_log "INFO SELLORA_PHP_FPM_SERVICE empty — deploy will not reload PHP-FPM"
+fi
+
+sellora_log "INFO Application-code backups: dir=${SELLORA_APP_BACKUP_DIR} keep=${SELLORA_APP_BACKUP_KEEP}"
+sellora_log "INFO PostgreSQL backups: dir=${SELLORA_DB_BACKUP_DIR} keep=${SELLORA_DB_BACKUP_KEEP}"
+if [[ -d "${SELLORA_APP_BACKUP_DIR}" ]]; then
+  sellora_log "OK  Application-code backup directory present"
+else
+  sellora_log "INFO Application-code backup directory missing (deploy will create ${SELLORA_APP_BACKUP_DIR})"
+fi
+if [[ -d "${SELLORA_DB_BACKUP_DIR}" ]]; then
+  sellora_log "OK  PostgreSQL backup directory present"
+else
+  sellora_log "INFO PostgreSQL backup directory missing (deploy will create ${SELLORA_DB_BACKUP_DIR} before migrate)"
 fi
 
 if [[ -f "${SELLORA_DEPLOY_READY_FLAG}" ]]; then

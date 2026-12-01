@@ -103,8 +103,13 @@ sudo -u sellora -H bash -lc '
 
 ```bash
 sudo -u sellora -H bash -lc '
-  mkdir -p /home/sellora/deploy /home/sellora/backups/postgresql
-  chmod 700 /home/sellora/deploy /home/sellora/backups/postgresql
+  mkdir -p /home/sellora/deploy \
+           /home/sellora/deploy/backups/application \
+           /home/sellora/deploy/backups/postgresql
+  chmod 700 /home/sellora/deploy \
+            /home/sellora/deploy/backups \
+            /home/sellora/deploy/backups/application \
+            /home/sellora/deploy/backups/postgresql
   cp /home/sellora/app/scripts/deploy/deploy.conf.example /home/sellora/deploy/deploy.conf
   # Edit non-secret settings only:
   #   nano /home/sellora/deploy/deploy.conf
@@ -117,6 +122,16 @@ Optional PHP-FPM line in `/home/sellora/deploy/deploy.conf`:
 SELLORA_PHP_FPM_SERVICE=php8.3-fpm
 ```
 
+Application-code and database backup settings (non-secret; already defaulted in `deploy.conf.example`):
+
+```bash
+SELLORA_APP_BACKUP_DIR=/home/sellora/deploy/backups/application
+SELLORA_APP_BACKUP_KEEP=10
+SELLORA_DB_BACKUP_DIR=/home/sellora/deploy/backups/postgresql
+SELLORA_DB_BACKUP_KEEP=10
+```
+
+Every non-dry-run deploy creates a UTC-timestamped `sellora-app-*.tar.gz` of the **currently deployed** tracked Git tree (plus `public/build` when present) **before** any Git checkout, Composer install, asset replacement, or permission mutation. Archives are mode `0600`; the backup directory is mode `0700`. `.env`, uploads under `storage/`, `vendor/`, and PostgreSQL dumps stay **out** of the code archive and must be restored separately.
 ### 2.4 SSH deploy key (dedicated, non-root)
 
 On the VPS as `sellora`:
@@ -294,24 +309,27 @@ GitHub Actions also prints `REVISION` in the “Show deployed revision” step.
 
 1. Read the Actions / SSH log for the first failing step.
 2. Ensure working tree is clean: `git status`.
-3. Fix the cause (permissions, composer, missing assets).
-4. Re-run deploy. The flock prevents concurrent retries.
+3. If Git/composer already mutated the tree, consider restoring tracked files from the newest application-code archive under `/home/sellora/deploy/backups/application/` (see §8.4) **without** overwriting `.env` or `storage/`.
+4. Fix the cause (permissions, composer, missing assets).
+5. Re-run deploy. The flock prevents concurrent retries.
 
 ### 8.2 Failed migrations
 
 1. App may be mid-migration — check `php artisan migrate:status`.
-2. Latest dump: `/home/sellora/backups/postgresql/*.dump`.
+2. Latest dump: `/home/sellora/deploy/backups/postgresql/*.dump`.
 3. Prefer fixing forward with a corrected migration in a new commit.
 4. Restore from dump **only** with explicit authorization and a maintenance window:
 
 ```bash
 # Example — destructive; do not run casually
-# pg_restore --clean --if-exists -d "$DB" /home/sellora/backups/postgresql/….dump
+# pg_restore --clean --if-exists -d "$DB" /home/sellora/deploy/backups/postgresql/….dump
 ```
 
 5. `php artisan up` if maintenance mode was left on (`bash scripts/deploy/deploy.sh --maintenance`).
 
 ### 8.3 Code rollback (no schema incompatibility)
+
+Preferred when the previous commit is still on `origin/main` ancestry:
 
 ```bash
 sudo -u sellora -H bash -lc '
@@ -322,6 +340,35 @@ sudo -u sellora -H bash -lc '
 
 Only safe when the DB schema remains compatible with that commit. **Do not claim rollback is safe across destructive migrations.**
 
+### 8.4 Restore from application-code archive
+
+Use when you need the exact pre-deploy tree (including the then-deployed `public/build`) and Git history alone is insufficient.
+
+```bash
+# Inspect archives (mode 0600; directory 0700)
+ls -lt /home/sellora/deploy/backups/application/sellora-app-*.tar.gz
+
+# Extract to a staging directory — never extract straight over a live tree blindly
+sudo -u sellora -H bash -lc '
+  set -euo pipefail
+  ARCHIVE=/home/sellora/deploy/backups/application/sellora-app-YYYYMMDDTHHMMSSZ-COMMIT.tar.gz
+  STAGE=$(mktemp -d /tmp/sellora-app-restore.XXXXXX)
+  tar -xzf "$ARCHIVE" -C "$STAGE"
+  # Review $STAGE, then copy tracked files into /home/sellora/app while preserving:
+  #   - /home/sellora/app/.env
+  #   - /home/sellora/app/storage/ (uploads, logs, caches)
+  #   - PostgreSQL (restore separately from SELLORA_DB_BACKUP_DIR if needed)
+  # Example (maintenance window; review paths first):
+  # rsync -a --delete \
+  #   --exclude .env \
+  #   --exclude storage/ \
+  #   --exclude .git/ \
+  #   --exclude vendor/ \
+  #   "$STAGE"/ /home/sellora/app/
+'
+```
+
+Application-code archives are **not** a substitute for `.env`, user-upload, or database backups. Keep those separate.
 ---
 
 ## 9. Safety rules (non-negotiable)
@@ -333,6 +380,8 @@ Only safe when the DB schema remains compatible with that commit. **Do not claim
 - Never change Meta / Gemini / DB credentials as part of deploy.
 - Deploy only from `main` (or an ancestor commit of `origin/main`).
 - Do not deploy to the real VPS from CI until secrets + READY flag + dry-run succeed.
+- Application-code backup must succeed before any deploy mutation; dry-run must not create or prune archives.
+- Keep application-code archives, PostgreSQL dumps, and `.env`/uploads as separate restore channels.
 
 ---
 

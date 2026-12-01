@@ -21,10 +21,19 @@ SELLORA_DEPLOY_BRANCH=main
 SELLORA_GIT_REMOTE=origin
 
 # Directory for PostgreSQL backups (must be outside public/).
-SELLORA_DB_BACKUP_DIR=/home/sellora/backups/postgresql
+SELLORA_DB_BACKUP_DIR=/home/sellora/deploy/backups/postgresql
 
 # Keep this many compressed pg_dump archives (oldest removed after a successful backup).
 SELLORA_DB_BACKUP_KEEP=10
+
+# Directory for pre-deploy application-code archives (outside public/; separate from DB dumps).
+# Archives contain tracked Git tree (+ deployed public/build when present).
+# They never include .env, .git, vendor, runtime storage, or user uploads.
+SELLORA_APP_BACKUP_DIR=/home/sellora/deploy/backups/application
+
+# Keep this many application-code .tar.gz archives (oldest removed only after a verified new archive).
+# Must be a positive integer; zero/invalid values refuse the deploy.
+SELLORA_APP_BACKUP_KEEP=10
 
 # Health checks (relative to APP_URL from .env unless overridden).
 SELLORA_HEALTH_PATH=/up
