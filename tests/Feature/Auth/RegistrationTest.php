@@ -83,7 +83,10 @@ class RegistrationTest extends TestCase
         $this->get(route('dashboard'))
             ->assertOk()
             ->assertDontSee('No business membership', false)
-            ->assertSee('Onboarding Shop', false);
+            ->assertSee('Onboarding Shop', false)
+            ->assertSee('href="/products"', false)
+            ->assertSee('href="/orders"', false)
+            ->assertSee('href="/inventory"', false);
 
         $foreignOwner = User::factory()->create();
         $foreign = app(BusinessService::class)->create([

@@ -120,6 +120,10 @@ class AppServiceProvider extends ServiceProvider
         View::composer([
             'layouts.app',
             'components.layout.app',
+            // Sidebar is a nested Blade component and does not inherit parent
+            // composer data — register it explicitly so eligible-business nav
+            // filtering can show tenant modules (not only Dashboard).
+            'components.layout.sidebar',
             'components.layout.top-bar',
             'components.layout.business-switcher',
             'components.layout.user-menu',
