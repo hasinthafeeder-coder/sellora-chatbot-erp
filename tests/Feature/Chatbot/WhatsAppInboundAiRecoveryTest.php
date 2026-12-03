@@ -9,14 +9,14 @@ use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Billing\Enums\BillingPeriodKind;
 use App\Domain\Billing\Enums\BillingUnit;
 use App\Domain\Billing\Models\AiUsageLedgerEntry;
+use App\Domain\Billing\Services\AiUsageBillingService;
 use App\Domain\Billing\Services\BillingPlanService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
-use App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService;
-use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor;
+use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
@@ -31,6 +31,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Mockery;
+use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
 /**
@@ -67,11 +68,12 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $calls = 0;
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) use (&$calls) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
                 }
 
                 $calls++;
@@ -150,10 +152,11 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
                 }
 
                 return new AiProviderResponse(text: 'Single reply', provider: 'gemini');
@@ -185,6 +188,7 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -210,7 +214,7 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
         [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
 
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
 
         // Persist inbound as if AI previously failed.
@@ -254,7 +258,7 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
         $connection->outbound_enabled = false;
         $connection->save();
 
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->messages()->create([
             'role' => 'customer',
@@ -290,7 +294,7 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
         $this->assignPlan($business);
         $connection = $this->connectWhatsApp($business, 'phone-1');
 
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
@@ -317,7 +321,7 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
             ],
         ]);
 
-        app(\App\Domain\Billing\Services\AiUsageBillingService::class)
+        app(AiUsageBillingService::class)
             ->recordSuccessfulAiReply($business, $assistant);
 
         $provider = Mockery::mock(AIProviderInterface::class);
@@ -349,6 +353,7 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -376,6 +381,7 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -407,10 +413,11 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) use ($reply) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
                 }
 
                 return new AiProviderResponse(text: $reply, provider: 'gemini');

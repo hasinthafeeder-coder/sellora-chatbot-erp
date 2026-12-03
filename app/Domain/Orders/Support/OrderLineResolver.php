@@ -14,10 +14,16 @@ use App\Domain\Products\Models\ProductVariant;
  */
 class OrderLineResolver
 {
+    public function __construct(
+        private readonly NegotiatedPriceGuard $negotiation = new NegotiatedPriceGuard,
+    ) {}
+
     /**
-     * @param  list<array{product_variant_id?: mixed, quantity?: mixed}>  $rawItems
+     * @param  list<array{product_variant_id?: mixed, quantity?: mixed, negotiated_unit_price?: mixed}>  $rawItems
      * @return array{
      *     items: list<array{
+     *         is_negotiated: bool,
+     *         list_unit_price: ?string,
      *         product_id: int,
      *         product_variant_id: int,
      *         product_name: string,
@@ -31,7 +37,7 @@ class OrderLineResolver
      *     total: string
      * }
      */
-    public function resolve(Business $business, array $rawItems): array
+    public function resolve(Business $business, array $rawItems, bool $allowNegotiation = false): array
     {
         if ($rawItems === []) {
             throw new OrderException('At least one order item is required.');
@@ -88,11 +94,20 @@ class OrderLineResolver
                 throw new OrderException('Unavailable variants cannot be added to a new order.');
             }
 
-            $unitPrice = Money::of($variant->price, 'Selling price');
+            // Negotiated prices are honoured only when the caller explicitly opts in
+            // (proposal validation). Staff drafts and other paths always use catalog price.
+            $pricing = $this->negotiation->resolve(
+                $variant,
+                $allowNegotiation ? ($raw['negotiated_unit_price'] ?? null) : null,
+            );
+
+            $unitPrice = $pricing['unit_price'];
             $lineTotal = Money::multiply($unitPrice, $quantity);
             $subtotal = Money::add($subtotal, $lineTotal);
 
             $lines[] = [
+                'is_negotiated' => $pricing['is_negotiated'],
+                'list_unit_price' => $pricing['list_unit_price'],
                 'product_id' => (int) $variant->product_id,
                 'product_variant_id' => (int) $variant->id,
                 'product_name' => $variant->product->name,

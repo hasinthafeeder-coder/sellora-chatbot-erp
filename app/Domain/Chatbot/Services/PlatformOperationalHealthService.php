@@ -5,7 +5,6 @@ namespace App\Domain\Chatbot\Services;
 use App\Domain\AI\Models\AiRequestEvent;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
-use App\Domain\Chatbot\Models\BusinessKnowledge;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
@@ -26,6 +25,10 @@ use Illuminate\Support\Facades\DB;
 class PlatformOperationalHealthService
 {
     private const RECENT_FAILURE_DAYS = 7;
+
+    public function __construct(
+        private readonly BusinessKnowledgeGateService $knowledgeGate,
+    ) {}
 
     /**
      * @param  Collection<int, PlatformConnection>  $connections
@@ -121,7 +124,8 @@ class PlatformOperationalHealthService
         $tokenExpired = $connection->status->value === 'expired'
             || ($connection->token_expires_at !== null && $connection->token_expires_at->isPast());
 
-        $messagingSupported = $connection->platform === PlatformIdentifier::WhatsappBusiness;
+        // Text adapters exist for WhatsApp, Messenger, and Instagram when a connection row is present.
+        $messagingSupported = true;
         $operationalState = $this->resolveOperationalState(
             $connection,
             $messagingSupported,
@@ -135,20 +139,16 @@ class PlatformOperationalHealthService
         $nextActions = [];
         if ($tokenExpired) {
             $nextActions[] = 'Reconnect '.$connection->platform->label().' — credentials expired.';
-        } elseif ($connection->isSuccessfullyConnected() && $messagingSupported && ! $connection->webhook_subscribed) {
+        } elseif ($connection->isSuccessfullyConnected() && ! $connection->webhook_subscribed) {
             $nextActions[] = 'Confirm Meta webhook subscription for '.$connection->display_name.'.';
-        } elseif ($connection->isSuccessfullyConnected() && $messagingSupported && ! $connection->outbound_enabled) {
+        } elseif ($connection->isSuccessfullyConnected() && ! $connection->outbound_enabled) {
             $nextActions[] = 'Outbound is stopped for '.$connection->display_name.'. Reconnect or re-enable after fixing credentials.';
-        } elseif ($connection->isSuccessfullyConnected() && $messagingSupported && $lastInboundAt === null) {
-            $nextActions[] = 'Send a test WhatsApp message to verify webhook ingestion for '.$connection->display_name.'.';
+        } elseif ($connection->isSuccessfullyConnected() && $lastInboundAt === null) {
+            $nextActions[] = 'Use “Verify connection” (does not message customers) or wait for a real inbound to confirm webhooks for '.$connection->display_name.'.';
         } elseif ($recentWebhookFailures > 0) {
             $nextActions[] = 'Review recent webhook processing failures for '.$connection->display_name.'.';
         } elseif ($recentOutboundFailures > 0) {
             $nextActions[] = 'Review outbound delivery failures for '.$connection->display_name.' (provider acceptance ≠ delivery).';
-        }
-
-        if (! $messagingSupported && $connection->isSuccessfullyConnected()) {
-            $nextActions[] = $connection->platform->label().' messaging is not enabled — treat connection metadata as non-operational.';
         }
 
         return [
@@ -228,7 +228,7 @@ class PlatformOperationalHealthService
     private function setupChecklist(Business $business, Collection $connections, array $healthById): array
     {
         $setting = ChatbotSetting::query()->where('business_id', $business->id)->first();
-        $knowledge = BusinessKnowledge::query()->where('business_id', $business->id)->first();
+        $knowledgeGate = $this->knowledgeGate->evaluate($business);
         $whatsappConnections = $connections->filter(
             fn (PlatformConnection $c) => $c->platform === PlatformIdentifier::WhatsappBusiness
         );
@@ -252,11 +252,12 @@ class PlatformOperationalHealthService
             ],
             [
                 'id' => 'business_knowledge',
-                'label' => 'Business knowledge saved',
-                'done' => $knowledge !== null,
-                'next_action' => $knowledge === null
-                    ? 'Save business knowledge so the assistant has tenant-specific facts.'
-                    : null,
+                'label' => 'Business knowledge complete and approved',
+                'done' => (bool) $knowledgeGate['can_activate'],
+                'next_action' => $knowledgeGate['can_activate']
+                    ? null
+                    : ($knowledgeGate['blocked_reason']
+                        ?? 'Complete and approve business knowledge before activation.'),
             ],
             [
                 'id' => 'meta_app',

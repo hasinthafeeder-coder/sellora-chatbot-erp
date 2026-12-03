@@ -9,8 +9,10 @@ use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
+use App\Domain\Products\Services\ProductImageService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 /**
@@ -200,6 +202,22 @@ class WhatsAppOutboundDispatcher
             $message->delivery_error = null;
             $message->save();
 
+            $outboundMedia = data_get($message->metadata, 'outbound_media');
+            $hasImage = is_array($outboundMedia)
+                && ($outboundMedia['kind'] ?? null) === 'image'
+                && filled($outboundMedia['path'] ?? null);
+
+            // Free-form image send requires an open customer service window.
+            if ($hasImage && $useTemplate) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markActionRequired(
+                        $message,
+                        'Customer service window is closed; free-form product image send is blocked.'
+                    ),
+                ];
+            }
+
             return [
                 'skip' => false,
                 'message' => $message,
@@ -211,6 +229,8 @@ class WhatsAppOutboundDispatcher
                     'template_name' => $templateName,
                     'template_language' => $this->window->configuredFallbackTemplateLanguage(),
                     'connection_id' => $connection->id,
+                    'business_id' => (int) $conversation->business_id,
+                    'outbound_media' => $hasImage ? $outboundMedia : null,
                 ],
             ];
         });
@@ -224,7 +244,9 @@ class WhatsAppOutboundDispatcher
      *     use_template: bool,
      *     template_name: ?string,
      *     template_language: string,
-     *     connection_id: int
+     *     connection_id: int,
+     *     business_id?: int,
+     *     outbound_media?: ?array<string, mixed>
      * }  $snapshot
      */
     private function performProviderSend(array $snapshot): Message
@@ -247,7 +269,9 @@ class WhatsAppOutboundDispatcher
         }
 
         try {
-            if ($snapshot['use_template']) {
+            if (is_array($snapshot['outbound_media'] ?? null)) {
+                $result = $this->sendOutboundImage($connection, $snapshot);
+            } elseif ($snapshot['use_template']) {
                 $result = $this->client->sendTemplate(
                     $connection,
                     $snapshot['recipient'],
@@ -316,10 +340,67 @@ class WhatsAppOutboundDispatcher
             'conversation_id' => $accepted->conversation_id,
             'platform_connection_id' => $snapshot['connection_id'],
             'provider_message_id' => $accepted->provider_message_id,
-            'send_mode' => $snapshot['use_template'] ? 'template' : 'service_text',
+            'send_mode' => is_array($snapshot['outbound_media'] ?? null)
+                ? 'service_image'
+                : ($snapshot['use_template'] ? 'template' : 'service_text'),
         ]);
 
         return $accepted;
+    }
+
+    /**
+     * @param  array{
+     *     id: int,
+     *     content: string,
+     *     recipient: string,
+     *     business_id?: int,
+     *     outbound_media?: ?array<string, mixed>
+     * }  $snapshot
+     * @return array{provider_message_id: string, contacts: array<int, mixed>}
+     */
+    private function sendOutboundImage(PlatformConnection $connection, array $snapshot): array
+    {
+        $media = $snapshot['outbound_media'] ?? null;
+        if (! is_array($media)) {
+            throw new WhatsAppApiException('Outbound image metadata is missing.', retryable: false);
+        }
+
+        $path = (string) ($media['path'] ?? '');
+        $mime = (string) ($media['mime'] ?? 'image/jpeg');
+        $disk = (string) ($media['disk'] ?? ProductImageService::DISK);
+        $businessId = (int) ($snapshot['business_id'] ?? $connection->business_id);
+
+        if ($path === '' || str_contains($path, '..') || ! str_starts_with($path, $businessId.'/')) {
+            throw new WhatsAppApiException('Outbound image path failed tenant validation.', retryable: false);
+        }
+
+        if ($disk !== ProductImageService::DISK && $disk !== 'inbound_chat_media') {
+            throw new WhatsAppApiException('Outbound image disk is not allowed.', retryable: false);
+        }
+
+        if (! Storage::disk($disk)->exists($path)) {
+            throw new WhatsAppApiException('Outbound image file is missing.', retryable: false);
+        }
+
+        $bytes = Storage::disk($disk)->get($path);
+        if (! is_string($bytes) || $bytes === '') {
+            throw new WhatsAppApiException('Outbound image file is empty.', retryable: false);
+        }
+
+        $extension = pathinfo($path, PATHINFO_EXTENSION) ?: 'jpg';
+        $uploadedId = $this->client->uploadMedia(
+            $connection,
+            $bytes,
+            $mime,
+            'product.'.$extension,
+        );
+
+        return $this->client->sendImage(
+            $connection,
+            $snapshot['recipient'],
+            $uploadedId,
+            (string) ($media['caption'] ?? $snapshot['content'] ?? ''),
+        );
     }
 
     public function cancelQueuedAutoReplies(Conversation $conversation): int

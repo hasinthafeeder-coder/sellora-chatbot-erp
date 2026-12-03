@@ -133,6 +133,42 @@ if [[ -f "${SELLORA_APP_PATH}/.env" ]]; then
   if [[ "${app_debug}" == "true" || "${app_debug}" == "1" ]]; then
     sellora_warn "APP_DEBUG is enabled — disable in production"
   fi
+
+  # SaaS / Task-32 safety flags (values only; never print secrets).
+  # Aligns with docs/SELLORA_SAAS_PRODUCTION_FOUNDATIONS_V1.md §3–§4.
+  ai_enforce="$(sellora_env_get SELLORA_AI_ELIGIBILITY_ENFORCEMENT)"
+  outbound="$(sellora_env_get SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED)"
+  chat_limit="$(sellora_env_get AI_CHAT_RATE_LIMIT_PER_MINUTE)"
+  session_secure="$(sellora_env_get SESSION_SECURE_COOKIE)"
+  sellora_log "INFO SELLORA_AI_ELIGIBILITY_ENFORCEMENT=${ai_enforce:-'(unset/default false)'}"
+  sellora_log "INFO SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED=${outbound:-'(unset/default false)'}"
+  sellora_log "INFO AI_CHAT_RATE_LIMIT_PER_MINUTE=${chat_limit:-'(unset/default 20)'}"
+  sellora_log "INFO SESSION_SECURE_COOKIE=${session_secure:-'(unset)'}"
+
+  case "${outbound:-false}" in
+    1|true|TRUE|yes|YES|on|ON)
+      sellora_warn "SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED is enabled — keep false until separately authorized"
+      ;;
+    *)
+      sellora_log "OK  Order lifecycle outbound kill-switch is off"
+      ;;
+  esac
+
+  case "${ai_enforce:-false}" in
+    1|true|TRUE|yes|YES|on|ON)
+      sellora_log "OK  AI eligibility enforcement on (confirm billing plans assigned)"
+      ;;
+    *)
+      sellora_log "INFO AI eligibility enforcement off — enable after Super Admin assigns plans"
+      ;;
+  esac
+
+  if [[ "${queue_conn}" != "redis" ]]; then
+    sellora_warn "QUEUE_CONNECTION is '${queue_conn}' (production expects redis + supervised worker)"
+  fi
+  if [[ "${cache_store}" != "redis" ]]; then
+    sellora_warn "CACHE_STORE is '${cache_store}' (production expects redis for AI eligibility locks)"
+  fi
 else
   sellora_warn "FAIL .env missing"
   failures=$((failures + 1))

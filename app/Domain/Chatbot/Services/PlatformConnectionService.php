@@ -42,11 +42,19 @@ class PlatformConnectionService
 
     /**
      * Soft-disconnect: clear credentials, disable outbound, preserve audit row.
+     *
+     * Does not revoke remote Meta assets. Requires explicit confirmation from the caller.
      */
-    public function disconnect(PlatformConnection $connection, Business $business): PlatformConnection
+    public function disconnect(PlatformConnection $connection, Business $business, bool $confirmed = false): PlatformConnection
     {
         if ((int) $connection->business_id !== (int) $business->id) {
             throw new InvalidArgumentException('Platform connection does not belong to this business.');
+        }
+
+        if (! $confirmed) {
+            throw new InvalidArgumentException(
+                'Disconnect confirmation is required. This removes local credentials for this channel only; remote Meta assets are not deleted.'
+            );
         }
 
         return DB::transaction(function () use ($connection): PlatformConnection {
@@ -60,11 +68,52 @@ class PlatformConnectionService
             $locked->credentials = null;
             $locked->webhook_subscribed = false;
             $locked->outbound_enabled = false;
+            $locked->verification_status = null;
+            $locked->last_error_category = null;
             $locked->disconnected_at = now();
             $locked->save();
 
             return $locked->refresh();
         });
+    }
+
+    /**
+     * Active (non-disconnected) connection for a platform on this business, if any.
+     */
+    public function findActiveForPlatform(Business $business, PlatformIdentifier $platform): ?PlatformConnection
+    {
+        return PlatformConnection::query()
+            ->where('business_id', $business->id)
+            ->where('platform', $platform->value)
+            ->whereNull('disconnected_at')
+            ->where('status', '!=', PlatformConnectionStatus::Disconnected->value)
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * Refuse binding a different external account while another active connection exists.
+     * Same external account may refresh credentials. Failed attempts must not call this with a wipe.
+     */
+    public function assertNoConflictingActiveAccount(
+        Business $business,
+        PlatformIdentifier $platform,
+        string $externalAccountId,
+    ): void {
+        $existing = $this->findActiveForPlatform($business, $platform);
+
+        if ($existing === null) {
+            return;
+        }
+
+        $current = trim((string) ($existing->external_account_id ?? ''));
+        if ($current !== '' && $current !== $externalAccountId) {
+            throw new InvalidArgumentException(
+                'This business already has an active '.$platform->label()
+                .' connection ('.$current.'). Disconnect it first before connecting a different account. '
+                .'A failed reconnect will not replace the working connection.'
+            );
+        }
     }
 
     /**
@@ -80,7 +129,11 @@ class PlatformConnectionService
      *     webhook_subscribed?: bool,
      *     last_checked_at?: \DateTimeInterface|string|null,
      *     outbound_enabled?: bool,
-     *     provider_metadata?: array<string, mixed>|null
+     *     provider_metadata?: array<string, mixed>|null,
+     *     verification_status?: string|null,
+     *     last_verified_at?: \DateTimeInterface|string|null,
+     *     last_error_category?: string|null,
+     *     granted_scopes?: list<string>|null
      * }  $attributes
      */
     public function upsertActiveConnection(Business $business, array $attributes): PlatformConnection
@@ -107,6 +160,11 @@ class PlatformConnectionService
 
         try {
             return DB::transaction(function () use ($business, $platform, $externalAccountId, $status, $attributes, $credentials): PlatformConnection {
+                // Serialize connect/reconnect for this tenant so concurrent binds
+                // cannot race past assertNoConflictingActiveAccount (phantom dual-active).
+                Business::query()->whereKey($business->id)->lockForUpdate()->firstOrFail();
+
+                $this->assertNoConflictingActiveAccount($business, $platform, $externalAccountId);
                 $this->assertExternalAccountAvailable($platform, $externalAccountId, $business);
 
                 /** @var PlatformConnection|null $existing */
@@ -132,8 +190,14 @@ class PlatformConnectionService
                     'token_expires_at' => $attributes['token_expires_at'] ?? null,
                     'webhook_subscribed' => (bool) ($attributes['webhook_subscribed'] ?? false),
                     'last_checked_at' => $attributes['last_checked_at'] ?? now(),
+                    'last_verified_at' => $attributes['last_verified_at'] ?? $existing->last_verified_at,
+                    'verification_status' => $attributes['verification_status'] ?? $existing->verification_status,
+                    'last_error_category' => array_key_exists('last_error_category', $attributes)
+                        ? $attributes['last_error_category']
+                        : $existing->last_error_category,
                     'outbound_enabled' => (bool) ($attributes['outbound_enabled'] ?? true),
                     'provider_metadata' => $attributes['provider_metadata'] ?? $existing->provider_metadata,
+                    'granted_scopes' => $attributes['granted_scopes'] ?? $existing->granted_scopes,
                     'disconnected_at' => null,
                 ]);
                 $existing->save();

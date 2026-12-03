@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Chatbot;
 
+use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Services\ConversationManager;
@@ -18,8 +19,8 @@ use Tests\TestCase;
 
 class ChatOrderProposalPipelineTest extends TestCase
 {
-    use RefreshDatabase;
     use MocksAiProvider;
+    use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
 
@@ -170,11 +171,66 @@ class ChatOrderProposalPipelineTest extends TestCase
 
         $this->assertTrue((bool) data_get($first->fresh()->metadata, 'order_proposal.persisted'));
         $this->assertTrue((bool) data_get($second->metadata, 'order_proposal.skipped_existing_proposal'));
+        $this->assertFalse((bool) data_get($second->metadata, 'order_proposal.replace_existing_proposal_applied'));
         $this->assertSame(1, Order::query()->count());
         $this->assertSame(
             (int) data_get($first->fresh()->metadata, 'order_proposal.order_id'),
             (int) data_get($second->metadata, 'order_proposal.order_id'),
         );
+    }
+
+    public function test_replace_existing_proposal_flag_does_not_create_second_open_proposal(): void
+    {
+        [$business, $variant] = $this->seedCatalogBusiness();
+
+        $conversation = Conversation::query()->create([
+            'business_id' => $business->id,
+            'channel' => 'web',
+            'status' => 'ai_handling',
+        ]);
+
+        $this->mockAiProviderWithExtraction(
+            'Order proposal stored for staff review.',
+            $this->readyConfirmedPayload($variant->id, quantity: 1),
+        );
+
+        $first = app(ConversationManager::class)->handleCustomerMessage(
+            $conversation,
+            'Yes confirm',
+            'chat_api',
+            ['provider_message_id' => 'replace-1'],
+        );
+
+        $payload = json_decode(
+            $this->readyConfirmedPayload($variant->id, quantity: 3),
+            true,
+            512,
+            JSON_THROW_ON_ERROR,
+        );
+        $payload['replace_existing_proposal'] = true;
+
+        $this->mockAiProviderWithExtraction(
+            'Revision noted; prior proposal remains until supersede is approved.',
+            json_encode($payload, JSON_THROW_ON_ERROR),
+        );
+
+        $second = app(ConversationManager::class)->handleCustomerMessage(
+            $conversation,
+            'Change quantity to 3 and replace the proposal',
+            'chat_api',
+            ['provider_message_id' => 'replace-2'],
+        );
+
+        $this->assertTrue((bool) data_get($first->fresh()->metadata, 'order_proposal.persisted'));
+        $this->assertTrue((bool) data_get($second->metadata, 'order_proposal.skipped_existing_proposal'));
+        $this->assertTrue((bool) data_get($second->metadata, 'order_proposal.replace_existing_proposal_requested'));
+        $this->assertFalse((bool) data_get($second->metadata, 'order_proposal.replace_existing_proposal_applied'));
+        $this->assertSame(1, Order::query()->count());
+        $this->assertSame(
+            (int) data_get($first->fresh()->metadata, 'order_proposal.order_id'),
+            (int) data_get($second->metadata, 'order_proposal.order_id'),
+        );
+        $this->assertSame(1, (int) Order::query()->first()->items()->sum('quantity'));
     }
 
     public function test_invalid_extraction_does_not_persist_order_or_break_reply(): void
@@ -293,7 +349,7 @@ class ChatOrderProposalPipelineTest extends TestCase
     }
 
     /**
-     * @return array{0: \App\Domain\Businesses\Models\Business, 1: ProductVariant}
+     * @return array{0: Business, 1: ProductVariant}
      */
     private function seedCatalogBusiness(): array
     {

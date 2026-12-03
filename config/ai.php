@@ -69,4 +69,16 @@ return [
 
     'chat_rate_limit_per_minute' => (int) env('AI_CHAT_RATE_LIMIT_PER_MINUTE', 20),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Vision / transcription
+    |--------------------------------------------------------------------------
+    |
+    | Vision uses the configured AI provider when enabled. Transcription has no
+    | live provider in this pass — default is "unavailable"; tests use "mock".
+    |
+    */
+    'vision_enabled' => filter_var(env('AI_VISION_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+    'transcription_driver' => env('AI_TRANSCRIPTION_DRIVER', 'unavailable'),
+
 ];

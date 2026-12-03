@@ -38,6 +38,37 @@ return [
             'report' => false,
         ],
 
+        // Private bank-transfer evidence (Task 32 Phase C). Never served by URL;
+        // only streamed through an authorised, tenant-scoped controller.
+        'payment_evidence' => [
+            'driver' => 'local',
+            'root' => storage_path('app/payment-evidence'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
+        // Temporary inbound chatbot media (images/audio). Private; retention cleaned by artisan.
+        'inbound_chat_media' => [
+            'driver' => 'local',
+            'root' => storage_path('app/inbound-chat-media'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
+        // Tenant product catalog images. Private; delivered via authorised workspace/chat routes.
+        'product_images' => [
+            'driver' => 'local',
+            'root' => storage_path('app/product-images'),
+            'visibility' => 'private',
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

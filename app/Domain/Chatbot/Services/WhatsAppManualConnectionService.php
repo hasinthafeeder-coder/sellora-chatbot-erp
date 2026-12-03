@@ -3,6 +3,7 @@
 namespace App\Domain\Chatbot\Services;
 
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Chatbot\Enums\ConnectionVerificationStatus;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Integrations\Meta\MetaGraphClient;
@@ -52,6 +53,13 @@ class WhatsAppManualConnectionService
 
         $verified = $this->verifyAssetAccess($wabaId, $phoneNumberId, $accessToken);
 
+        // Do not overwrite a different active WhatsApp number on this tenant.
+        $this->connections->assertNoConflictingActiveAccount(
+            $business,
+            PlatformIdentifier::WhatsappBusiness,
+            $phoneNumberId
+        );
+
         $webhookSubscribed = false;
         $webhookNote = null;
         try {
@@ -86,6 +94,9 @@ class WhatsAppManualConnectionService
                 'token_expires_at' => null,
                 'webhook_subscribed' => $webhookSubscribed,
                 'last_checked_at' => now(),
+                'last_verified_at' => now(),
+                'verification_status' => ConnectionVerificationStatus::AssetsValidated->value,
+                'last_error_category' => null,
                 'outbound_enabled' => true,
                 'provider_metadata' => [
                     'connection_method' => 'manual',

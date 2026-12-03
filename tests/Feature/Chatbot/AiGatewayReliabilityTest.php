@@ -20,6 +20,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
 use RuntimeException;
+use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
 /**
@@ -42,6 +43,7 @@ class AiGatewayReliabilityTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -81,6 +83,7 @@ class AiGatewayReliabilityTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -115,10 +118,11 @@ class AiGatewayReliabilityTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction('gemini-3.6-flash');
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction('gemini-3.6-flash');
                 }
 
                 return new AiProviderResponse(
@@ -176,10 +180,11 @@ class AiGatewayReliabilityTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
                 }
 
                 return new AiProviderResponse(

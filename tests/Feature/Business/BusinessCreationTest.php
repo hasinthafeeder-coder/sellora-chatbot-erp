@@ -278,12 +278,18 @@ class BusinessCreationTest extends TestCase
         $this->assertFalse($user->is_platform_admin);
     }
 
-    public function test_public_registration_remains_unavailable(): void
+    public function test_public_registration_creates_user_without_business_or_admin(): void
     {
-        $this->assertFalse(Route::has('register'));
+        $this->post(route('register.store'), [
+            'name' => 'Signup User',
+            'email' => 'signup-user@example.com',
+            'password' => 'password-secret-1',
+            'password_confirmation' => 'password-secret-1',
+        ])->assertRedirect(route('dashboard'));
 
-        $this->get('/register')->assertNotFound();
-        $this->post('/register', [])->assertNotFound();
+        $user = User::query()->where('email', 'signup-user@example.com')->firstOrFail();
+        $this->assertFalse($user->isPlatformAdmin());
+        $this->assertSame(0, $user->businessMemberships()->count());
     }
 
     public function test_task_18_admin_directory_routes_remain_unchanged(): void

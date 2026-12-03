@@ -9,6 +9,7 @@ use App\Domain\AI\Services\AiGateway;
 use App\Domain\Billing\Models\BillingPlan;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppCloudApiClient;
 use App\Domain\Chatbot\Models\BusinessFaq;
 use App\Domain\Chatbot\Models\BusinessFaqPendingQuestion;
 use App\Domain\Chatbot\Models\BusinessKnowledge;
@@ -19,10 +20,15 @@ use App\Domain\Customers\Models\Customer;
 use App\Domain\Expenses\Models\Expense;
 use App\Domain\Integrations\Feeder\Models\FeederConnection;
 use App\Domain\Inventory\Models\StockMovement;
+use App\Domain\Media\Contracts\AudioTranscriptionInterface;
+use App\Domain\Media\Contracts\ProviderMediaDownloaderInterface;
+use App\Domain\Media\Services\MockAudioTranscriptionService;
+use App\Domain\Media\Services\UnavailableAudioTranscriptionService;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Products\Models\Category;
 use App\Domain\Products\Models\Product;
 use App\Domain\Purchases\Models\Purchase;
+use App\Domain\StaffInbox\Models\StaffInboxItem;
 use App\Domain\Suppliers\Models\Supplier;
 use App\Http\View\Composers\WorkspaceComposer;
 use App\Policies\BillingPlanPolicy;
@@ -39,6 +45,7 @@ use App\Policies\OrderPolicy;
 use App\Policies\PlatformConnectionPolicy;
 use App\Policies\ProductPolicy;
 use App\Policies\PurchasePolicy;
+use App\Policies\StaffInboxItemPolicy;
 use App\Policies\StockMovementPolicy;
 use App\Policies\SupplierPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -71,6 +78,17 @@ class AppServiceProvider extends ServiceProvider
         });
 
         $this->app->singleton(AiGatewayInterface::class, AiGateway::class);
+
+        $this->app->singleton(AudioTranscriptionInterface::class, function (): AudioTranscriptionInterface {
+            $driver = (string) config('ai.transcription_driver', 'unavailable');
+
+            return match ($driver) {
+                'mock' => new MockAudioTranscriptionService,
+                default => new UnavailableAudioTranscriptionService,
+            };
+        });
+
+        $this->app->bind(ProviderMediaDownloaderInterface::class, WhatsAppCloudApiClient::class);
     }
 
     /**
@@ -97,6 +115,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(FeederConnection::class, FeederConnectionPolicy::class);
         Gate::policy(StockMovement::class, StockMovementPolicy::class);
         Gate::policy(Order::class, OrderPolicy::class);
+        Gate::policy(StaffInboxItem::class, StaffInboxItemPolicy::class);
 
         View::composer([
             'layouts.app',
@@ -123,6 +142,26 @@ class AppServiceProvider extends ServiceProvider
 
             return Limit::perMinute($maxAttempts)->by(
                 'chat:'.($request->user()?->getAuthIdentifier() ?? $request->ip())
+            );
+        });
+
+        // Auth surfaces (sign-in / register / admin sign-in): IP-scoped abuse protection.
+        // Credential-level lockout remains in LoginRequest (email|ip key).
+        RateLimiter::for('auth', function (Request $request) {
+            return Limit::perMinute(10)->by('auth:'.$request->ip());
+        });
+
+        // Workspace global search: debounced typeahead, so more generous than chat.
+        RateLimiter::for('workspace-search', function (Request $request) {
+            return Limit::perMinute(60)->by(
+                'workspace-search:'.($request->user()?->getAuthIdentifier() ?? $request->ip())
+            );
+        });
+
+        // Meta OAuth / connection lifecycle: keep abuse low without blocking legitimate retries.
+        RateLimiter::for('meta-oauth', function (Request $request) {
+            return Limit::perMinute(20)->by(
+                'meta-oauth:'.($request->user()?->getAuthIdentifier() ?? $request->ip())
             );
         });
     }

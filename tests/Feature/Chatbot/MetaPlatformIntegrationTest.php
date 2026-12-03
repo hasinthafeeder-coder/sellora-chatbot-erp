@@ -15,6 +15,8 @@ use App\Domain\Chatbot\Models\PlatformOAuthState;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Domain\Conversations\Enums\ConversationStatus;
+use App\Domain\Conversations\Enums\MessageDeliveryStatus;
+use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
@@ -42,6 +44,9 @@ class MetaPlatformIntegrationTest extends TestCase
             'meta.webhook_verify_token' => 'verify-token-test',
             'meta.oauth_redirect_uri' => 'https://sellora.test/integrations/meta/oauth/callback',
             'meta.graph_version' => 'v21.0',
+            'meta.oauth_live_enabled' => true,
+            'meta.messenger_oauth_enabled' => false,
+            'meta.instagram_oauth_enabled' => false,
         ]);
     }
 
@@ -383,9 +388,9 @@ class MetaPlatformIntegrationTest extends TestCase
         $conversation = app(PlatformConversationResolver::class)->findOrCreateForInbound($connection, '94771112222');
         $outbound = $conversation->messages()->create([
             'role' => 'assistant',
-            'visibility' => \App\Domain\Conversations\Enums\MessageVisibility::Customer,
+            'visibility' => MessageVisibility::Customer,
             'content' => 'Hello',
-            'delivery_status' => \App\Domain\Conversations\Enums\MessageDeliveryStatus::Accepted,
+            'delivery_status' => MessageDeliveryStatus::Accepted,
             'provider_message_id' => 'wamid.STATUS1',
             'provider_accepted_at' => now(),
         ]);
@@ -425,7 +430,7 @@ class MetaPlatformIntegrationTest extends TestCase
         $outbound->refresh();
         $this->assertSame('processed', $event->status);
         $this->assertSame(
-            \App\Domain\Conversations\Enums\MessageDeliveryStatus::Delivered,
+            MessageDeliveryStatus::Delivered,
             $outbound->delivery_status
         );
         $this->assertSame(0, $conversation->messages()->where('role', 'customer')->count());
@@ -569,7 +574,7 @@ class MetaPlatformIntegrationTest extends TestCase
         $this->assertSame(0, $conversation->messages()->where('role', 'assistant')->count());
     }
 
-    public function test_messenger_oauth_start_is_honestly_unavailable(): void
+    public function test_messenger_oauth_start_is_honestly_unavailable_when_flag_off(): void
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
 
@@ -577,6 +582,19 @@ class MetaPlatformIntegrationTest extends TestCase
             ->withSession($this->businessSession($business))
             ->post(route('integrations.meta.oauth.start', 'facebook_messenger'))
             ->assertRedirect(route('chatbot.platforms.setup', 'facebook_messenger'))
+            ->assertSessionHasErrors('oauth');
+    }
+
+    public function test_oauth_start_refuses_when_live_flag_disabled(): void
+    {
+        config(['meta.oauth_live_enabled' => false]);
+
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+
+        $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->post(route('integrations.meta.oauth.start', 'whatsapp_business'))
+            ->assertRedirect(route('chatbot.platforms.setup', 'whatsapp_business'))
             ->assertSessionHasErrors('oauth');
     }
 

@@ -9,12 +9,14 @@ use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Services\ChatbotControlCenterService;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
+use App\Domain\Chatbot\Services\PlatformConnectionVerificationService;
 use App\Domain\Chatbot\Services\WhatsAppManualConnectionService;
 use App\Domain\Chatbot\Support\IntegrationRegistry;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Chatbot\ConnectWhatsAppManualRequest;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 use InvalidArgumentException;
 
@@ -34,6 +36,7 @@ class ChatbotControlCenterController extends Controller
         private readonly PlatformConnectionService $connections,
         private readonly MessagingProviderRegistry $providers,
         private readonly WhatsAppManualConnectionService $whatsAppManual,
+        private readonly PlatformConnectionVerificationService $verification,
     ) {}
 
     public function index(): View
@@ -58,7 +61,13 @@ class ChatbotControlCenterController extends Controller
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
 
-        $this->controlCenter->activate($business);
+        try {
+            $this->controlCenter->activate($business);
+        } catch (InvalidArgumentException $exception) {
+            return redirect()
+                ->route('chatbot.index')
+                ->withErrors(['chatbot' => $exception->getMessage()]);
+        }
 
         return redirect()
             ->route('chatbot.index')
@@ -109,12 +118,22 @@ class ChatbotControlCenterController extends Controller
             'is_successfully_connected' => $c->isSuccessfullyConnected(),
             'webhook_subscribed' => $c->webhook_subscribed,
             'outbound_enabled' => (bool) $c->outbound_enabled,
+            'verification_status' => $c->verification_status,
             'last_checked_at' => $c->last_checked_at?->toIso8601String(),
+            'last_verified_at' => $c->last_verified_at?->toIso8601String(),
+            'last_error_category' => $c->last_error_category,
+            'token_expires_at' => $c->token_expires_at?->toIso8601String(),
             'waba_id' => data_get($c->provider_metadata, 'waba_id'),
             'phone_number' => data_get($c->provider_metadata, 'phone_number'),
+            'page_id' => data_get($c->provider_metadata, 'page_id'),
+            'instagram_username' => data_get($c->provider_metadata, 'instagram_username'),
             'connection_method' => data_get($c->provider_metadata, 'connection_method'),
-            'webhook_subscription_note' => data_get($c->provider_metadata, 'webhook_subscription_note'),
+            'webhook_subscription_note' => data_get($c->provider_metadata, 'webhook_subscription_note')
+                ?? data_get($c->provider_metadata, 'webhook_note'),
+            'messaging_ready' => (bool) data_get($c->provider_metadata, 'messaging_ready', false),
         ])->all();
+
+        $connecting = session('oauth_connecting_platform') === $entry['id']->value;
 
         return view('chatbot.setup', [
             'business' => $business,
@@ -124,7 +143,11 @@ class ChatbotControlCenterController extends Controller
             'scopes' => $provider->scopes(),
             'manual_whatsapp_supported' => $entry['id'] === PlatformIdentifier::WhatsappBusiness,
             'webhook_inbound' => IntegrationRegistry::webhookInboundConfigured(),
+            'meta_app_configured' => IntegrationRegistry::metaAppConfigured(),
+            'oauth_live_enabled' => (bool) config('meta.oauth_live_enabled', false),
+            'integration' => $this->controlCenter->platformSetupSummary($business, $entry['id'], $connecting)['integration'],
             'connections' => $safeConnections,
+            'connecting' => $connecting,
         ]);
     }
 
@@ -156,7 +179,7 @@ class ChatbotControlCenterController extends Controller
             ->with('success', $message);
     }
 
-    public function disconnect(PlatformConnection $connection): RedirectResponse
+    public function disconnect(Request $request, PlatformConnection $connection): RedirectResponse
     {
         $this->authorize('disconnect', $connection);
 
@@ -167,12 +190,16 @@ class ChatbotControlCenterController extends Controller
             ? $connection->platform->value
             : (string) $connection->platform;
 
+        $confirmed = $request->boolean('confirm_disconnect');
+
         try {
-            $this->connections->disconnect($connection, $business);
+            $this->connections->disconnect($connection, $business, $confirmed);
         } catch (InvalidArgumentException $exception) {
-            return redirect()
-                ->route('chatbot.index')
-                ->withErrors(['connection' => $exception->getMessage()]);
+            $redirect = IntegrationRegistry::find($platform) !== null
+                ? redirect()->route('chatbot.platforms.setup', $platform)
+                : redirect()->route('chatbot.index');
+
+            return $redirect->withErrors(['connection' => $exception->getMessage()]);
         }
 
         $redirect = IntegrationRegistry::find($platform) !== null
@@ -181,7 +208,35 @@ class ChatbotControlCenterController extends Controller
 
         return $redirect->with(
             'success',
-            'Platform connection disconnected. Outbound dispatch for this account is stopped. Conversation history and billing records are preserved.'
+            'Local credentials removed for this channel. Outbound dispatch is stopped. Remote Meta assets were not revoked. Conversation history is preserved.'
         );
+    }
+
+    public function verify(PlatformConnection $connection): RedirectResponse
+    {
+        $this->authorize('manage', $connection);
+
+        $business = $this->businessContext->business();
+        abort_unless($business !== null, 403);
+
+        $platform = $connection->platform instanceof PlatformIdentifier
+            ? $connection->platform->value
+            : (string) $connection->platform;
+
+        try {
+            $result = $this->verification->verify($connection, $business);
+        } catch (InvalidArgumentException $exception) {
+            return redirect()
+                ->route('chatbot.platforms.setup', $platform)
+                ->withErrors(['connection' => $exception->getMessage()]);
+        }
+
+        $redirect = redirect()->route('chatbot.platforms.setup', $platform);
+
+        if ($result['ok']) {
+            return $redirect->with('success', $result['message']);
+        }
+
+        return $redirect->withErrors(['connection' => $result['message']]);
     }
 }

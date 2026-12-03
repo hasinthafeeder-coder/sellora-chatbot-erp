@@ -12,15 +12,14 @@
 use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\AI\Data\AiTokenUsage;
-use App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService;
-use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor;
 use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Http;
 
 require dirname(__DIR__, 2).'/vendor/autoload.php';
 
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$app->make(Kernel::class)->bootstrap();
 
 $webhookEventId = (int) ($argv[1] ?? 0);
 $replyText = (string) ($argv[2] ?? 'Concurrent recovered reply');
@@ -48,6 +47,11 @@ $app->instance(AIProviderInterface::class, new class($replyText, $sleepMs) imple
     public function name(): string
     {
         return 'gemini';
+    }
+
+    public function supportsVision(): bool
+    {
+        return false;
     }
 
     public function generate(string $systemPrompt, string $userMessage, array $options = []): string

@@ -3,12 +3,13 @@
 namespace App\Domain\Chatbot\Support;
 
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Integrations\Meta\Support\MetaFacebookLogin;
 
 /**
  * Maintainable registry of official messaging integrations.
  *
  * OAuth/webhook readiness is explicit — never imply a live connection from this registry alone.
- * WhatsApp oauth_ready is true only when Meta app credentials + redirect URI are configured.
+ * oauth_ready requires Meta credentials, the live OAuth flag, and any per-platform flag.
  */
 final class IntegrationRegistry
 {
@@ -17,28 +18,30 @@ final class IntegrationRegistry
      */
     public static function platforms(): array
     {
-        $metaConfigured = self::metaAppConfigured();
-
         return [
             [
                 'id' => PlatformIdentifier::WhatsappBusiness,
                 'label' => PlatformIdentifier::WhatsappBusiness->label(),
-                'oauth_ready' => $metaConfigured,
-                'setup_note' => $metaConfigured
-                    ? 'WhatsApp Cloud API OAuth is configured on this server. You can also connect manually with a WABA ID, Phone Number ID, and access token.'
-                    : 'WhatsApp Cloud API OAuth is not configured on this server. Tenants can still connect manually with a WABA ID, Phone Number ID, and access token from Meta.',
+                'oauth_ready' => self::whatsappOAuthReady(),
+                'setup_note' => self::whatsappOAuthReady()
+                    ? 'WhatsApp Cloud API OAuth is enabled. You can also connect manually with a WABA ID, Phone Number ID, and access token.'
+                    : 'WhatsApp Cloud API OAuth is not live on this server (credentials and/or META_OAUTH_LIVE_ENABLED). Tenants can still connect manually with a WABA ID, Phone Number ID, and access token from Meta.',
             ],
             [
                 'id' => PlatformIdentifier::FacebookMessenger,
                 'label' => PlatformIdentifier::FacebookMessenger->label(),
-                'oauth_ready' => false,
-                'setup_note' => 'Messenger inbound/outbound text adapters are implemented when a Page connection exists. OAuth Page asset selection UI is not enabled yet — live binding still requires Meta Page credentials + pages_messaging.',
+                'oauth_ready' => self::messengerOAuthReady(),
+                'setup_note' => self::messengerOAuthReady()
+                    ? 'Messenger Page OAuth is enabled. Connected means Page authorization and token validation succeeded — webhook subscription remains separate.'
+                    : 'Messenger inbound/outbound text adapters exist when a Page connection is present. Enable META_OAUTH_LIVE_ENABLED and META_MESSENGER_OAUTH_ENABLED with Meta app credentials to allow tenant Page authorization.',
             ],
             [
                 'id' => PlatformIdentifier::Instagram,
                 'label' => PlatformIdentifier::Instagram->label(),
-                'oauth_ready' => false,
-                'setup_note' => 'Instagram Page Messaging text adapters are implemented when a connection exists. OAuth asset binding UI is not enabled yet; Instagram Login vs Page-linked flows still require product decision + Meta permissions.',
+                'oauth_ready' => self::instagramOAuthReady(),
+                'setup_note' => self::instagramOAuthReady()
+                    ? 'Instagram Page-linked OAuth is enabled. Professional accounts linked to a Facebook Page can be authorized. Webhooks remain separate.'
+                    : 'Instagram Page Messaging adapters exist when a connection is present. Enable META_OAUTH_LIVE_ENABLED and META_INSTAGRAM_OAUTH_ENABLED with Meta app credentials for Page-linked Professional account authorization.',
             ],
         ];
     }
@@ -67,9 +70,27 @@ final class IntegrationRegistry
 
     public static function metaAppConfigured(): bool
     {
-        return filled(config('meta.app_id'))
-            && filled(config('meta.app_secret'))
-            && filled(config('meta.oauth_redirect_uri'));
+        return MetaFacebookLogin::credentialsConfigured();
+    }
+
+    public static function whatsappOAuthReady(): bool
+    {
+        return MetaFacebookLogin::credentialsConfigured()
+            && MetaFacebookLogin::oauthLiveEnabled();
+    }
+
+    public static function messengerOAuthReady(): bool
+    {
+        return MetaFacebookLogin::credentialsConfigured()
+            && MetaFacebookLogin::oauthLiveEnabled()
+            && (bool) config('meta.messenger_oauth_enabled', false);
+    }
+
+    public static function instagramOAuthReady(): bool
+    {
+        return MetaFacebookLogin::credentialsConfigured()
+            && MetaFacebookLogin::oauthLiveEnabled()
+            && (bool) config('meta.instagram_oauth_enabled', false);
     }
 
     /**

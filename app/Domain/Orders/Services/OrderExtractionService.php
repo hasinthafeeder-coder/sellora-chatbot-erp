@@ -36,7 +36,17 @@ class OrderExtractionService
                 ];
 
                 // Preserve claimed commercial fields for tamper detection only.
-                foreach (['unit_price', 'line_total', 'product_name', 'sku', 'variant_name'] as $field) {
+                // `negotiated_unit_price` / `is_negotiated` are REQ-NEG candidates only: the
+                // validator enforces the variant's minimum selling price server-side.
+                foreach ([
+                    'unit_price',
+                    'line_total',
+                    'product_name',
+                    'sku',
+                    'variant_name',
+                    'negotiated_unit_price',
+                    'is_negotiated',
+                ] as $field) {
                     if (array_key_exists($field, $item)) {
                         $normalized[$field] = $item[$field];
                     }

@@ -3,6 +3,10 @@
 namespace App\Domain\Chatbot\Integrations\WhatsApp;
 
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Media\Contracts\ProviderMediaDownloaderInterface;
+use App\Domain\Media\Data\StoredMediaAsset;
+use App\Domain\Media\Exceptions\MediaException;
+use App\Domain\Media\Services\InboundMediaStorageService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
@@ -14,8 +18,12 @@ use Throwable;
  * POST /{PHONE_NUMBER_ID}/messages — Graph version from config/meta.php.
  * Credentials are read from the encrypted platform_connections row only.
  */
-class WhatsAppCloudApiClient
+class WhatsAppCloudApiClient implements ProviderMediaDownloaderInterface
 {
+    public function __construct(
+        private readonly InboundMediaStorageService $inboundMediaStorage,
+    ) {}
+
     /**
      * @return array{provider_message_id: string, contacts: array<int, mixed>}
      */
@@ -76,6 +84,177 @@ class WhatsAppCloudApiClient
             'to' => $to,
             'type' => 'template',
             'template' => $template,
+        ]);
+    }
+
+    /**
+     * Send an image by WhatsApp media id (uploaded via uploadMedia) with optional caption.
+     *
+     * @return array{provider_message_id: string, contacts: array<int, mixed>}
+     */
+    public function sendImage(
+        PlatformConnection $connection,
+        string $to,
+        string $mediaId,
+        ?string $caption = null,
+    ): array {
+        $to = $this->normalizeRecipient($to);
+        $mediaId = trim($mediaId);
+
+        if ($mediaId === '') {
+            throw new InvalidArgumentException('WhatsApp image media id is required.');
+        }
+
+        $image = ['id' => $mediaId];
+        if ($caption !== null && trim($caption) !== '') {
+            $image['caption'] = mb_substr(trim($caption), 0, 1024);
+        }
+
+        return $this->send($connection, [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => $to,
+            'type' => 'image',
+            'image' => $image,
+        ]);
+    }
+
+    /**
+     * Upload binary media to WhatsApp Cloud API. Returns provider media id.
+     */
+    public function uploadMedia(
+        PlatformConnection $connection,
+        string $bytes,
+        string $mimeType,
+        string $filename,
+    ): string {
+        [$phoneNumberId, $accessToken] = $this->credentials($connection);
+        $version = (string) config('meta.graph_version', 'v21.0');
+        $timeout = max(5, (int) config('meta.http_timeout', 20));
+
+        try {
+            $response = Http::acceptJson()
+                ->timeout($timeout)
+                ->withToken($accessToken)
+                ->attach('file', $bytes, $filename, ['Content-Type' => $mimeType])
+                ->post("https://graph.facebook.com/{$version}/{$phoneNumberId}/media", [
+                    'messaging_product' => 'whatsapp',
+                    'type' => $mimeType,
+                ]);
+        } catch (ConnectionException $e) {
+            throw new WhatsAppApiException(
+                'WhatsApp media upload network error.',
+                retryable: true,
+                previous: $e,
+            );
+        } catch (Throwable $e) {
+            throw new WhatsAppApiException(
+                'WhatsApp media upload failed.',
+                retryable: true,
+                previous: $e,
+            );
+        }
+
+        if ($response->failed()) {
+            throw new WhatsAppApiException(
+                'WhatsApp media upload rejected (HTTP '.$response->status().').',
+                retryable: $response->serverError() || $response->status() === 429,
+                httpStatus: $response->status(),
+            );
+        }
+
+        $mediaId = data_get($response->json(), 'id');
+        if (! is_string($mediaId) || $mediaId === '') {
+            throw new WhatsAppApiException(
+                'WhatsApp media upload returned no media id.',
+                retryable: false,
+                httpStatus: $response->status(),
+            );
+        }
+
+        return $mediaId;
+    }
+
+    public function downloadInboundMedia(
+        PlatformConnection $connection,
+        string $providerMediaId,
+        string $expectedKind,
+    ): StoredMediaAsset {
+        $providerMediaId = trim($providerMediaId);
+        if ($providerMediaId === '') {
+            throw MediaException::malformed();
+        }
+
+        if (! $connection->isSuccessfullyConnected()) {
+            throw MediaException::unauthorized();
+        }
+
+        $credentials = $connection->credentials;
+        if (! is_array($credentials)) {
+            throw MediaException::unauthorized();
+        }
+
+        $accessToken = (string) ($credentials['access_token'] ?? '');
+        if ($accessToken === '') {
+            throw MediaException::unauthorized();
+        }
+
+        $version = (string) config('meta.graph_version', 'v21.0');
+        $timeout = max(5, (int) config('meta.http_timeout', 20));
+
+        try {
+            $metaResponse = Http::acceptJson()
+                ->timeout($timeout)
+                ->withToken($accessToken)
+                ->get("https://graph.facebook.com/{$version}/{$providerMediaId}");
+        } catch (Throwable $e) {
+            throw MediaException::unavailable('Provider media metadata request failed.');
+        }
+
+        if ($metaResponse->status() === 404) {
+            throw MediaException::expired();
+        }
+
+        if ($metaResponse->failed()) {
+            throw MediaException::unavailable('Provider media metadata unavailable.');
+        }
+
+        $mime = strtolower((string) data_get($metaResponse->json(), 'mime_type', ''));
+        $url = (string) data_get($metaResponse->json(), 'url', '');
+
+        if ($url === '' || ! str_starts_with($url, 'https://')) {
+            throw MediaException::malformed();
+        }
+
+        // Never follow arbitrary customer URLs — only Graph CDN URLs from authenticated metadata.
+        if (! str_contains($url, 'fbcdn.net') && ! str_contains($url, 'facebook.com')) {
+            throw MediaException::unauthorized();
+        }
+
+        $this->inboundMediaStorage->assertMimeAndSize($mime, 1, $expectedKind);
+
+        try {
+            $binaryResponse = Http::withToken($accessToken)
+                ->timeout($timeout)
+                ->withHeaders(['Accept' => $mime !== '' ? $mime : '*/*'])
+                ->get($url);
+        } catch (Throwable) {
+            throw MediaException::unavailable('Provider media binary download failed.');
+        }
+
+        if ($binaryResponse->failed()) {
+            throw MediaException::unavailable('Provider media binary download rejected.');
+        }
+
+        $bytes = $binaryResponse->body();
+        $this->inboundMediaStorage->assertMimeAndSize($mime, strlen($bytes), $expectedKind);
+
+        return $this->inboundMediaStorage->storeDownloaded([
+            'business_id' => (int) $connection->business_id,
+            'platform_connection_id' => (int) $connection->id,
+            'provider_media_id' => $providerMediaId,
+            'mime' => $mime,
+            'bytes' => $bytes,
         ]);
     }
 

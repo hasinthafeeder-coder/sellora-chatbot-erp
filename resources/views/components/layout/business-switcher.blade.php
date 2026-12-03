@@ -8,8 +8,14 @@
 @endphp
 
 @if ($count === 0)
-    <div {{ $attributes->class(['text-helper rounded-md border border-dashed border-border px-3 py-2']) }}>
-        No business selected
+    <div {{ $attributes->class(['inline-flex h-9 max-w-xs items-center gap-2 rounded-lg border border-dashed border-border bg-secondary-50 px-2.5 text-sm']) }}>
+        <span class="text-helper truncate">No business yet</span>
+        <a
+            href="{{ route('businesses.create') }}"
+            class="shrink-0 font-medium text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+        >
+            Create business
+        </a>
     </div>
 @elseif ($count === 1)
     @php

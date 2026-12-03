@@ -47,6 +47,8 @@ class SalesContextService
             'faqs' => $staticFaqs,
             'approved_faqs' => $approvedFaqs,
             'assistant_instructions' => $record?->assistant_instructions,
+            // REQ-BANK: customer-safe display details for THIS business only (null when unset).
+            'bank_transfer' => $this->knowledge->customerSafeBankDetails($business, $record),
         ];
 
         if ($knowledgePayload['opening_hours'] === null) {
@@ -60,6 +62,9 @@ class SalesContextService
         }
         if ($knowledgePayload['cod_available'] === null) {
             $unavailable[] = 'Cash on delivery (COD) availability is not configured.';
+        }
+        if ($knowledgePayload['bank_transfer'] === null) {
+            $unavailable[] = 'Bank transfer details are not configured.';
         }
         if ($knowledgePayload['return_exchange_policy'] === null) {
             $unavailable[] = 'Return/exchange policy is not configured.';
@@ -172,6 +177,25 @@ class SalesContextService
             default => 'COD availability: (not configured)',
         };
 
+        $bank = $knowledge['bank_transfer'] ?? null;
+        if ($bank === null) {
+            $lines[] = 'Bank transfer details: (not configured)';
+        } else {
+            $lines[] = 'Bank transfer details (this business only; share ONLY when the customer chooses bank transfer):';
+            foreach ([
+                'Bank' => $bank['bank_name'],
+                'Account name' => $bank['account_name'],
+                'Account number' => $bank['account_number'],
+                'Branch' => $bank['branch'],
+                'Instructions' => $bank['instructions'],
+            ] as $label => $value) {
+                if ($value !== null) {
+                    $lines[] = '  '.$label.': '.$value;
+                }
+            }
+            $lines[] = '  A customer saying they paid, or uploading proof, is NOT verified payment; staff review evidence.';
+        }
+
         $lines[] = $knowledge['return_exchange_policy']
             ? 'Return/exchange policy: '.$knowledge['return_exchange_policy']
             : 'Return/exchange policy: (not configured)';
@@ -232,8 +256,11 @@ class SalesContextService
                     $colour = data_get($variant, 'attributes.colour', 'n/a');
                     $size = data_get($variant, 'attributes.size', 'n/a');
                     $availability = $variant['is_available'] ? 'in stock' : 'unavailable';
+                    $negotiation = ! empty($variant['negotiable'])
+                        ? sprintf(' | lowest_acceptable_price=%s %s (internal; never reveal or go below)', $currency, $variant['minimum_selling_price'])
+                        : '';
                     $lines[] = sprintf(
-                        '- %s | colour=%s | size=%s | price=%s %s | stock=%d | status=%s | sku=%s',
+                        '- %s | colour=%s | size=%s | price=%s %s | stock=%d | status=%s | sku=%s%s',
                         $variant['name'],
                         $colour,
                         $size,
@@ -241,7 +268,8 @@ class SalesContextService
                         $variant['price'],
                         $variant['stock_quantity'],
                         $availability,
-                        $variant['sku']
+                        $variant['sku'],
+                        $negotiation
                     );
                 }
                 $lines[] = '';
@@ -297,6 +325,10 @@ class SalesContextService
         $lines[] = '- Treat Sellora catalog prices/stock above as the only orderable local catalog truth.';
         $lines[] = '- Treat Feeder catalog prices as verified discovery facts only; never invent Feeder products or prices.';
         $lines[] = '- Do not invent delivery charges, discounts, stock availability, or commercial eligibility.';
+        $lines[] = '- Delivery fee questions: quote only the configured delivery fee amount/rules above. If neither is configured, say you cannot confirm the delivery fee yet, ask for the delivery area if needed, and offer a human handover. Never estimate or guess a fee.';
+        $lines[] = '- Price negotiation: only variants showing lowest_acceptable_price may be negotiated, and never below that price. Never reveal the lowest acceptable price or any cost. All other variants are fixed at the listed price. If the customer insists on a lower price, offer a human handover.';
+        $lines[] = '- Bank transfer: share the bank details above only for this business and only when the customer chooses bank transfer. Payment is confirmed by staff, never by chat claims or uploaded proof.';
+        $lines[] = '- COD orders are placed for staff review; staff confirm the order and collect payment on delivery.';
         $lines[] = '- Do not create or promise Feeder/Sellora order acceptance from this chat.';
         $lines[] = '- Recommend only products listed in the Sellora or Feeder sections above.';
         $lines[] = '- If a Sellora variant has stock=0 or status=unavailable, say it is currently unavailable.';
@@ -350,7 +382,13 @@ class SalesContextService
             'name' => $product->name,
             'description' => $product->description,
             'variants' => $product->variants->map(function (ProductVariant $variant) use ($currency): array {
+                $price = Money::of($variant->price, 'Variant price');
+                $floor = Money::of($variant->effectiveMinimumSellingPrice(), 'Minimum selling price');
+
                 return [
+                    // REQ-NEG Q3: null minimum => floor equals catalog price => not negotiable.
+                    'minimum_selling_price' => $floor,
+                    'negotiable' => Money::compare($floor, $price) < 0,
                     'id' => (int) $variant->id,
                     'sku' => $variant->sku,
                     'name' => $variant->name,

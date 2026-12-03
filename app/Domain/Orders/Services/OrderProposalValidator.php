@@ -57,7 +57,13 @@ class OrderProposalValidator
 
         /** @var list<array{product_variant_id?: mixed, quantity?: mixed}> $rawItems */
         try {
-            $resolved = $this->lines->resolve($business, $rawItems);
+            // REQ-NEG: negotiated prices are validated server-side against the
+            // variant's effective minimum selling price during line resolution.
+            $resolved = $this->lines->resolve(
+                $business,
+                $this->withNegotiationCandidates($rawItems),
+                allowNegotiation: true,
+            );
         } catch (OrderException $exception) {
             return OrderProposalValidationResult::invalid([$exception->getMessage()], $proposal);
         }
@@ -118,6 +124,42 @@ class OrderProposalValidator
             sanitizedInput: $sanitized,
             rawProposal: $proposal,
         );
+    }
+
+    /**
+     * A line is a negotiation candidate only when the proposal says so explicitly:
+     * `negotiated_unit_price`, or `unit_price` together with a truthy `is_negotiated`.
+     * A bare differing `unit_price` is never silently accepted (tampering check).
+     *
+     * @param  list<mixed>  $rawItems
+     * @return list<mixed>
+     */
+    private function withNegotiationCandidates(array $rawItems): array
+    {
+        $prepared = [];
+
+        foreach ($rawItems as $raw) {
+            if (! is_array($raw)) {
+                $prepared[] = $raw;
+
+                continue;
+            }
+
+            if (! $this->hasCommercialValue($raw['negotiated_unit_price'] ?? null)
+                && $this->isTruthy($raw['is_negotiated'] ?? false)
+                && $this->hasCommercialValue($raw['unit_price'] ?? null)) {
+                $raw['negotiated_unit_price'] = $raw['unit_price'];
+            }
+
+            $prepared[] = $raw;
+        }
+
+        return $prepared;
+    }
+
+    private function isTruthy(mixed $value): bool
+    {
+        return $value === true || $value === 1 || $value === '1' || $value === 'true';
     }
 
     /**
@@ -274,4 +316,3 @@ class OrderProposalValidator
         return (int) $conversation->id;
     }
 }
-

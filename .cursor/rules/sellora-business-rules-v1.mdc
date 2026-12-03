@@ -25,7 +25,7 @@ Sales lifecycle principles (order confirmation, fulfilment, delivery, COD, faile
 - Confirmation neither deducts stock nor collects payment. Stock is deducted at pick/issue to a fulfilment batch, via the Inventory domain.
 - Order, fulfilment, delivery and payment states stay distinct; money amounts stay distinct and reconcilable.
 
-**Task 32 is blocked.** The detailed Task 32 implementation specification is still pending, and Task 32 has not been released. Do not implement confirmation, fulfilment, delivery, or COD until that specification exists and Task 32 is explicitly released.
+**Task 32 local implementation is released** against `docs/SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1.md`. Follow Decisions 1–12 and LD-1 – LD-17. Do not enable live outbound notifications or production deploy without separate authorization. Do not invent unlocked rules (roles matrix, COGS, discounts/taxes, post-delivery returns).
 
 ## Do not invent (unlocked)
 

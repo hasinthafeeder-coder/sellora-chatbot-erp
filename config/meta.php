@@ -25,6 +25,19 @@ return [
 
     'oauth_state_ttl_seconds' => (int) env('META_OAUTH_STATE_TTL_SECONDS', 600),
 
+    /*
+    | Master switch for live Meta OAuth redirects and Graph token exchange.
+    | Default false — credentials alone do not enable OAuth in local/dev.
+    | Manual WhatsApp connect (tenant-pasted token verification) is separate.
+    */
+    'oauth_live_enabled' => filter_var(env('META_OAUTH_LIVE_ENABLED', false), FILTER_VALIDATE_BOOL),
+
+    /*
+    | Per-platform OAuth enablement (still requires oauth_live_enabled + app credentials).
+    */
+    'messenger_oauth_enabled' => filter_var(env('META_MESSENGER_OAUTH_ENABLED', false), FILTER_VALIDATE_BOOL),
+    'instagram_oauth_enabled' => filter_var(env('META_INSTAGRAM_OAUTH_ENABLED', false), FILTER_VALIDATE_BOOL),
+
     'http_timeout' => (int) env('META_HTTP_TIMEOUT', 20),
 
     'allowed_oauth_hosts' => [

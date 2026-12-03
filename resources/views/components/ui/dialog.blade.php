@@ -2,14 +2,24 @@
     'title',
     'description' => null,
     'name' => 'dialog',
+    'open' => false,
 ])
 
 @php
     $titleId = $name.'-title';
     $descriptionId = $description ? $name.'-description' : null;
+    $startOpen = filter_var($open, FILTER_VALIDATE_BOOLEAN);
 @endphp
 
-<div x-data="dialog()" x-on:keydown.window="onWindowKeydown($event)">
+<div
+    x-data="dialog()"
+    x-on:keydown.window="onWindowKeydown($event)"
+    x-on:sellora-dialog-open.window="if ($event.detail === '{{ $name }}') show()"
+    x-on:sellora-dialog-close.window="if ($event.detail === '{{ $name }}') hide()"
+    @if ($startOpen)
+        x-init="show()"
+    @endif
+>
     @isset($trigger)
         <div x-on:click="show()">
             {{ $trigger }}
@@ -20,7 +30,7 @@
         x-ref="dialogRoot"
         x-show="open"
         x-cloak
-        class="fixed inset-0 z-50 flex items-center justify-center p-4"
+        class="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
         aria-labelledby="{{ $titleId }}"
@@ -39,7 +49,7 @@
 
         <div
             x-ref="dialogPanel"
-            class="relative z-10 w-full max-w-lg rounded-lg border border-border bg-surface shadow-lg"
+            class="relative z-10 flex max-h-[90vh] w-full max-w-lg flex-col rounded-t-lg border border-border bg-surface shadow-lg sm:rounded-lg"
             {{ $attributes }}
             x-on:click.stop
         >
@@ -54,11 +64,11 @@
                     <x-ui.icon name="x" class="h-4 w-4" />
                 </x-ui.button>
             </div>
-            <div class="px-4 py-4">
+            <div class="min-h-0 flex-1 overflow-y-auto px-4 py-4">
                 {{ $slot }}
             </div>
             @isset($footer)
-                <div class="border-t border-border px-4 py-3">
+                <div class="shrink-0 border-t border-border px-4 py-3">
                     {{ $footer }}
                 </div>
             @endisset

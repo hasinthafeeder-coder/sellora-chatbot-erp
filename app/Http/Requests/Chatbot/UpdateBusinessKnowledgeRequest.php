@@ -27,6 +27,16 @@ class UpdateBusinessKnowledgeRequest extends FormRequest
             'cod_available' => ['nullable', 'in:unknown,1,0'],
             'return_exchange_policy' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_RETURN_POLICY],
             'assistant_instructions' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_ASSISTANT_INSTRUCTIONS],
+            'bank_name' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_BANK_NAME],
+            'account_name' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_ACCOUNT_NAME],
+            'account_number' => [
+                'nullable',
+                'string',
+                'max:'.BusinessKnowledgeService::MAX_ACCOUNT_NUMBER,
+                'regex:'.BusinessKnowledgeService::ACCOUNT_NUMBER_PATTERN,
+            ],
+            'branch' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_BANK_BRANCH],
+            'bank_transfer_instructions' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_BANK_TRANSFER_INSTRUCTIONS],
             'faqs' => ['nullable', 'array', 'max:'.BusinessKnowledgeService::MAX_FAQ_ITEMS],
             'faqs.*.question' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_FAQ_QUESTION],
             'faqs.*.answer' => ['nullable', 'string', 'max:'.BusinessKnowledgeService::MAX_FAQ_ANSWER],
@@ -76,6 +86,11 @@ class UpdateBusinessKnowledgeRequest extends FormRequest
             'cod_available' => $cod === 'unknown' || $cod === null || $cod === '' ? null : $cod,
             'return_exchange_policy' => $this->input('return_exchange_policy'),
             'assistant_instructions' => $this->input('assistant_instructions'),
+            'bank_name' => $this->input('bank_name'),
+            'account_name' => $this->input('account_name'),
+            'account_number' => $this->input('account_number'),
+            'branch' => $this->input('branch'),
+            'bank_transfer_instructions' => $this->input('bank_transfer_instructions'),
             'faqs' => $this->input('faqs', []),
         ];
     }

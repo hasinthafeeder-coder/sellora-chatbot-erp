@@ -3,13 +3,22 @@
 namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Fulfilment\Exceptions\FulfilmentException;
+use App\Domain\Fulfilment\Services\FulfilmentService;
+use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Exceptions\OrderException;
+use App\Domain\Orders\Exceptions\OrderInsufficientStockException;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Services\OrderService;
+use App\Domain\Payments\Enums\OrderPaymentState;
+use App\Domain\Payments\Services\OrderPaymentService;
+use App\Domain\Security\Services\SecurityAuditLogger;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Orders\FulfilOrderRequest;
 use App\Http\Requests\Orders\StoreOrderRequest;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class OrderController extends Controller
@@ -19,17 +28,26 @@ class OrderController extends Controller
     public function __construct(
         private readonly BusinessContext $businessContext,
         private readonly OrderService $orders,
+        private readonly FulfilmentService $fulfilment,
+        private readonly OrderPaymentService $payments,
+        private readonly SecurityAuditLogger $securityAudit,
     ) {}
 
-    public function index(): View
+    public function index(Request $request): View
     {
         $this->authorize('viewAny', Order::class);
 
         $business = $this->businessContext->business();
 
+        $filters = [
+            'status' => OrderStatus::tryFrom((string) $request->query('status'))?->value,
+            'payment_status' => OrderPaymentState::tryFrom((string) $request->query('payment_status'))?->value,
+        ];
+
         return view('orders.index', [
-            'orders' => $this->orders->paginateForBusiness($business),
+            'orders' => $this->orders->paginateForBusiness($business, 20, $filters),
             'currency' => $business->currency,
+            'filters' => $filters,
         ]);
     }
 
@@ -59,6 +77,7 @@ class OrderController extends Controller
                 'customer_phone' => $data['customer_phone'] ?? null,
                 'delivery_address' => $data['delivery_address'] ?? null,
                 'payment_method' => $data['payment_method'] ?? null,
+                'delivery_fee_amount' => $data['delivery_fee_amount'] ?? null,
                 'idempotency_key' => $data['idempotency_key'] ?? null,
                 'user' => $request->user(),
             ]);
@@ -84,11 +103,87 @@ class OrderController extends Controller
         $business = $this->businessContext->business();
         $this->orders->assertBelongsToBusiness($business, $order);
 
-        $order->load(['items', 'createdByUser', 'customer', 'conversation']);
+        $order->load([
+            'items',
+            'createdByUser',
+            'confirmedByUser',
+            'customer',
+            'conversation',
+            'fulfilmentBatches' => fn ($query) => $query->orderByDesc('id'),
+            'fulfilmentBatches.lines.orderItem',
+            'fulfilmentBatches.createdByUser',
+            'payments' => fn ($query) => $query->orderByDesc('id'),
+            'payments.recordedByUser',
+            'payments.decidedByUser',
+        ]);
+
+        $user = request()->user();
+        $isConfirmed = $order->status === OrderStatus::Confirmed;
 
         return view('orders.show', [
             'order' => $order,
             'currency' => $order->currency ?: $business->currency,
+            'canConfirm' => $user?->can('confirm', $order) ?? false,
+            'canFulfil' => $user?->can('fulfil', $order) ?? false,
+            'canRecordPayment' => $isConfirmed && ($user?->can('recordPayment', $order) ?? false),
+            'canReviewPayment' => $isConfirmed && ($user?->can('reviewPayment', $order) ?? false),
+            'paidAmount' => $this->payments->paidAmount($order),
+            'outstandingAmount' => $this->payments->outstandingAmount($order),
+            'openPayment' => $this->payments->openPayment($order),
         ]);
+    }
+
+    public function fulfil(FulfilOrderRequest $request, Order $order): RedirectResponse
+    {
+        $business = $this->businessContext->business();
+        $this->orders->assertBelongsToBusiness($business, $order);
+
+        $data = $request->validated();
+
+        try {
+            $batch = $this->fulfilment->fulfil($business, $order, $request->user(), [
+                'lines' => $data['lines'],
+                'idempotency_key' => $data['idempotency_key'] ?? null,
+            ]);
+        } catch (FulfilmentException $exception) {
+            return redirect()
+                ->route('orders.show', $order)
+                ->withErrors(['fulfil' => $exception->getMessage()]);
+        }
+
+        return redirect()
+            ->route('orders.show', $order)
+            ->with('success', 'Fulfilment batch #'.$batch->id.' recorded. Stock was issued through inventory.');
+    }
+
+    public function confirm(Order $order): RedirectResponse
+    {
+        $this->authorize('confirm', $order);
+
+        $business = $this->businessContext->business();
+        $this->orders->assertBelongsToBusiness($business, $order);
+
+        try {
+            $confirmed = $this->orders->confirm($business, $order, request()->user());
+        } catch (OrderInsufficientStockException $exception) {
+            return redirect()
+                ->route('orders.show', $order)
+                ->withErrors(['confirm' => $exception->getMessage()]);
+        } catch (OrderException $exception) {
+            return redirect()
+                ->route('orders.show', $order)
+                ->withErrors(['confirm' => $exception->getMessage()]);
+        }
+
+        $this->securityAudit->record(
+            'order.confirmed',
+            request()->user(),
+            $business,
+            ['order_id' => $confirmed->id],
+        );
+
+        return redirect()
+            ->route('orders.show', $confirmed)
+            ->with('success', 'Order confirmed. Stock was not deducted — fulfilment issues stock later.');
     }
 }

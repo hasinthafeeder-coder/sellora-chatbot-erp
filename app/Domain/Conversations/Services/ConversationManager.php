@@ -5,6 +5,7 @@ namespace App\Domain\Conversations\Services;
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Billing\Services\AiUsageBillingService;
+use App\Domain\Billing\Services\AiUsageEligibilityService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Services\ChatOrderProposalPipeline;
 use App\Domain\Chatbot\Services\FaqLearningService;
@@ -13,6 +14,7 @@ use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
+use App\Domain\Security\Services\SecurityAuditLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -32,8 +34,10 @@ class ConversationManager
         private readonly SalesAssistantService $salesAssistant,
         private readonly HumanHandoverService $handover,
         private readonly AiUsageBillingService $aiUsageBilling,
+        private readonly AiUsageEligibilityService $aiUsageEligibility,
         private readonly ChatOrderProposalPipeline $orderProposalPipeline,
         private readonly FaqLearningService $faqLearning,
+        private readonly SecurityAuditLogger $securityAudit,
     ) {}
 
     /**
@@ -114,6 +118,98 @@ class ConversationManager
             );
         }
 
+        /*
+         | Eligibility + provider call share a finite-allowance generation guard
+         | when enforcement is on, so concurrent hard-capped tenants cannot both
+         | observe remaining=1 and race past the cap. Enforcement-off behavior is
+         | unchanged (evaluate still reports gaps without blocking).
+         */
+        return $this->aiUsageEligibility->withGenerationEligibility(
+            $business,
+            function (array $eligibility) use (
+                $conversation,
+                $customerMessage,
+                $business,
+                $content,
+                $source,
+                $inboundMeta,
+            ): Message {
+                if (! $eligibility['eligible']) {
+                    return $this->persistEligibilityBlockedReply(
+                        $conversation,
+                        $customerMessage,
+                        $business,
+                        $eligibility,
+                        $source,
+                    );
+                }
+
+                return $this->generateAndPersistAssistantReply(
+                    $conversation,
+                    $customerMessage,
+                    $business,
+                    $content,
+                    $source,
+                    $inboundMeta,
+                );
+            },
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $eligibility
+     */
+    private function persistEligibilityBlockedReply(
+        Conversation $conversation,
+        Message $customerMessage,
+        Business $business,
+        array $eligibility,
+        string $source,
+    ): Message {
+        $this->securityAudit->record(
+            'ai.eligibility_blocked',
+            business: $business,
+            metadata: [
+                'conversation_id' => $conversation->id,
+                'customer_message_id' => $customerMessage->id,
+                'code' => $eligibility['code'],
+                'source' => $source,
+            ],
+        );
+
+        Log::info('chat.ai_eligibility_blocked', [
+            'business_id' => $business->id,
+            'conversation_id' => $conversation->id,
+            'code' => $eligibility['code'],
+            'source' => $source,
+        ]);
+
+        return $conversation->messages()->create([
+            'role' => 'system',
+            'visibility' => MessageVisibility::Customer,
+            'content' => $eligibility['customer_message']
+                ?? 'Automated AI replies are temporarily unavailable for this business.',
+            'metadata' => [
+                'ai_suppressed' => true,
+                'ai_eligibility_blocked' => true,
+                'ai_eligibility_code' => $eligibility['code'],
+                'in_reply_to_message_id' => $customerMessage->id,
+                'outcome' => 'eligibility_blocked',
+            ],
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $inboundMeta
+     */
+    private function generateAndPersistAssistantReply(
+        Conversation $conversation,
+        Message $customerMessage,
+        Business $business,
+        string $content,
+        string $source,
+        array $inboundMeta,
+    ): Message {
         $history = $conversation->messages()
             ->where('visibility', MessageVisibility::Customer->value)
             ->where('id', '<', $customerMessage->id)

@@ -125,7 +125,7 @@ class ChatbotControlCenterPostgresTest extends TestCase
         $this->assertStringNotContainsString('pg-secret-token', $serialized);
 
         DB::transaction(function () use ($connections, $own, $business): void {
-            $connections->disconnect($own, $business);
+            $connections->disconnect($own, $business, confirmed: true);
         });
 
         $this->assertSame(PlatformConnectionStatus::Disconnected, $own->fresh()->status);

@@ -6,7 +6,8 @@
 @php
     use App\Support\Workspace\Navigation;
 
-    $groups = Navigation::groups();
+    $eligibleCount = ($workspaceEligibleBusinesses ?? collect())->count();
+    $groups = Navigation::groups($eligibleCount > 0);
 @endphp
 
 <aside

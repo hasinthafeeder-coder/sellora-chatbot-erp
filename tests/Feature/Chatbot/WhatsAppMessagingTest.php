@@ -3,30 +3,32 @@
 namespace Tests\Feature\Chatbot;
 
 use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\Businesses\Models\Business;
-use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppOutboundDispatcher;
 use App\Domain\Chatbot\Jobs\DispatchWhatsAppOutboundMessage;
 use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Domain\Conversations\Enums\ConversationStatus;
+use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
 use App\Domain\Conversations\Services\ConversationAgentService;
 use App\Domain\Conversations\Services\HumanHandoverService;
-use App\Domain\Conversations\Enums\HandoverReason;
-use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
+use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
 /**
@@ -95,13 +97,15 @@ class WhatsAppMessagingTest extends TestCase
         $connection = $this->connectWhatsApp($business, 'phone-1');
 
         $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldNotReceive('complete');
         $provider->shouldNotReceive('generate');
         $this->app->instance(AIProviderInterface::class, $provider);
 
         Http::fake();
 
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill([
             'status' => ConversationStatus::NeedsHuman,
@@ -122,11 +126,13 @@ class WhatsAppMessagingTest extends TestCase
         $connection = $this->connectWhatsApp($business, 'phone-1');
 
         $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldNotReceive('complete');
         $provider->shouldNotReceive('generate');
         $this->app->instance(AIProviderInterface::class, $provider);
 
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill([
             'status' => ConversationStatus::Resolved,
@@ -147,7 +153,7 @@ class WhatsAppMessagingTest extends TestCase
         $connection->outbound_enabled = false;
         $connection->save();
 
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
@@ -167,7 +173,7 @@ class WhatsAppMessagingTest extends TestCase
     {
         [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
 
         $message = $conversation->messages()->create([
@@ -198,7 +204,7 @@ class WhatsAppMessagingTest extends TestCase
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill([
             'last_customer_inbound_at' => now()->subDays(2),
@@ -217,7 +223,7 @@ class WhatsAppMessagingTest extends TestCase
     {
         [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
@@ -240,7 +246,7 @@ class WhatsAppMessagingTest extends TestCase
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
@@ -256,7 +262,7 @@ class WhatsAppMessagingTest extends TestCase
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
 
         $queued = $conversation->messages()->create([
@@ -281,7 +287,7 @@ class WhatsAppMessagingTest extends TestCase
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
@@ -333,7 +339,7 @@ class WhatsAppMessagingTest extends TestCase
 
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
@@ -392,7 +398,7 @@ class WhatsAppMessagingTest extends TestCase
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
@@ -415,12 +421,12 @@ class WhatsAppMessagingTest extends TestCase
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $connection = $this->connectWhatsApp($business, 'phone-1');
-        $conversation = app(\App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver::class)
+        $conversation = app(PlatformConversationResolver::class)
             ->findOrCreateForInbound($connection, '94771112222');
         $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
 
         Http::fake(function () {
-            throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Operation timed out');
+            throw new ConnectionException('cURL error 28: Operation timed out');
         });
 
         $reply = app(ConversationAgentService::class)->addHumanReply($conversation, $user, 'Ping');
@@ -431,13 +437,14 @@ class WhatsAppMessagingTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) use ($reply) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
                 }
 
-                return new \App\Domain\AI\Data\AiProviderResponse(
+                return new AiProviderResponse(
                     text: $reply,
                     provider: 'gemini',
                 );

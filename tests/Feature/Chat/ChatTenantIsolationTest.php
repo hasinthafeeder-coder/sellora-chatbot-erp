@@ -3,6 +3,7 @@
 namespace Tests\Feature\Chat;
 
 use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
@@ -16,6 +17,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\RateLimiter;
 use Mockery;
+use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
 class ChatTenantIsolationTest extends TestCase
@@ -260,12 +262,13 @@ class ChatTenantIsolationTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')->andReturnUsing(function (string $systemPrompt) use ($reply) {
-            if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+            if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                return AiProviderTestResponses::notReadyExtraction();
             }
 
-            return new \App\Domain\AI\Data\AiProviderResponse(
+            return new AiProviderResponse(
                 text: $reply,
                 provider: 'gemini',
             );

@@ -3,6 +3,7 @@
 namespace App\Domain\Products\Services;
 
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Orders\Support\Money;
 use App\Domain\Products\Models\Category;
 use App\Domain\Products\Models\Product;
@@ -16,11 +17,16 @@ use InvalidArgumentException;
  *
  * Does not mutate inventory. stock_quantity on variants is preserved as a
  * legacy compatibility field and is never written by catalog forms.
+ *
+ * Fingerprint-affecting writes lock the parent businesses row first (same order as
+ * BusinessKnowledgeGateService) so catalog INSERTs serialize with chatbot activation.
+ * Authorization remains at the HTTP/policy boundary; callers pass the tenant Business.
  */
 class ProductCatalogService
 {
     public function __construct(
         private readonly CategoryService $categories,
+        private readonly BusinessService $businesses,
     ) {}
 
     /**
@@ -60,13 +66,14 @@ class ProductCatalogService
     {
         $name = $this->normalizeName($attributes['name'] ?? null);
         $sku = $this->normalizeSku($attributes['sku'] ?? null);
-
-        $this->assertUniqueProductSku($business, $sku);
         $categoryId = $this->resolveCategoryId($business, $attributes['category_id'] ?? null);
 
         return DB::transaction(function () use ($business, $attributes, $name, $sku, $categoryId): Product {
+            $lockedBusiness = $this->businesses->lockForUpdate($business);
+            $this->assertUniqueProductSku($lockedBusiness, $sku);
+
             $product = Product::query()->create([
-                'business_id' => $business->id,
+                'business_id' => $lockedBusiness->id,
                 'category_id' => $categoryId,
                 'sku' => $sku,
                 'name' => $name,
@@ -93,6 +100,7 @@ class ProductCatalogService
      *         sku?: string,
      *         price?: string|float|int,
      *         cost_price?: string|float|int|null,
+     *         minimum_selling_price?: string|float|int|null,
      *         is_available?: bool,
      *     }>,
      * }  $attributes
@@ -106,13 +114,15 @@ class ProductCatalogService
         }
 
         return DB::transaction(function () use ($product, $business, $attributes): Product {
+            $lockedBusiness = $this->businesses->lockForUpdate($business);
+
             if (array_key_exists('name', $attributes)) {
                 $product->name = $this->normalizeName($attributes['name']);
             }
 
             if (array_key_exists('sku', $attributes)) {
                 $sku = $this->normalizeSku($attributes['sku']);
-                $this->assertUniqueProductSku($business, $sku, $product->id);
+                $this->assertUniqueProductSku($lockedBusiness, $sku, $product->id);
                 $product->sku = $sku;
             }
 
@@ -121,7 +131,7 @@ class ProductCatalogService
             }
 
             if (array_key_exists('category_id', $attributes)) {
-                $product->category_id = $this->resolveCategoryId($business, $attributes['category_id']);
+                $product->category_id = $this->resolveCategoryId($lockedBusiness, $attributes['category_id']);
             }
 
             if (array_key_exists('is_active', $attributes)) {
@@ -143,10 +153,20 @@ class ProductCatalogService
      */
     public function deactivate(Product $product): Product
     {
-        $product->is_active = false;
-        $product->save();
+        $business = $product->business;
 
-        return $product->refresh();
+        if ($business === null) {
+            throw new InvalidArgumentException('Product must belong to a business.');
+        }
+
+        return DB::transaction(function () use ($product, $business): Product {
+            $this->businesses->lockForUpdate($business);
+
+            $product->is_active = false;
+            $product->save();
+
+            return $product->refresh();
+        });
     }
 
     public function belongsToBusiness(Product $product, Business $business): bool
@@ -181,12 +201,17 @@ class ProductCatalogService
             throw new InvalidArgumentException('A variant with this SKU already exists.');
         }
 
+        $price = $this->normalizeMoney($sellingPrice, 'Selling price');
+        $minimum = $this->normalizeOptionalMoney($attributes['minimum_selling_price'] ?? null, 'Minimum selling price');
+        $this->assertMinimumNotAbovePrice($minimum, $price);
+
         ProductVariant::query()->create([
             'product_id' => $product->id,
             'sku' => $variantSku,
             'name' => $variantName,
             'attributes' => null,
-            'price' => $this->normalizeMoney($sellingPrice, 'Selling price'),
+            'price' => $price,
+            'minimum_selling_price' => $minimum,
             'cost_price' => $this->normalizeOptionalMoney($attributes['cost_price'] ?? null, 'Cost price'),
             'is_available' => true,
         ]);
@@ -249,11 +274,35 @@ class ProductCatalogService
                 $variant->cost_price = $this->normalizeOptionalMoney($variantData['cost_price'], 'Cost price');
             }
 
+            if (array_key_exists('minimum_selling_price', $variantData)) {
+                $variant->minimum_selling_price = $this->normalizeOptionalMoney(
+                    $variantData['minimum_selling_price'],
+                    'Minimum selling price'
+                );
+            }
+
+            // Re-check even when only the selling price changed (min must stay <= price).
+            $this->assertMinimumNotAbovePrice($variant->minimum_selling_price, $variant->price);
+
             if (array_key_exists('is_available', $variantData)) {
                 $variant->is_available = (bool) $variantData['is_available'];
             }
 
             $variant->save();
+        }
+    }
+
+    /**
+     * Domain rule (REQ-NEG): when both are set, minimum_selling_price <= price.
+     */
+    private function assertMinimumNotAbovePrice(mixed $minimum, mixed $price): void
+    {
+        if ($minimum === null || $minimum === '' || $price === null || $price === '') {
+            return;
+        }
+
+        if (Money::compare(Money::of($minimum, 'Minimum selling price'), Money::of($price, 'Selling price')) > 0) {
+            throw new InvalidArgumentException('Minimum selling price cannot be higher than the selling price.');
         }
     }
 

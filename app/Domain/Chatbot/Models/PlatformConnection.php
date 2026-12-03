@@ -21,12 +21,16 @@ class PlatformConnection extends Model
         'external_account_id',
         'display_name',
         'status',
+        'verification_status',
         'credentials',
         'token_expires_at',
         'webhook_subscribed',
         'outbound_enabled',
         'provider_metadata',
+        'granted_scopes',
         'last_checked_at',
+        'last_verified_at',
+        'last_error_category',
         'disconnected_at',
     ];
 
@@ -47,7 +51,9 @@ class PlatformConnection extends Model
             'webhook_subscribed' => 'boolean',
             'outbound_enabled' => 'boolean',
             'provider_metadata' => 'array',
+            'granted_scopes' => 'array',
             'last_checked_at' => 'datetime',
+            'last_verified_at' => 'datetime',
             'disconnected_at' => 'datetime',
         ];
     }

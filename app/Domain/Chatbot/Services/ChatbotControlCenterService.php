@@ -10,6 +10,7 @@ use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Support\IntegrationRegistry;
+use App\Domain\Chatbot\Support\IntegrationSetupPresenter;
 use App\Domain\Conversations\Services\ConversationInboxService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,7 @@ class ChatbotControlCenterService
         private readonly ConversationInboxService $inbox,
         private readonly AiUsageBillingService $aiUsageBilling,
         private readonly PlatformOperationalHealthService $operationalHealth,
+        private readonly BusinessKnowledgeGateService $knowledgeGate,
     ) {}
 
     /**
@@ -42,7 +44,8 @@ class ChatbotControlCenterService
      *     platforms: list<array<string, mixed>>,
      *     connections: Collection<int, PlatformConnection>,
      *     billing: array<string, mixed>,
-     *     health: array<string, mixed>
+     *     health: array<string, mixed>,
+     *     knowledge_gate: array<string, mixed>
      * }
      */
     public function overviewForBusiness(Business $business): array
@@ -55,8 +58,11 @@ class ChatbotControlCenterService
         $conversationCounts = $this->inbox->countsForBusiness($business);
         $connections = $this->connections->listForBusiness($business);
         $health = $this->operationalHealth->forBusiness($business, $connections);
+        $knowledgeGate = $this->knowledgeGate->evaluate($business);
+        $platforms = $this->platformRows($connections, $health['connection_health']);
 
         return [
+            'next_action' => $this->nextAction($status, $knowledgeGate, $platforms, $conversationCounts['needs_human']),
             'chatbot_status' => $status,
             'chatbot_status_label' => $this->statusLabel($status),
             'setting' => $setting,
@@ -64,16 +70,144 @@ class ChatbotControlCenterService
             'conversations_needing_human' => $conversationCounts['needs_human'],
             'conversations_assigned' => $conversationCounts['assigned'],
             'conversations_resolved' => $conversationCounts['resolved'],
-            'platforms' => $this->platformRows($connections, $health['connection_health']),
+            'platforms' => $platforms,
             'connections' => $connections,
             'billing' => $this->aiUsageBilling->tenantUsageOverview($business),
             'health' => $health,
+            'knowledge_gate' => $knowledgeGate,
+        ];
+    }
+
+    /**
+     * Single platform row (including derived integration status/progress) for the setup page.
+     * Reads persisted state only; never calls a provider API.
+     *
+     * @return array<string, mixed>
+     */
+    public function platformSetupSummary(Business $business, PlatformIdentifier $platform, bool $connecting = false): array
+    {
+        $connections = $this->connections->listForBusiness($business);
+        $health = $this->operationalHealth->forBusiness($business, $connections);
+
+        foreach ($this->platformRows($connections, $health['connection_health'], $connecting ? $platform : null) as $row) {
+            if ($row['id'] === $platform->value) {
+                return $row;
+            }
+        }
+
+        throw new InvalidArgumentException('Unknown platform.');
+    }
+
+    /**
+     * Prominent next step for the Control Center, derived from real gate/connection/conversation state.
+     * Activation is only offered when the business knowledge gate allows it.
+     *
+     * @param  array<string, mixed>  $knowledgeGate
+     * @param  list<array<string, mixed>>  $platforms
+     * @return array{kind: string, title: string, description: string, label: string, route: string, params: array<string, mixed>}
+     */
+    private function nextAction(string $status, array $knowledgeGate, array $platforms, int $needsHuman): array
+    {
+        $gateApproved = ($knowledgeGate['status'] ?? null) === 'approved';
+        $canActivate = (bool) ($knowledgeGate['can_activate'] ?? false);
+
+        if (! $gateApproved) {
+            return [
+                'kind' => 'link',
+                'title' => 'Complete and approve business knowledge',
+                'description' => (string) ($knowledgeGate['blocked_reason']
+                    ?? 'The chatbot only answers from approved business knowledge.'),
+                'label' => 'Review business knowledge',
+                'route' => 'chatbot.knowledge.edit',
+                'params' => [],
+            ];
+        }
+
+        foreach ($platforms as $row) {
+            if (($row['integration']['state'] ?? null) === IntegrationSetupPresenter::ATTENTION_REQUIRED) {
+                return [
+                    'kind' => 'link',
+                    'title' => $row['label'].' needs attention',
+                    'description' => 'Credentials, webhook subscription, or message delivery has a problem.',
+                    'label' => 'Fix '.$row['label'],
+                    'route' => 'chatbot.platforms.setup',
+                    'params' => ['platform' => $row['id']],
+                ];
+            }
+        }
+
+        $anyConnected = collect($platforms)->contains(
+            fn (array $row) => in_array($row['integration']['state'] ?? null, [
+                IntegrationSetupPresenter::CONNECTED,
+                IntegrationSetupPresenter::VERIFICATION_REQUIRED,
+            ], true)
+        );
+
+        if (! $anyConnected) {
+            return [
+                'kind' => 'link',
+                'title' => 'Connect a messaging platform',
+                'description' => 'No platform is connected. WhatsApp is the only platform Sellora can connect today.',
+                'label' => 'Connect WhatsApp',
+                'route' => 'chatbot.platforms.setup',
+                'params' => ['platform' => PlatformIdentifier::WhatsappBusiness->value],
+            ];
+        }
+
+        if ($status !== ChatbotStatus::Active->value && $canActivate) {
+            return [
+                'kind' => 'activate',
+                'title' => $status === 'not_configured' ? 'Activate the chatbot' : 'Resume the chatbot',
+                'description' => 'Business knowledge is approved and a platform is connected.',
+                'label' => $status === 'not_configured' ? 'Activate chatbot' : 'Resume chatbot',
+                'route' => 'chatbot.activate',
+                'params' => [],
+            ];
+        }
+
+        foreach ($platforms as $row) {
+            if (($row['integration']['state'] ?? null) === IntegrationSetupPresenter::VERIFICATION_REQUIRED) {
+                return [
+                    'kind' => 'link',
+                    'title' => 'Verify '.$row['label'],
+                    'description' => 'Connected, but no inbound or outbound message has confirmed it works yet.',
+                    'label' => 'Verify connection',
+                    'route' => 'chatbot.platforms.setup',
+                    'params' => ['platform' => $row['id']],
+                ];
+            }
+        }
+
+        if ($needsHuman > 0) {
+            return [
+                'kind' => 'link',
+                'title' => $needsHuman === 1 ? '1 conversation needs a human' : $needsHuman.' conversations need a human',
+                'description' => 'Customers are waiting for staff to take over.',
+                'label' => 'Open handover queue',
+                'route' => 'conversations',
+                'params' => ['needs_human' => '1'],
+            ];
+        }
+
+        return [
+            'kind' => 'link',
+            'title' => 'Review conversations',
+            'description' => 'Setup items are in place. Check recent customer conversations.',
+            'label' => 'Open conversations',
+            'route' => 'conversations',
+            'params' => [],
         ];
     }
 
     public function activate(Business $business): ChatbotSetting
     {
-        return $this->persistStatus($business, ChatbotStatus::Active);
+        // Gate re-check and Active write share one transaction so concurrent
+        // knowledge/catalog/identity mutations cannot slip in after a stale check.
+        return DB::transaction(function () use ($business): ChatbotSetting {
+            $this->knowledgeGate->assertCanActivateUnderLock($business);
+
+            return $this->persistStatusLocked($business, ChatbotStatus::Active);
+        });
     }
 
     public function pause(Business $business): ChatbotSetting
@@ -86,28 +220,29 @@ class ChatbotControlCenterService
             throw new InvalidArgumentException('Chatbot is not configured for this business.');
         }
 
-        return $this->persistStatus($business, ChatbotStatus::Paused);
+        // Deactivation remains ungated (incomplete/stale knowledge must not block pause).
+        return DB::transaction(function () use ($business): ChatbotSetting {
+            return $this->persistStatusLocked($business, ChatbotStatus::Paused);
+        });
     }
 
-    private function persistStatus(Business $business, ChatbotStatus $status): ChatbotSetting
+    private function persistStatusLocked(Business $business, ChatbotStatus $status): ChatbotSetting
     {
-        return DB::transaction(function () use ($business, $status): ChatbotSetting {
-            $setting = ChatbotSetting::query()
-                ->where('business_id', $business->id)
-                ->lockForUpdate()
-                ->first();
+        $setting = ChatbotSetting::query()
+            ->where('business_id', $business->id)
+            ->lockForUpdate()
+            ->first();
 
-            if ($setting === null) {
-                $setting = new ChatbotSetting([
-                    'business_id' => $business->id,
-                ]);
-            }
+        if ($setting === null) {
+            $setting = new ChatbotSetting([
+                'business_id' => $business->id,
+            ]);
+        }
 
-            $setting->status = $status;
-            $setting->save();
+        $setting->status = $status;
+        $setting->save();
 
-            return $setting->refresh();
-        });
+        return $setting->refresh();
     }
 
     private function resolveStatus(?ChatbotSetting $setting): string
@@ -133,8 +268,11 @@ class ChatbotControlCenterService
      * @param  array<int, array<string, mixed>>  $connectionHealth
      * @return list<array<string, mixed>>
      */
-    private function platformRows(Collection $connections, array $connectionHealth = []): array
-    {
+    private function platformRows(
+        Collection $connections,
+        array $connectionHealth = [],
+        ?PlatformIdentifier $connectingPlatform = null,
+    ): array {
         $byPlatform = $connections->groupBy(
             fn (PlatformConnection $connection) => $connection->platform->value
         );
@@ -157,18 +295,28 @@ class ChatbotControlCenterService
                 ->values()
                 ->all();
 
+            $connecting = $connectingPlatform !== null && $connectingPlatform === $platform['id'];
+
             $rows[] = [
                 'id' => $platform['id']->value,
                 'label' => $platform['label'],
                 'oauth_ready' => $platform['oauth_ready'],
                 'setup_note' => $platform['setup_note'],
-                'messaging_supported' => $platform['id'] === PlatformIdentifier::WhatsappBusiness,
+                // Adapters exist for all three; readiness still depends on connection + webhooks.
+                'messaging_supported' => true,
                 'has_successful_connection' => $activeConnections->isNotEmpty(),
                 'has_operational_connection' => collect($payloads)->contains(
                     fn (array $row) => ($row['operational_state'] ?? null) === 'operational'
                 ),
                 'connections' => $payloads,
                 'display_status' => $this->platformDisplayStatus($platformConnections, $payloads, $platform['oauth_ready']),
+                'integration' => IntegrationSetupPresenter::present(
+                    $platform['id'],
+                    $platform['oauth_ready'],
+                    $payloads,
+                    IntegrationRegistry::webhookInboundConfigured(),
+                    $connecting,
+                ),
             ];
         }
 
@@ -244,9 +392,11 @@ class ChatbotControlCenterService
             'operational_state_label' => $health['operational_state_label']
                 ?? ($connection->isSuccessfullyConnected() ? 'Connected — awaiting activity' : 'Not connected'),
             'is_operational' => $operationalState === 'operational',
-            'messaging_supported' => (bool) ($health['messaging_supported'] ?? (
-                $connection->platform === PlatformIdentifier::WhatsappBusiness
-            )),
+            'messaging_supported' => (bool) ($health['messaging_supported'] ?? true),
+            'verification_status' => $connection->verification_status,
+            'last_verified_at' => $connection->last_verified_at?->toIso8601String(),
+            'last_error_category' => $connection->last_error_category,
+            'token_expired' => $tokenExpired,
             'last_successful_inbound_at' => $health['last_successful_inbound_at'] ?? null,
             'last_provider_accepted_at' => $health['last_provider_accepted_at'] ?? null,
             'last_delivered_at' => $health['last_delivered_at'] ?? null,
@@ -254,7 +404,8 @@ class ChatbotControlCenterService
             'recent_outbound_failures' => (int) ($health['recent_outbound_failures'] ?? 0),
             'next_actions' => $health['next_actions'] ?? [],
             'action_required' => $tokenExpired
-                || $operationalState === 'action_required',
+                || $operationalState === 'action_required'
+                || $connection->verification_status === 'verification_failed',
             'token_expires_at' => $connection->token_expires_at?->toIso8601String(),
             'last_checked_at' => $connection->last_checked_at?->toIso8601String(),
             'disconnected_at' => $connection->disconnected_at?->toIso8601String(),

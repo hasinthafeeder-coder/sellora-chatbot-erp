@@ -7,31 +7,37 @@ use App\Http\Controllers\Admin\BillingUsageController as AdminBillingUsageContro
 use App\Http\Controllers\Admin\BusinessDirectoryController;
 use App\Http\Controllers\Admin\PlatformAnalyticsController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
+use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Chat\ConversationController;
 use App\Http\Controllers\Chat\MessageController;
-use App\Http\Controllers\Workspace\BillingUsageController;
-use App\Http\Controllers\Workspace\BusinessController;
-use App\Http\Controllers\Workspace\CategoryController;
-use App\Http\Controllers\Workspace\BusinessFaqController;
-use App\Http\Controllers\Workspace\BusinessKnowledgeController;
 use App\Http\Controllers\Integrations\MetaOAuthController;
 use App\Http\Controllers\Integrations\MetaWebhookController;
+use App\Http\Controllers\Workspace\BillingUsageController;
+use App\Http\Controllers\Workspace\BusinessController;
+use App\Http\Controllers\Workspace\BusinessFaqController;
+use App\Http\Controllers\Workspace\BusinessKnowledgeController;
+use App\Http\Controllers\Workspace\CategoryController;
 use App\Http\Controllers\Workspace\ChatbotAnalyticsController;
 use App\Http\Controllers\Workspace\ChatbotControlCenterController;
 use App\Http\Controllers\Workspace\ConversationInboxController;
 use App\Http\Controllers\Workspace\ConversationsProofController;
 use App\Http\Controllers\Workspace\CustomerController;
-use App\Http\Controllers\Workspace\SupplierController;
 use App\Http\Controllers\Workspace\DashboardController;
 use App\Http\Controllers\Workspace\ExpenseController;
 use App\Http\Controllers\Workspace\FeederConnectionController;
 use App\Http\Controllers\Workspace\InventoryController;
 use App\Http\Controllers\Workspace\OrderController;
+use App\Http\Controllers\Workspace\OrderPaymentController;
 use App\Http\Controllers\Workspace\PlaceholderController;
 use App\Http\Controllers\Workspace\ProductController;
+use App\Http\Controllers\Workspace\ProductImageController;
 use App\Http\Controllers\Workspace\PurchaseController;
+use App\Http\Controllers\Workspace\SalesController;
 use App\Http\Controllers\Workspace\SettingsController;
+use App\Http\Controllers\Workspace\StaffInboxController;
+use App\Http\Controllers\Workspace\SupplierController;
 use App\Http\Controllers\Workspace\SwitchBusinessController;
+use App\Http\Controllers\Workspace\WorkspaceSearchController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -63,15 +69,34 @@ Route::redirect('/', '/dashboard');
 */
 Route::middleware('guest')->group(function () {
     Route::get('/sign-in', [AuthenticatedSessionController::class, 'create'])->name('sign-in');
-    Route::post('/sign-in', [AuthenticatedSessionController::class, 'store'])->name('sign-in.store');
+    Route::post('/sign-in', [AuthenticatedSessionController::class, 'store'])
+        ->middleware('throttle:auth')
+        ->name('sign-in.store');
+
+    Route::get('/register', [RegisteredUserController::class, 'create'])->name('register');
+    Route::post('/register', [RegisteredUserController::class, 'store'])
+        ->middleware('throttle:auth')
+        ->name('register.store');
 
     Route::get('/admin/sign-in', [AuthenticatedSessionController::class, 'createAdmin'])
         ->name('admin.sign-in');
     Route::post('/admin/sign-in', [AuthenticatedSessionController::class, 'storeAdmin'])
+        ->middleware('throttle:auth')
         ->name('admin.sign-in.store');
 });
 
 Route::view('/session-expired', 'pages.session-expired')->name('session-expired');
+
+/*
+|--------------------------------------------------------------------------
+| Public legal surfaces (no authentication, no tenant context)
+|--------------------------------------------------------------------------
+|
+| Required for Meta Developer App publishing and visitor transparency.
+| Must not load workspace navigation or resolve BusinessContext.
+|
+*/
+Route::view('/privacy-policy', 'pages.privacy-policy')->name('privacy-policy');
 
 /*
 |--------------------------------------------------------------------------
@@ -157,18 +182,19 @@ Route::middleware('auth')->group(function () {
     Route::get('/businesses/create', [BusinessController::class, 'create'])->name('businesses.create');
     Route::post('/businesses', [BusinessController::class, 'store'])->name('businesses.store');
 
-    Route::get('/sales', PlaceholderController::class)
-        ->defaults('title', 'Sales')
-        ->defaults('description', 'Record and review sales activity.')
-        ->defaults(
-            'phaseNote',
-            'Confirmed sales, fulfilment, and delivery workflows are blocked until Task 32 is specified and released. Draft and proposed orders are available under Orders today.'
-        )
-        ->defaults('actionLabel', 'Go to Orders')
-        ->defaults('actionHref', '/orders') // draft/proposed orders; Task 32 sales lifecycle not released
-        ->name('sales');
-
     Route::middleware('business.context')->group(function () {
+        // Tenant-scoped top-bar workspace search (JSON for Alpine; read-only).
+        Route::get('/workspace/search', WorkspaceSearchController::class)
+            ->middleware('throttle:workspace-search')
+            ->name('workspace.search');
+
+        // Task 32 Phase E — read-only completed/fulfilled sales view (Orders stays the lifecycle workspace).
+        Route::get('/sales', [SalesController::class, 'index'])->name('sales');
+        Route::get('/sales/{order}', [SalesController::class, 'show'])->name('sales.show');
+
+        // Task 32 Phase F — read-only staff inbox index (no outbound send actions).
+        Route::get('/inbox', [StaffInboxController::class, 'index'])->name('inbox.index');
+
         // Conversation inbox + agent workflow (tenant-scoped).
         Route::get('/conversations', [ConversationInboxController::class, 'index'])->name('conversations');
         Route::get('/conversations/proof', ConversationsProofController::class)->name('conversations.proof');
@@ -204,13 +230,20 @@ Route::middleware('auth')->group(function () {
         Route::get('/chatbot/platforms/{platform}/setup', [ChatbotControlCenterController::class, 'setup'])
             ->name('chatbot.platforms.setup');
         Route::post('/chatbot/platforms/whatsapp_business/manual-connect', [ChatbotControlCenterController::class, 'connectWhatsAppManual'])
+            ->middleware('throttle:meta-oauth')
             ->name('chatbot.platforms.whatsapp.manual-connect');
         Route::post('/chatbot/connections/{connection}/disconnect', [ChatbotControlCenterController::class, 'disconnect'])
+            ->middleware('throttle:meta-oauth')
             ->name('chatbot.connections.disconnect');
+        Route::post('/chatbot/connections/{connection}/verify', [ChatbotControlCenterController::class, 'verify'])
+            ->middleware('throttle:meta-oauth')
+            ->name('chatbot.connections.verify');
         Route::get('/chatbot/knowledge', [BusinessKnowledgeController::class, 'edit'])
             ->name('chatbot.knowledge.edit');
         Route::put('/chatbot/knowledge', [BusinessKnowledgeController::class, 'update'])
             ->name('chatbot.knowledge.update');
+        Route::post('/chatbot/knowledge/approve', [BusinessKnowledgeController::class, 'approve'])
+            ->name('chatbot.knowledge.approve');
 
         Route::get('/chatbot/faqs', [BusinessFaqController::class, 'index'])
             ->name('chatbot.faqs.index');
@@ -230,9 +263,17 @@ Route::middleware('auth')->group(function () {
             ->name('chatbot.faqs.pending.dismiss');
 
         Route::post('/integrations/meta/oauth/{platform}/start', [MetaOAuthController::class, 'start'])
+            ->middleware('throttle:meta-oauth')
             ->name('integrations.meta.oauth.start');
         Route::get('/integrations/meta/oauth/callback', [MetaOAuthController::class, 'callback'])
+            ->middleware('throttle:meta-oauth')
             ->name('integrations.meta.oauth.callback');
+        Route::get('/integrations/meta/oauth/{platform}/select/{selection}', [MetaOAuthController::class, 'selectForm'])
+            ->middleware('throttle:meta-oauth')
+            ->name('integrations.meta.oauth.select');
+        Route::post('/integrations/meta/oauth/{platform}/select', [MetaOAuthController::class, 'selectSubmit'])
+            ->middleware('throttle:meta-oauth')
+            ->name('integrations.meta.oauth.select.submit');
 
         Route::get('/products', [ProductController::class, 'index'])->name('products.index');
         Route::get('/products/create', [ProductController::class, 'create'])->name('products.create');
@@ -241,6 +282,18 @@ Route::middleware('auth')->group(function () {
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::post('/products/{product}/deactivate', [ProductController::class, 'deactivate'])
             ->name('products.deactivate');
+        Route::get('/products/{product}/image', [ProductImageController::class, 'show'])
+            ->name('products.image');
+        Route::post('/products/{product}/image', [ProductImageController::class, 'store'])
+            ->name('products.image.store');
+        Route::delete('/products/{product}/image', [ProductImageController::class, 'destroy'])
+            ->name('products.image.destroy');
+        Route::get('/products/{product}/variants/{variant}/image', [ProductImageController::class, 'showVariant'])
+            ->name('products.variants.image');
+        Route::post('/products/{product}/variants/{variant}/image', [ProductImageController::class, 'storeVariant'])
+            ->name('products.variants.image.store');
+        Route::delete('/products/{product}/variants/{variant}/image', [ProductImageController::class, 'destroyVariant'])
+            ->name('products.variants.image.destroy');
 
         Route::get('/categories', [CategoryController::class, 'index'])->name('categories.index');
         Route::get('/categories/create', [CategoryController::class, 'create'])->name('categories.create');
@@ -259,6 +312,18 @@ Route::middleware('auth')->group(function () {
         Route::get('/orders/create', [OrderController::class, 'create'])->name('orders.create');
         Route::post('/orders', [OrderController::class, 'store'])->name('orders.store');
         Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
+        Route::post('/orders/{order}/confirm', [OrderController::class, 'confirm'])->name('orders.confirm');
+        Route::post('/orders/{order}/fulfil', [OrderController::class, 'fulfil'])->name('orders.fulfil');
+
+        // Task 32 Phase C — staff-only payment recording/review. No customer/chatbot route can mark paid.
+        Route::post('/orders/{order}/payments/cod-collect', [OrderPaymentController::class, 'codCollect'])
+            ->name('orders.payments.cod-collect');
+        Route::post('/orders/{order}/payments/bank-evidence', [OrderPaymentController::class, 'bankEvidence'])
+            ->name('orders.payments.bank-evidence');
+        Route::post('/payments/{payment}/decide', [OrderPaymentController::class, 'decide'])
+            ->name('payments.decide');
+        Route::get('/payments/{payment}/evidence', [OrderPaymentController::class, 'evidence'])
+            ->name('payments.evidence');
 
         Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('/customers/create', [CustomerController::class, 'create'])->name('customers.create');

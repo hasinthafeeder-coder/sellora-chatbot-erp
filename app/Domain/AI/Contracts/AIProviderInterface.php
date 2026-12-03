@@ -35,4 +35,9 @@ interface AIProviderInterface
      * Provider identifier (e.g. "gemini").
      */
     public function name(): string;
+
+    /**
+     * Whether this provider can accept image attachments for multimodal generation.
+     */
+    public function supportsVision(): bool;
 }

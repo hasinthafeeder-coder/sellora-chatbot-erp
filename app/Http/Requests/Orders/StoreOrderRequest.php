@@ -23,7 +23,7 @@ class StoreOrderRequest extends FormRequest
             $this->merge(['customer_id' => null]);
         }
 
-        foreach (['customer_name', 'customer_phone', 'delivery_address', 'payment_method'] as $field) {
+        foreach (['customer_name', 'customer_phone', 'delivery_address', 'payment_method', 'delivery_fee_amount'] as $field) {
             if ($this->input($field) === '') {
                 $this->merge([$field => null]);
             }
@@ -49,12 +49,15 @@ class StoreOrderRequest extends FormRequest
             'customer_phone' => ['nullable', 'string', 'max:255'],
             'delivery_address' => ['nullable', 'string'],
             'payment_method' => ['nullable', 'string', 'max:255'],
+            'delivery_fee_amount' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             // Idempotency is resolved in OrderService (return existing), not rejected here.
             'idempotency_key' => ['nullable', 'string', 'max:255'],
             // Server resolves commercial values; clients must not supply them.
             'business_id' => ['prohibited'],
             'subtotal' => ['prohibited'],
             'total' => ['prohibited'],
+            'confirmed_at' => ['prohibited'],
+            'confirmed_by_user_id' => ['prohibited'],
             'unit_price' => ['prohibited'],
             'line_total' => ['prohibited'],
             'items.*.unit_price' => ['prohibited'],

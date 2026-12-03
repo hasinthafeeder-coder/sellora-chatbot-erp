@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Catalog;
 
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Orders\Support\Money;
 use App\Domain\Products\Models\Product;
 use App\Domain\Products\Models\ProductVariant;
 use Illuminate\Foundation\Http\FormRequest;
@@ -41,6 +42,10 @@ class UpdateProductRequest extends FormRequest
 
                 if (array_key_exists('cost_price', $variant) && $variant['cost_price'] === '') {
                     $variants[$index]['cost_price'] = null;
+                }
+
+                if (array_key_exists('minimum_selling_price', $variant) && $variant['minimum_selling_price'] === '') {
+                    $variants[$index]['minimum_selling_price'] = null;
                 }
 
                 if (array_key_exists('is_available', $variant)) {
@@ -93,6 +98,7 @@ class UpdateProductRequest extends FormRequest
             'variants.*.sku' => ['required', 'string', 'max:255'],
             'variants.*.price' => ['required', 'numeric', 'min:0', 'decimal:0,2'],
             'variants.*.cost_price' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
+            'variants.*.minimum_selling_price' => ['nullable', 'numeric', 'min:0', 'decimal:0,2'],
             'variants.*.is_available' => ['sometimes', 'boolean'],
             'variants.*.stock_quantity' => ['prohibited'],
             'business_id' => ['prohibited'],
@@ -106,6 +112,16 @@ class UpdateProductRequest extends FormRequest
             foreach ($this->input('variants', []) as $index => $variant) {
                 if (! is_array($variant) || ! isset($variant['sku'], $variant['id'])) {
                     continue;
+                }
+
+                $minimum = $variant['minimum_selling_price'] ?? null;
+                $price = $variant['price'] ?? null;
+
+                if (is_numeric($minimum) && is_numeric($price) && Money::compare(Money::of($minimum), Money::of($price)) > 0) {
+                    $validator->errors()->add(
+                        "variants.{$index}.minimum_selling_price",
+                        'Minimum selling price cannot be higher than the selling price.'
+                    );
                 }
 
                 $exists = ProductVariant::query()

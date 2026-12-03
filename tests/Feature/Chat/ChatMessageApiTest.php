@@ -3,6 +3,7 @@
 namespace Tests\Feature\Chat;
 
 use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Businesses\Models\Business;
@@ -14,8 +15,10 @@ use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Database\Seeders\TestProductSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Log;
 use Mockery;
+use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
 class ChatMessageApiTest extends TestCase
@@ -67,10 +70,11 @@ class ChatMessageApiTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt, string $userMessage, array $options = []) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
                 }
 
                 $this->assertStringContainsString("Women's Linen Dress", $systemPrompt);
@@ -78,7 +82,7 @@ class ChatMessageApiTest extends TestCase
                 $this->assertSame('black colour eka thiyenawada?', $userMessage);
                 $this->assertArrayHasKey('history', $options);
 
-                return new \App\Domain\AI\Data\AiProviderResponse(
+                return new AiProviderResponse(
                     text: 'Ow, Black colour eka thiyenawa. Size eka mokadda?',
                     provider: 'gemini',
                 );
@@ -124,7 +128,7 @@ class ChatMessageApiTest extends TestCase
         $conversation = $this->conversationFor($business);
 
         $logged = [];
-        Log::listen(function (\Illuminate\Log\Events\MessageLogged $event) use (&$logged): void {
+        Log::listen(function (MessageLogged $event) use (&$logged): void {
             $logged[] = [
                 'level' => $event->level,
                 'message' => $event->message,
@@ -134,6 +138,7 @@ class ChatMessageApiTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -208,7 +213,7 @@ class ChatMessageApiTest extends TestCase
         config(['ai.gemini.api_key' => null]);
 
         $logged = [];
-        Log::listen(function (\Illuminate\Log\Events\MessageLogged $event) use (&$logged): void {
+        Log::listen(function (MessageLogged $event) use (&$logged): void {
             $logged[] = [
                 'message' => $event->message,
                 'context' => $event->context,
@@ -259,6 +264,7 @@ class ChatMessageApiTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -292,6 +298,7 @@ class ChatMessageApiTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -332,6 +339,7 @@ class ChatMessageApiTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -390,6 +398,7 @@ class ChatMessageApiTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(

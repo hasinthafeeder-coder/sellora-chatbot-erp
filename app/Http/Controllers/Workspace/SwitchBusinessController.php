@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Security\Services\SecurityAuditLogger;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Workspace\SwitchBusinessRequest;
 use App\Models\User;
@@ -20,6 +21,7 @@ class SwitchBusinessController extends Controller
 {
     public function __construct(
         private readonly BusinessContext $businessContext,
+        private readonly SecurityAuditLogger $securityAudit,
     ) {}
 
     public function __invoke(SwitchBusinessRequest $request): RedirectResponse
@@ -31,17 +33,25 @@ class SwitchBusinessController extends Controller
         $targetBusinessId = (int) $request->validated('business_id');
 
         try {
-            $this->businessContext->activate($user, $targetBusinessId, $request);
+            $business = $this->businessContext->activate($user, $targetBusinessId, $request);
         } catch (AccessDeniedHttpException) {
             // Preserve any previously valid active business already in the session.
             if ($previousBusinessId !== null && $previousBusinessId !== '') {
                 $request->session()->put(BusinessContext::SESSION_KEY, $previousBusinessId);
             }
 
+            $this->securityAudit->record('business.switch_denied', $user, metadata: [
+                'target_business_id' => $targetBusinessId,
+            ], request: $request);
+
             throw ValidationException::withMessages([
                 'business_id' => 'Unable to switch business.',
             ]);
         }
+
+        $this->securityAudit->record('business.switched', $user, $business, [
+            'previous_business_id' => $previousBusinessId,
+        ], $request);
 
         return redirect()->route('dashboard');
     }

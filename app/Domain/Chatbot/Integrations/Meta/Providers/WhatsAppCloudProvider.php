@@ -3,22 +3,26 @@
 namespace App\Domain\Chatbot\Integrations\Meta\Providers;
 
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Chatbot\Enums\ConnectionVerificationStatus;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Integrations\Contracts\MessagingPlatformProvider;
 use App\Domain\Chatbot\Integrations\Meta\MetaGraphClient;
+use App\Domain\Chatbot\Integrations\Meta\Support\MetaFacebookLogin;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Models\User;
 use InvalidArgumentException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Official WhatsApp Business Platform (Cloud API) connection provider.
  *
  * Uses Facebook Login for Business / OAuth code exchange, then discovers
- * WABA + phone number assets via Graph API. Does not invent connected status
- * when credentials or assets are missing.
+ * WABA + phone number assets via Graph API. Embedded Signup SDK is not
+ * implemented — document Meta Embedded Signup as an external prerequisite when needed.
+ * Does not invent connected status when credentials or assets are missing.
  */
 class WhatsAppCloudProvider implements MessagingPlatformProvider
 {
@@ -39,9 +43,8 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
 
     public function isConfigured(): bool
     {
-        return filled(config('meta.app_id'))
-            && filled(config('meta.app_secret'))
-            && filled($this->redirectUri());
+        return MetaFacebookLogin::credentialsConfigured()
+            && MetaFacebookLogin::oauthLiveEnabled();
     }
 
     public function prerequisites(): array
@@ -52,7 +55,8 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             'Generate a System User or temporary access token that can message with that phone number. Paste it into Sellora — never share Meta App Secret with tenants.',
             'Platform operators configure META_APP_SECRET and META_WEBHOOK_VERIFY_TOKEN server-side for webhook signature verification (not entered by tenants).',
             'Subscribe the Sellora webhook callback URL in the Meta App Dashboard so inbound messages reach this business.',
-            'Optional: when META_APP_ID / META_APP_SECRET / META_OAUTH_REDIRECT_URI are set, OAuth authorization is also available. Manual connection does not require Embedded Signup.',
+            'Optional OAuth: META_APP_ID / META_APP_SECRET / META_OAUTH_REDIRECT_URI plus META_OAUTH_LIVE_ENABLED=true. Manual connection does not require OAuth or Embedded Signup.',
+            'WhatsApp Embedded Signup (FB.login extras.setup) is not implemented in Sellora. Use manual IDs/token or Facebook Login OAuth when live OAuth is enabled.',
         ];
     }
 
@@ -67,16 +71,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             throw new RuntimeException('WhatsApp Cloud API OAuth is not configured on this server.');
         }
 
-        $version = (string) config('meta.graph_version', 'v21.0');
-        $query = http_build_query([
-            'client_id' => config('meta.app_id'),
-            'redirect_uri' => $this->redirectUri(),
-            'state' => $state,
-            'response_type' => 'code',
-            'scope' => implode(',', $this->scopes()),
-        ], '', '&', PHP_QUERY_RFC3986);
-
-        return "https://www.facebook.com/{$version}/dialog/oauth?{$query}";
+        return MetaFacebookLogin::authorizationUrl($this->scopes(), $state);
     }
 
     public function completeOAuth(
@@ -93,7 +88,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
 
         $tokenPayload = $this->graph->exchangeAuthorizationCode(
             $authorizationCode,
-            $this->redirectUri()
+            MetaFacebookLogin::redirectUri()
         );
 
         $accessToken = (string) $tokenPayload['access_token'];
@@ -107,15 +102,23 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
 
         if ($asset === null) {
             throw new InvalidArgumentException(
-                'No WhatsApp Business phone number assets were available for this Meta authorization. Complete Embedded Signup / WABA setup in Meta, then retry.'
+                'No WhatsApp Business phone number assets were available for this Meta authorization. Complete WABA / phone setup in Meta, then retry. Embedded Signup is not implemented in Sellora.'
             );
         }
+
+        // Refuse replacing a different active phone — preserve the working connection.
+        $this->connections->assertNoConflictingActiveAccount(
+            $business,
+            $this->platform(),
+            $asset['phone_number_id']
+        );
 
         $credentials = [
             'access_token' => $accessToken,
             'token_type' => $tokenPayload['token_type'] ?? 'bearer',
             'waba_id' => $asset['waba_id'],
             'phone_number_id' => $asset['phone_number_id'],
+            'connection_method' => 'oauth',
             'scopes' => $this->scopes(),
         ];
 
@@ -123,7 +126,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
         try {
             $this->graph->post($asset['waba_id'].'/subscribed_apps', $accessToken);
             $webhookSubscribed = true;
-        } catch (RuntimeException) {
+        } catch (Throwable) {
             // Connection can still be saved; webhook subscription may be completed later in Meta UI.
             $webhookSubscribed = false;
         }
@@ -137,25 +140,19 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             'token_expires_at' => $expiresIn ? now()->addSeconds($expiresIn) : null,
             'webhook_subscribed' => $webhookSubscribed,
             'last_checked_at' => now(),
+            'last_verified_at' => now(),
+            'verification_status' => ConnectionVerificationStatus::AssetsValidated->value,
+            'last_error_category' => null,
             'outbound_enabled' => true,
+            'granted_scopes' => $this->scopes(),
             'provider_metadata' => [
+                'connection_method' => 'oauth',
                 'waba_id' => $asset['waba_id'],
                 'waba_name' => $asset['waba_name'],
                 'phone_number' => $asset['phone_number'],
                 'graph_version' => config('meta.graph_version'),
             ],
         ]);
-    }
-
-    private function redirectUri(): string
-    {
-        $configured = config('meta.oauth_redirect_uri');
-
-        if (filled($configured)) {
-            return (string) $configured;
-        }
-
-        return route('integrations.meta.oauth.callback', [], absolute: true);
     }
 
     /**

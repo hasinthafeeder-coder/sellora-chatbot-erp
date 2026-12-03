@@ -38,6 +38,14 @@ class GeminiProvider implements AIProviderInterface
     }
 
     /**
+     * Gemini Interactions API can accept inline image parts when vision is enabled.
+     */
+    public function supportsVision(): bool
+    {
+        return (bool) config('ai.vision_enabled', true);
+    }
+
+    /**
      * @param  array<string, mixed>  $options
      */
     public function generate(string $systemPrompt, string $userMessage, array $options = []): string
@@ -207,11 +215,41 @@ class GeminiProvider implements AIProviderInterface
             }
         }
 
+        $content = [
+            ['type' => 'text', 'text' => $userMessage],
+        ];
+
+        $attachments = $options['attachments'] ?? [];
+        if (is_array($attachments) && $this->supportsVision()) {
+            foreach ($attachments as $attachment) {
+                if (! is_array($attachment)) {
+                    continue;
+                }
+
+                $type = (string) ($attachment['type'] ?? '');
+                $mime = strtolower((string) ($attachment['mime_type'] ?? ''));
+                $base64 = (string) ($attachment['base64'] ?? '');
+
+                if ($type !== 'image' || $base64 === '' || $mime === '') {
+                    continue;
+                }
+
+                if (! in_array($mime, (array) config('sellora.media.inbound_image_mimes', []), true)) {
+                    continue;
+                }
+
+                // Gemini Interactions inline image part (no remote URL fetching).
+                $content[] = [
+                    'type' => 'image',
+                    'mime_type' => $mime,
+                    'data' => $base64,
+                ];
+            }
+        }
+
         $input[] = [
             'type' => 'user_input',
-            'content' => [
-                ['type' => 'text', 'text' => $userMessage],
-            ],
+            'content' => $content,
         ];
 
         return $input;

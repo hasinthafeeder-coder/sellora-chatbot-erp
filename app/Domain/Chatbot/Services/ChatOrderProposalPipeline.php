@@ -16,6 +16,7 @@ use App\Domain\Orders\Exceptions\OrderException;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Services\OrderExtractionService;
 use App\Domain\Orders\Services\OrderProposalValidator;
+use App\Domain\Orders\Services\OrderSummaryBuilder;
 use App\Domain\Products\Models\ProductVariant;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -50,6 +51,7 @@ class ChatOrderProposalPipeline
         private readonly OrderExtractionService $extraction,
         private readonly OrderProposalValidator $validator,
         private readonly CreateProposedOrderAction $createProposed,
+        private readonly OrderSummaryBuilder $summaries,
     ) {}
 
     /**
@@ -103,19 +105,28 @@ class ChatOrderProposalPipeline
             }
 
             $existing = $this->findOpenProposedForConversation($business, $conversation);
-            $replaceExisting = $this->truthy($payload['replace_existing_proposal'] ?? false);
+            $replaceRequested = $this->truthy($payload['replace_existing_proposal'] ?? false);
 
-            if ($existing !== null && ! $replaceExisting) {
+            // An open `proposed` order is always reused. True replacement would
+            // require an approved supersede/close transition; inventing one is
+            // blocked (no migration / no new status). The extraction flag is
+            // accepted for compatibility but does not create a second proposal.
+            if ($existing !== null) {
                 $this->mergeAssistantMetadata($assistantMessage, [
                     'order_proposal' => [
                         'attempted' => true,
                         'ready' => true,
                         'persisted' => false,
                         'skipped_existing_proposal' => true,
+                        'replace_existing_proposal_requested' => $replaceRequested,
+                        'replace_existing_proposal_applied' => false,
                         'order_id' => (int) $existing->id,
                         'order_status' => $existing->status?->value ?? 'proposed',
                     ],
                 ]);
+
+                // Phase 4B reuse stays non-destructive; any change request is a staff matter.
+                $this->appendPersistedSummary($assistantMessage, $existing, changeRequested: $replaceRequested);
 
                 return $existing;
             }
@@ -157,6 +168,8 @@ class ChatOrderProposalPipeline
                 ],
             ]);
 
+            $this->appendPersistedSummary($assistantMessage, $order);
+
             return $order;
         } catch (OrderException $e) {
             $this->mergeAssistantMetadata($assistantMessage, [
@@ -186,6 +199,51 @@ class ChatOrderProposalPipeline
             ]);
 
             return null;
+        }
+    }
+
+    /**
+     * REQ-DELIV-Q: append a deterministic summary built from the PERSISTED order
+     * snapshots (never the live catalog, never a Gemini call) to the customer-visible
+     * reply, once per assistant message. Failures are soft and never touch the
+     * already-recorded proposal metadata.
+     */
+    private function appendPersistedSummary(Message $assistantMessage, Order $order, bool $changeRequested = false): void
+    {
+        try {
+            $assistantMessage->refresh();
+
+            if ((bool) data_get($assistantMessage->metadata, 'order_proposal.summary_appended')) {
+                return;
+            }
+
+            $structured = $this->summaries->build($order->fresh(['items', 'business']) ?? $order);
+            $text = $this->summaries->renderSummary($structured);
+
+            if ($changeRequested) {
+                $text .= "\nRequests to change an existing order are reviewed by our team; the order above stays as recorded until then.";
+            }
+
+            $existingContent = rtrim((string) $assistantMessage->content);
+            $metadata = $assistantMessage->metadata ?? [];
+
+            // Metadata keeps a masked copy only: full account numbers never leave the reply text.
+            $metadata['order_proposal'] = array_merge($metadata['order_proposal'] ?? [], [
+                'summary_appended' => true,
+                'summary' => $this->summaries->build($order->fresh(['items', 'business']) ?? $order, maskBank: true),
+            ]);
+
+            $assistantMessage->update([
+                'content' => $existingContent === '' ? $text : $existingContent."\n\n".$text,
+                'metadata' => $metadata,
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('chat.order_proposal.summary_failed', [
+                'business_id' => (int) $order->business_id,
+                'order_id' => (int) $order->id,
+                'assistant_message_id' => (int) $assistantMessage->id,
+                'error_class' => class_basename($e),
+            ]);
         }
     }
 
@@ -374,12 +432,14 @@ class ChatOrderProposalPipeline
             $variantId = $item['product_variant_id'] ?? null;
             if ($variantId !== null && $variantId !== '') {
                 $resolvedItems[] = $item;
+
                 continue;
             }
 
             $sku = isset($item['sku']) ? trim((string) $item['sku']) : '';
             if ($sku === '') {
                 $resolvedItems[] = $item;
+
                 continue;
             }
 

@@ -2,6 +2,7 @@
 
 namespace Tests\Support;
 
+use App\Domain\AI\Contracts\AiGatewayInterface;
 use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\AI\Data\AiTokenUsage;
@@ -15,13 +16,13 @@ use Mockery\MockInterface;
 trait MocksAiProvider
 {
     /**
-     * @param  callable|string|AiProviderResponse|AiGatewayException  $result
      * @param  int|null  $times  null = any number (sales + Task 36 extraction may both call)
      */
     protected function mockAiProvider(callable|string|AiProviderResponse|AiGatewayException $result, ?int $times = null): MockInterface
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn((bool) config('ai.vision_enabled', false));
 
         $expectation = $provider->shouldReceive('complete');
         if ($times !== null) {
@@ -70,7 +71,7 @@ trait MocksAiProvider
             return $provider->complete(...$args)->text;
         });
 
-        $this->app->instance(AIProviderInterface::class, $provider);
+        $this->bindMockedAiProvider($provider);
 
         return $provider;
     }
@@ -101,6 +102,7 @@ trait MocksAiProvider
     ): MockInterface {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
 
         $sales = $salesReply instanceof AiProviderResponse
             ? $salesReply
@@ -130,8 +132,18 @@ trait MocksAiProvider
             return $provider->complete(...$args)->text;
         });
 
-        $this->app->instance(AIProviderInterface::class, $provider);
+        $this->bindMockedAiProvider($provider);
 
         return $provider;
+    }
+
+    /**
+     * AiGateway is a singleton that captures the provider at first resolve.
+     * Forget it whenever tests rebind the provider so remocks take effect.
+     */
+    private function bindMockedAiProvider(MockInterface $provider): void
+    {
+        $this->app->instance(AIProviderInterface::class, $provider);
+        $this->app->forgetInstance(AiGatewayInterface::class);
     }
 }

@@ -15,7 +15,18 @@ class Product extends Model
         'sku',
         'name',
         'description',
+        'image_path',
+        'image_mime',
         'is_active',
+    ];
+
+    /**
+     * Never expose storage paths in JSON / API dumps.
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'image_path',
     ];
 
     protected function casts(): array

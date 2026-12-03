@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Chatbot;
 
+use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\Billing\Enums\BillingPeriodKind;
 use App\Domain\Billing\Enums\BillingUnit;
@@ -19,12 +20,10 @@ use App\Domain\Chatbot\Services\FaqLearningService;
 use App\Domain\Chatbot\Services\FaqMatchingService;
 use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\HandoverReason;
-use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
 use App\Domain\Conversations\Services\ConversationManager;
 use App\Domain\Conversations\Services\HumanHandoverService;
-use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
@@ -33,8 +32,8 @@ use Tests\TestCase;
 
 class FaqLearningSystemTest extends TestCase
 {
-    use RefreshDatabase;
     use MocksAiProvider;
+    use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
 
@@ -148,6 +147,7 @@ class FaqLearningSystemTest extends TestCase
 
         $provider2 = Mockery::mock(AIProviderInterface::class);
         $provider2->shouldReceive('name')->andReturn('gemini');
+        $provider2->shouldReceive('supportsVision')->andReturn(false);
         $provider2->shouldReceive('complete')->never();
         $provider2->shouldReceive('generate')->never();
         $this->app->instance(AIProviderInterface::class, $provider2);
@@ -256,6 +256,7 @@ class FaqLearningSystemTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')->never();
         $provider->shouldReceive('generate')->never();
         $this->app->instance(AIProviderInterface::class, $provider);
@@ -387,6 +388,7 @@ class FaqLearningSystemTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')->never();
         $provider->shouldReceive('generate')->never();
         $this->app->instance(AIProviderInterface::class, $provider);

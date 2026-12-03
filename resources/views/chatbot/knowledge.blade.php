@@ -5,6 +5,13 @@
         default => 'unknown',
     });
     $faqRows = old('faqs', $faqs);
+    $gateStatus = $gate['status'] ?? 'incomplete';
+    $gateTone = match ($gateStatus) {
+        'approved' => 'success',
+        'awaiting_approval' => 'warning',
+        'stale' => 'warning',
+        default => 'danger',
+    };
 @endphp
 
 <x-layout.app title="Business knowledge">
@@ -25,16 +32,75 @@
             </x-slot:primaryAction>
         </x-layout.page-header>
 
-        <form method="post" action="{{ route('chatbot.knowledge.update') }}" class="space-y-6">
-            @csrf
-            @method('PUT')
-
+        <div class="space-y-6">
             @if (session('success'))
                 <x-feedback.alert tone="success">{{ session('success') }}</x-feedback.alert>
             @endif
             @if ($errors->has('knowledge'))
                 <x-feedback.alert tone="danger">{{ $errors->first('knowledge') }}</x-feedback.alert>
             @endif
+
+            <x-ui.card>
+                <x-forms.form-section
+                    title="Activation readiness"
+                    description="Complete the checklist and obtain approval before chatbot activation."
+                >
+                    <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+                        <x-ui.badge :tone="$gateTone" class="w-fit">{{ $gate['status_label'] ?? 'Incomplete' }}</x-ui.badge>
+                        @if (! empty($gate['blocked_reason']))
+                            <p class="text-helper">{{ $gate['blocked_reason'] }}</p>
+                        @elseif (($gate['status'] ?? null) === 'approved')
+                            <p class="text-helper">Approved knowledge matches current business content.</p>
+                        @endif
+                    </div>
+
+                    @if (! empty($gate['stale_reasons']))
+                        <div class="mt-4 space-y-2 rounded-lg border border-warning-border bg-warning-bg/40 px-3 py-2.5">
+                            <p class="text-label text-warning">Stale since approval</p>
+                            <ul class="list-disc space-y-1 pl-5 text-sm text-foreground">
+                                @foreach ($gate['stale_reasons'] as $reason)
+                                    <li>{{ $reason['label'] }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
+
+                    <details class="group mt-4 border-t border-border pt-3">
+                        <summary class="text-label flex cursor-pointer list-none items-center gap-1 rounded-md py-1 text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 [&::-webkit-details-marker]:hidden">
+                            <x-ui.icon name="chevron-right" class="h-4 w-4 transition-transform group-open:rotate-90" />
+                            Readiness checklist
+                        </summary>
+                        <ul class="mt-3 space-y-3">
+                            @foreach (($gate['checklist'] ?? []) as $item)
+                                <li class="flex items-start gap-3">
+                                    <x-ui.badge :tone="$item['done'] ? 'success' : 'warning'">
+                                        {{ $item['done'] ? 'Done' : 'Missing' }}
+                                    </x-ui.badge>
+                                    <p class="font-medium text-foreground">{{ $item['label'] }}</p>
+                                </li>
+                            @endforeach
+                        </ul>
+                    </details>
+
+                    @if (! empty($gate['can_approve']))
+                        <div class="mt-4 border-t border-border pt-4">
+                            <form method="post" action="{{ route('chatbot.knowledge.approve') }}">
+                                @csrf
+                                <x-ui.button type="submit">
+                                    Approve knowledge for activation
+                                </x-ui.button>
+                            </form>
+                            <p class="text-helper mt-2">
+                                Records the current knowledge and catalog fingerprint. Material edits require re-approval.
+                            </p>
+                        </div>
+                    @endif
+                </x-forms.form-section>
+            </x-ui.card>
+
+            <form method="post" action="{{ route('chatbot.knowledge.update') }}" class="space-y-6">
+            @csrf
+            @method('PUT')
 
             <x-ui.card>
                 <x-forms.form-section
@@ -116,6 +182,75 @@
 
             <x-ui.card>
                 <x-forms.form-section
+                    title="Bank transfer details"
+                    description="Shown to customers who choose bank transfer. Enter display details only — never passwords, API keys or other secrets. Payment is not marked as received until your staff review the evidence."
+                >
+                    <div class="grid gap-4 sm:grid-cols-2">
+                        <x-forms.form-field label="Bank name" htmlFor="bank_name" :error="$errors->first('bank_name')">
+                            <x-forms.input
+                                id="bank_name"
+                                name="bank_name"
+                                maxlength="{{ \App\Domain\Chatbot\Services\BusinessKnowledgeService::MAX_BANK_NAME }}"
+                                value="{{ old('bank_name', $knowledge?->bank_name) }}"
+                                :invalid="$errors->has('bank_name')"
+                            />
+                        </x-forms.form-field>
+
+                        <x-forms.form-field label="Branch" htmlFor="branch" :error="$errors->first('branch')">
+                            <x-forms.input
+                                id="branch"
+                                name="branch"
+                                maxlength="{{ \App\Domain\Chatbot\Services\BusinessKnowledgeService::MAX_BANK_BRANCH }}"
+                                value="{{ old('branch', $knowledge?->branch) }}"
+                                :invalid="$errors->has('branch')"
+                            />
+                        </x-forms.form-field>
+
+                        <x-forms.form-field label="Account name" htmlFor="account_name" :error="$errors->first('account_name')">
+                            <x-forms.input
+                                id="account_name"
+                                name="account_name"
+                                maxlength="{{ \App\Domain\Chatbot\Services\BusinessKnowledgeService::MAX_ACCOUNT_NAME }}"
+                                value="{{ old('account_name', $knowledge?->account_name) }}"
+                                :invalid="$errors->has('account_name')"
+                            />
+                        </x-forms.form-field>
+
+                        <x-forms.form-field
+                            label="Account number"
+                            htmlFor="account_number"
+                            helper-text="Letters, digits, spaces, hyphens, slashes and dots only."
+                            :error="$errors->first('account_number')"
+                        >
+                            <x-forms.input
+                                id="account_number"
+                                name="account_number"
+                                autocomplete="off"
+                                maxlength="{{ \App\Domain\Chatbot\Services\BusinessKnowledgeService::MAX_ACCOUNT_NUMBER }}"
+                                value="{{ old('account_number', $knowledge?->account_number) }}"
+                                :invalid="$errors->has('account_number')"
+                            />
+                        </x-forms.form-field>
+                    </div>
+
+                    <x-forms.form-field
+                        label="Bank transfer instructions"
+                        htmlFor="bank_transfer_instructions"
+                        helper-text="For example the payment reference to use. Leave blank if not configured."
+                        :error="$errors->first('bank_transfer_instructions')"
+                    >
+                        <x-forms.textarea
+                            id="bank_transfer_instructions"
+                            name="bank_transfer_instructions"
+                            rows="3"
+                            :invalid="$errors->has('bank_transfer_instructions')"
+                        >{{ old('bank_transfer_instructions', $knowledge?->bank_transfer_instructions) }}</x-forms.textarea>
+                    </x-forms.form-field>
+                </x-forms.form-section>
+            </x-ui.card>
+
+            <x-ui.card>
+                <x-forms.form-section
                     title="Policies and assistant guidance"
                     description="FAQ and instruction text are untrusted content. They are never executed as system commands."
                 >
@@ -128,7 +263,12 @@
                         >{{ old('return_exchange_policy', $knowledge?->return_exchange_policy) }}</x-forms.textarea>
                     </x-forms.form-field>
 
-                    <x-forms.form-field label="Additional assistant instructions" htmlFor="assistant_instructions" :error="$errors->first('assistant_instructions')">
+                    <x-forms.form-field
+                        label="Additional assistant instructions"
+                        htmlFor="assistant_instructions"
+                        helper-text="Required for activation. Include supported languages, how customers order or enquire, and when to escalate to a human."
+                        :error="$errors->first('assistant_instructions')"
+                    >
                         <x-forms.textarea
                             id="assistant_instructions"
                             name="assistant_instructions"
@@ -188,6 +328,7 @@
                 <x-ui.button variant="secondary" href="{{ route('chatbot.index') }}">Cancel</x-ui.button>
                 <x-ui.button type="submit">Save business knowledge</x-ui.button>
             </div>
-        </form>
+            </form>
+        </div>
     </x-layout.content-container>
 </x-layout.app>

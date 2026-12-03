@@ -4,20 +4,29 @@ namespace App\Http\Controllers\Integrations;
 
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Integrations\Meta\Providers\InstagramAccountSelectionRequiredException;
+use App\Domain\Chatbot\Integrations\Meta\Providers\InstagramMessagingProvider;
+use App\Domain\Chatbot\Integrations\Meta\Providers\MessengerPageSelectionRequiredException;
+use App\Domain\Chatbot\Integrations\Meta\Providers\MessengerProvider;
+use App\Domain\Chatbot\Integrations\Services\OAuthStateService;
+use App\Domain\Chatbot\Integrations\Services\PlatformOAuthPendingSelectionService;
 use App\Domain\Chatbot\Integrations\Services\PlatformOAuthService;
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Chatbot\Models\PlatformOAuthPendingSelection;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\View\View;
 use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
 /**
- * Tenant-authenticated Meta OAuth start + callback.
+ * Tenant-authenticated Meta OAuth start + callback + Page/IG asset selection.
  *
  * Business ownership comes from BusinessContext + OAuth state — never from query params.
+ * Never logs authorization codes, tokens, or app secrets.
  */
 class MetaOAuthController extends Controller
 {
@@ -26,6 +35,10 @@ class MetaOAuthController extends Controller
     public function __construct(
         private readonly BusinessContext $businessContext,
         private readonly PlatformOAuthService $oauth,
+        private readonly OAuthStateService $oauthStates,
+        private readonly PlatformOAuthPendingSelectionService $pendingSelections,
+        private readonly MessengerProvider $messenger,
+        private readonly InstagramMessagingProvider $instagram,
     ) {}
 
     public function start(Request $request, string $platform): RedirectResponse
@@ -49,17 +62,31 @@ class MetaOAuthController extends Controller
                 ->withErrors(['oauth' => $e->getMessage()]);
         }
 
-        return redirect()->away($started['authorization_url']);
+        return redirect()
+            ->away($started['authorization_url'])
+            ->with('oauth_connecting_platform', $identifier->value);
     }
 
     public function callback(Request $request): RedirectResponse
     {
         $this->authorize('connect', PlatformConnection::class);
 
-        $fallbackPlatform = PlatformIdentifier::WhatsappBusiness->value;
+        $fallbackPlatform = $this->resolveCallbackFallbackPlatform($request);
 
         try {
             $connection = $this->oauth->completeFromCallback($request->query());
+        } catch (MessengerPageSelectionRequiredException $e) {
+            return redirect()
+                ->route('integrations.meta.oauth.select', [
+                    'platform' => PlatformIdentifier::FacebookMessenger->value,
+                    'selection' => $e->pending->selection_token,
+                ]);
+        } catch (InstagramAccountSelectionRequiredException $e) {
+            return redirect()
+                ->route('integrations.meta.oauth.select', [
+                    'platform' => PlatformIdentifier::Instagram->value,
+                    'selection' => $e->pending->selection_token,
+                ]);
         } catch (InvalidArgumentException|RuntimeException $e) {
             return redirect()
                 ->route('chatbot.platforms.setup', $fallbackPlatform)
@@ -74,6 +101,102 @@ class MetaOAuthController extends Controller
 
         return redirect()
             ->route('chatbot.platforms.setup', $connection->platform->value)
-            ->with('success', $connection->platform->label().' connection saved for this business.');
+            ->with('success', $connection->platform->label().' connection saved for this business. Webhook subscription may still be required.');
+    }
+
+    private function resolveCallbackFallbackPlatform(Request $request): string
+    {
+        $state = $request->query('state');
+        if (! is_string($state) || $state === '') {
+            return PlatformIdentifier::WhatsappBusiness->value;
+        }
+
+        try {
+            return $this->oauthStates->platformFor($state)->value;
+        } catch (Throwable) {
+            return PlatformIdentifier::WhatsappBusiness->value;
+        }
+    }
+
+    public function selectForm(Request $request, string $platform, string $selection): View|RedirectResponse
+    {
+        $this->authorize('connect', PlatformConnection::class);
+
+        $business = $this->businessContext->business();
+        abort_unless($business !== null, 403);
+
+        $identifier = PlatformIdentifier::tryFrom($platform);
+        abort_unless(in_array($identifier, [PlatformIdentifier::FacebookMessenger, PlatformIdentifier::Instagram], true), 404);
+
+        $user = $request->user();
+        abort_unless($user !== null, 403);
+
+        $pending = PlatformOAuthPendingSelection::query()
+            ->where('selection_token', $selection)
+            ->first();
+
+        if (
+            $pending === null
+            || ! $pending->isUsable()
+            || (int) $pending->business_id !== (int) $business->id
+            || (int) $pending->user_id !== (int) $user->id
+            || $pending->platform !== $identifier
+        ) {
+            return redirect()
+                ->route('chatbot.platforms.setup', $identifier->value)
+                ->withErrors(['oauth' => 'Asset selection session is invalid or expired. Restart authorization.']);
+        }
+
+        return view('chatbot.oauth-select', [
+            'business' => $business,
+            'platform' => $identifier,
+            'selection_token' => $pending->selection_token,
+            'pages' => $this->pendingSelections->publicPages($pending),
+        ]);
+    }
+
+    public function selectSubmit(Request $request, string $platform): RedirectResponse
+    {
+        $this->authorize('connect', PlatformConnection::class);
+
+        $business = $this->businessContext->business();
+        abort_unless($business !== null, 403);
+
+        $identifier = PlatformIdentifier::tryFrom($platform);
+        abort_unless(in_array($identifier, [PlatformIdentifier::FacebookMessenger, PlatformIdentifier::Instagram], true), 404);
+
+        $user = $request->user();
+        abort_unless($user !== null, 403);
+
+        $validated = $request->validate([
+            'selection_token' => ['required', 'uuid'],
+            'page_id' => ['required', 'string', 'max:64'],
+        ]);
+
+        try {
+            $connection = match ($identifier) {
+                PlatformIdentifier::FacebookMessenger => $this->messenger->completePageSelection(
+                    $business,
+                    $user,
+                    $validated['selection_token'],
+                    $validated['page_id'],
+                ),
+                PlatformIdentifier::Instagram => $this->instagram->completeAccountSelection(
+                    $business,
+                    $user,
+                    $validated['selection_token'],
+                    $validated['page_id'],
+                ),
+                default => throw new InvalidArgumentException('Unsupported platform.'),
+            };
+        } catch (InvalidArgumentException|RuntimeException $e) {
+            return redirect()
+                ->route('chatbot.platforms.setup', $identifier->value)
+                ->withErrors(['oauth' => $e->getMessage()]);
+        }
+
+        return redirect()
+            ->route('chatbot.platforms.setup', $connection->platform->value)
+            ->with('success', $connection->platform->label().' account linked. Configure Meta webhooks separately before claiming live messaging.');
     }
 }

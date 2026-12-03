@@ -177,6 +177,23 @@
                                 :invalid="$errors->has('payment_method')"
                             />
                         </x-forms.form-field>
+
+                        <x-forms.form-field
+                            label="Delivery fee ({{ $currency }})"
+                            htmlFor="delivery_fee_amount"
+                            :error="$errors->first('delivery_fee_amount')"
+                            helper-text="Optional. Leave blank to use the business knowledge fee when configured, or leave undetermined (never invented)."
+                        >
+                            <x-forms.input
+                                id="delivery_fee_amount"
+                                name="delivery_fee_amount"
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value="{{ old('delivery_fee_amount') }}"
+                                :invalid="$errors->has('delivery_fee_amount')"
+                            />
+                        </x-forms.form-field>
                     </x-forms.form-section>
                 </x-ui.card>
 

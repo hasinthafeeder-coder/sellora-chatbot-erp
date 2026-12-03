@@ -4,8 +4,11 @@ Sellora uses Laravel session authentication with **two dedicated login surfaces*
 
 | Surface | URL | Purpose |
 | --- | --- | --- |
+| Tenant signup | `/register` | Self-serve account creation (never grants platform admin) |
 | Tenant Owner | `/sign-in` | Business workspace access via verified membership |
 | System Admin (Super Admin) | `/admin/sign-in` | Platform administration (`users.is_platform_admin`) |
+
+Auth POSTs are additionally IP-throttled (`throttle:auth`). Credential lockout remains email|ip in `LoginRequest`.
 
 Guests cannot access the business workspace. Business-scoped pages also require an **active business membership** resolved server-side via `BusinessContext`. Client-supplied business IDs are never authorization.
 

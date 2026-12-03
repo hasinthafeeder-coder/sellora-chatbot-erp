@@ -10,8 +10,12 @@ use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Chatbot\Services\BusinessKnowledgeGateService;
+use App\Domain\Chatbot\Services\BusinessKnowledgeService;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Domain\Conversations\Models\Conversation;
+use App\Domain\Products\Models\Product;
+use App\Domain\Products\Models\ProductVariant;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -114,6 +118,7 @@ class ChatbotControlCenterTest extends TestCase
     public function test_member_can_activate_and_pause_chatbot_status(): void
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $this->prepareApprovedKnowledge($user, $business);
 
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
@@ -136,6 +141,19 @@ class ChatbotControlCenterTest extends TestCase
             ->assertRedirect(route('chatbot.index'));
 
         $this->assertSame(ChatbotStatus::Paused, $setting->fresh()->status);
+    }
+
+    public function test_control_center_shows_knowledge_gate_before_activation(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+
+        $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->get(route('chatbot.index'))
+            ->assertOk()
+            ->assertSee('Business knowledge gate', false)
+            ->assertSee('Incomplete', false)
+            ->assertSee('Business knowledge complete and approved', false);
     }
 
     public function test_unconnected_platforms_are_never_shown_as_successfully_connected(): void
@@ -193,7 +211,8 @@ class ChatbotControlCenterTest extends TestCase
             ->get(route('chatbot.index'))
             ->assertOk()
             ->assertSee('Live IG', false)
-            ->assertSee('Connected — messaging not enabled', false)
+            // Adapters exist; without inbound/outbound evidence this stays awaiting activity — not fake Operational.
+            ->assertSee('Connected — awaiting activity', false)
             ->assertDontSee('live-secret-token', false);
     }
 
@@ -312,7 +331,9 @@ class ChatbotControlCenterTest extends TestCase
 
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
-            ->post(route('chatbot.connections.disconnect', $connection))
+            ->post(route('chatbot.connections.disconnect', $connection), [
+                'confirm_disconnect' => '1',
+            ])
             ->assertRedirect(route('chatbot.platforms.setup', 'whatsapp_business'));
 
         $connection->refresh();
@@ -367,7 +388,7 @@ class ChatbotControlCenterTest extends TestCase
             ->withSession($this->businessSession($business))
             ->get(route('chatbot.platforms.setup', 'facebook_messenger'))
             ->assertOk()
-            ->assertSee('Setup not configured', false);
+            ->assertSee('Setup required', false);
 
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
@@ -464,5 +485,39 @@ class ChatbotControlCenterTest extends TestCase
     private function businessSession(Business $business): array
     {
         return [BusinessContext::SESSION_KEY => $business->id];
+    }
+
+    private function prepareApprovedKnowledge(User $user, Business $business): void
+    {
+        app(BusinessKnowledgeService::class)->upsert($business, [
+            'description' => 'We sell linen fashion across Colombo.',
+            'opening_hours' => 'Mon-Sat 10:00-18:00',
+            'delivery_areas' => 'Colombo and suburbs',
+            'delivery_fees_rules' => 'Flat fee inside Colombo',
+            'delivery_fee_amount' => '350.00',
+            'cod_available' => '1',
+            'return_exchange_policy' => '7-day exchange for unused items',
+            'assistant_instructions' => 'Reply in English or Sinhala. Collect name and phone for orders. Escalate disputes to a human.',
+        ]);
+
+        $product = Product::query()->create([
+            'business_id' => $business->id,
+            'sku' => 'CC-SKU-1',
+            'name' => 'Control Center Product',
+            'description' => 'Priced active product',
+            'is_active' => true,
+        ]);
+
+        ProductVariant::query()->create([
+            'product_id' => $product->id,
+            'sku' => 'CC-SKU-1-V1',
+            'name' => 'Default',
+            'attributes' => ['colour' => 'blue', 'size' => 'M'],
+            'price' => '1500.00',
+            'cost_price' => '50.00',
+            'is_available' => true,
+        ]);
+
+        app(BusinessKnowledgeGateService::class)->approve($business, $user);
     }
 }

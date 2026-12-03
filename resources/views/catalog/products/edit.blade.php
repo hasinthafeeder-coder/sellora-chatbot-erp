@@ -48,6 +48,64 @@
             @endif
         </x-layout.page-header>
 
+        @if (session('success'))
+            <x-feedback.alert tone="success" class="mb-4">{{ session('success') }}</x-feedback.alert>
+        @endif
+
+        @php
+            $imageMaxMb = round(((int) config('sellora.media.product_image_max_bytes', 5242880)) / 1048576, 1);
+            $hasImage = filled($product->image_path);
+        @endphp
+
+        <x-ui.card class="mb-8">
+            <x-forms.form-section
+                title="Product image"
+                description="JPG, PNG or WebP, up to {{ $imageMaxMb }} MB. Images are private to this business and only shown to signed-in members."
+            >
+                @if ($hasImage)
+                    <img
+                        src="{{ route('products.image', $product) }}?v={{ $product->updated_at?->timestamp }}"
+                        alt="Image of {{ $product->name }}"
+                        class="h-48 w-48 rounded-xl border border-border bg-secondary-50 object-cover"
+                    >
+                @else
+                    <x-feedback.empty-state
+                        title="No image yet"
+                        description="Upload a product photo to show it in the catalog."
+                    />
+                @endif
+
+                <form method="post" action="{{ route('products.image.store', $product) }}" enctype="multipart/form-data" class="space-y-3">
+                    @csrf
+                    <x-forms.form-field
+                        :label="$hasImage ? 'Replace image' : 'Upload image'"
+                        htmlFor="product-image"
+                        :error="$errors->first('image')"
+                    >
+                        <input
+                            type="file"
+                            name="image"
+                            id="product-image"
+                            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                            required
+                            class="block w-full text-sm text-foreground"
+                        >
+                    </x-forms.form-field>
+                    <x-ui.button type="submit" variant="secondary">
+                        {{ $hasImage ? 'Replace image' : 'Upload image' }}
+                    </x-ui.button>
+                </form>
+
+                @if ($hasImage)
+                    <form method="post" action="{{ route('products.image.destroy', $product) }}">
+                        @csrf
+                        @method('DELETE')
+                        <x-ui.button type="submit" variant="danger">Remove image</x-ui.button>
+                    </form>
+                @endif
+            </x-forms.form-section>
+        </x-ui.card>
+
         <form method="post" action="{{ route('products.update', $product) }}" class="space-y-8">
             @csrf
             @method('PUT')
@@ -182,6 +240,25 @@
 
                             <div class="grid gap-4 sm:grid-cols-2">
                                 <x-forms.form-field
+                                    label="Minimum selling price ({{ $currency }})"
+                                    :htmlFor="'variant_min_price_'.$index"
+                                    :error="$errors->first('variants.'.$index.'.minimum_selling_price')"
+                                    helper-text="Lowest price the chatbot may negotiate to. Leave blank for no negotiation (selling price is the floor)."
+                                >
+                                    <x-forms.input
+                                        :id="'variant_min_price_'.$index"
+                                        name="variants[{{ $index }}][minimum_selling_price]"
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value="{{ old('variants.'.$index.'.minimum_selling_price', $variant->minimum_selling_price) }}"
+                                        :invalid="$errors->has('variants.'.$index.'.minimum_selling_price')"
+                                    />
+                                </x-forms.form-field>
+                            </div>
+
+                            <div class="grid gap-4 sm:grid-cols-2">
+                                <x-forms.form-field
                                     label="Current stock (read-only)"
                                     :htmlFor="'variant_stock_'.$index"
                                     helper-text="Change stock via Inventory movements — catalog forms cannot mutate stock."
@@ -221,5 +298,63 @@
                 <x-ui.button type="submit">Save changes</x-ui.button>
             </div>
         </form>
+
+        @if ($product->variants->isNotEmpty())
+            <x-ui.card class="mt-8">
+                <x-forms.form-section
+                    title="Variant images"
+                    description="Optional. A variant image is preferred over the product image where a specific variant is shown."
+                >
+                    @foreach ($product->variants as $variant)
+                        @php
+                            $variantHasImage = filled($variant->image_path);
+                            $variantErrorKey = 'variant_image_'.$variant->id;
+                        @endphp
+                        <div class="space-y-3 rounded-xl border border-border bg-secondary-50/30 p-5">
+                            <p class="text-sm font-medium text-foreground">{{ $variant->name }}</p>
+
+                            @if ($variantHasImage)
+                                <img
+                                    src="{{ route('products.variants.image', [$product, $variant]) }}?v={{ $variant->updated_at?->timestamp }}"
+                                    alt="Image of {{ $product->name }} — {{ $variant->name }}"
+                                    class="h-32 w-32 rounded-xl border border-border bg-secondary-50 object-cover"
+                                >
+                            @else
+                                <p class="text-helper">No variant image.</p>
+                            @endif
+
+                            <form method="post" action="{{ route('products.variants.image.store', [$product, $variant]) }}" enctype="multipart/form-data" class="space-y-3">
+                                @csrf
+                                <x-forms.form-field
+                                    :label="$variantHasImage ? 'Replace variant image' : 'Upload variant image'"
+                                    :htmlFor="'variant-image-'.$variant->id"
+                                    :error="$errors->first($variantErrorKey)"
+                                >
+                                    <input
+                                        type="file"
+                                        name="image"
+                                        id="variant-image-{{ $variant->id }}"
+                                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                        required
+                                        class="block w-full text-sm text-foreground"
+                                    >
+                                </x-forms.form-field>
+                                <x-ui.button type="submit" variant="secondary" size="sm">
+                                    {{ $variantHasImage ? 'Replace' : 'Upload' }}
+                                </x-ui.button>
+                            </form>
+
+                            @if ($variantHasImage)
+                                <form method="post" action="{{ route('products.variants.image.destroy', [$product, $variant]) }}">
+                                    @csrf
+                                    @method('DELETE')
+                                    <x-ui.button type="submit" variant="danger" size="sm">Remove image</x-ui.button>
+                                </form>
+                            @endif
+                        </div>
+                    @endforeach
+                </x-forms.form-section>
+            </x-ui.card>
+        @endif
     </x-layout.content-container>
 </x-layout.app>

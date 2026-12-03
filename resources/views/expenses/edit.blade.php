@@ -34,53 +34,14 @@
 
             <x-ui.card>
                 <x-forms.form-section title="Expense details">
-                    <x-forms.form-field label="Description" htmlFor="description" required :error="$errors->first('description')">
-                        <x-forms.input
-                            id="description"
-                            name="description"
-                            value="{{ old('description', $expense->description) }}"
-                            required
-                            :invalid="$errors->has('description')"
-                        />
-                    </x-forms.form-field>
-
-                    <x-forms.form-field
-                        label="Amount ({{ $currency }})"
-                        htmlFor="amount"
-                        required
-                        :error="$errors->first('amount')"
-                    >
-                        <x-forms.input
-                            id="amount"
-                            name="amount"
-                            type="text"
-                            inputmode="decimal"
-                            value="{{ old('amount', $expense->amount) }}"
-                            required
-                            :invalid="$errors->has('amount')"
-                        />
-                    </x-forms.form-field>
-
-                    <x-forms.form-field label="Date" htmlFor="occurred_on" required :error="$errors->first('occurred_on')">
-                        <x-forms.input
-                            id="occurred_on"
-                            name="occurred_on"
-                            type="date"
-                            value="{{ old('occurred_on', $expense->occurred_on?->format('Y-m-d')) }}"
-                            required
-                            :invalid="$errors->has('occurred_on')"
-                        />
-                    </x-forms.form-field>
-
-                    <input type="hidden" name="is_active" value="0">
-                    <x-forms.checkbox
-                        id="is_active"
-                        name="is_active"
-                        value="1"
-                        label="Active"
-                        description="Inactive expenses remain available for historical reference."
-                        :checked="(string) old('is_active', $expense->is_active ? '1' : '0') === '1'"
-                    />
+                    @include('expenses.partials.form-fields', [
+                        'idPrefix' => '',
+                        'currency' => $currency,
+                        'description' => old('description', $expense->description),
+                        'amount' => old('amount', $expense->amount),
+                        'occurredOn' => old('occurred_on', $expense->occurred_on?->format('Y-m-d')),
+                        'isActive' => (string) old('is_active', $expense->is_active ? '1' : '0') === '1',
+                    ])
                 </x-forms.form-section>
             </x-ui.card>
 

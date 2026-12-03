@@ -64,7 +64,7 @@ LD-1: only an authorized authenticated business member may confirm. AI and custo
 
 1. **Chat persistence gate** — require explicit `customer_confirmed` + five customer detail fields before `proposed` create.
 2. **Order detail columns** — `postal_code`, `customer_phone_secondary` persisted on orders.
-3. **Duplicate confirmation** — reuse open `proposed` for conversation unless `replace_existing_proposal`.
+3. **Duplicate confirmation** — reuse open `proposed` for conversation. `replace_existing_proposal=true` is accepted for intent metadata but does not supersede/create a second open proposal until a business rule is approved (Phase 4B).
 4. **Messenger / Instagram text adapters** — Page Messaging inbound + Send API outbound when a connection exists (OAuth UI still stubbed).
 5. **Channel outbound router** — agent replies dispatch via WhatsApp or Page Messaging by channel.
 

@@ -53,6 +53,24 @@ final class Money
             ->toScale(self::SCALE, RoundingMode::HalfUp);
     }
 
+    /**
+     * `$left - $right`, which may be negative (e.g. over-payment checks).
+     */
+    public static function subtract(string $left, string $right): string
+    {
+        return (string) BigDecimal::of($left)
+            ->minus(BigDecimal::of($right))
+            ->toScale(self::SCALE, RoundingMode::HalfUp);
+    }
+
+    /**
+     * @return int -1, 0 or 1
+     */
+    public static function compare(string $left, string $right): int
+    {
+        return BigDecimal::of($left)->compareTo(BigDecimal::of($right));
+    }
+
     public static function zero(): string
     {
         return '0.00';

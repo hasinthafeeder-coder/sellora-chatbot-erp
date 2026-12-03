@@ -15,10 +15,20 @@ class ProductVariant extends Model
         'product_id',
         'sku',
         'name',
+        'image_path',
+        'image_mime',
         'attributes',
         'price',
+        'minimum_selling_price',
         'cost_price',
         'is_available',
+    ];
+
+    /**
+     * @var list<string>
+     */
+    protected $hidden = [
+        'image_path',
     ];
 
     protected function casts(): array
@@ -26,10 +36,23 @@ class ProductVariant extends Model
         return [
             'attributes' => 'array',
             'price' => 'decimal:2',
+            'minimum_selling_price' => 'decimal:2',
             'cost_price' => 'decimal:2',
             'stock_quantity' => 'integer',
             'is_available' => 'boolean',
         ];
+    }
+
+    /**
+     * Negotiation floor (REQ-NEG Q3): configured minimum, else catalog selling price.
+     */
+    public function effectiveMinimumSellingPrice(): string
+    {
+        if ($this->minimum_selling_price !== null && $this->minimum_selling_price !== '') {
+            return (string) $this->minimum_selling_price;
+        }
+
+        return (string) $this->price;
     }
 
     protected static function booted(): void

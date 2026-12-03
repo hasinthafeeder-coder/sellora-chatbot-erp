@@ -17,7 +17,10 @@ class OrderItem extends Model
         'variant_name',
         'sku',
         'quantity',
+        'fulfilled_quantity',
         'unit_price',
+        'is_negotiated',
+        'list_unit_price',
         'line_total',
     ];
 
@@ -25,9 +28,20 @@ class OrderItem extends Model
     {
         return [
             'quantity' => 'integer',
+            'fulfilled_quantity' => 'integer',
             'unit_price' => 'decimal:2',
+            'is_negotiated' => 'boolean',
+            'list_unit_price' => 'decimal:2',
             'line_total' => 'decimal:2',
         ];
+    }
+
+    /**
+     * Ordered minus cumulatively fulfilled (never negative).
+     */
+    public function outstandingQuantity(): int
+    {
+        return max(0, (int) $this->quantity - (int) $this->fulfilled_quantity);
     }
 
     public function order(): BelongsTo

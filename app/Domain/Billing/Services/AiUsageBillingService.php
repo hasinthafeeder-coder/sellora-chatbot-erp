@@ -37,6 +37,7 @@ class AiUsageBillingService
     public function __construct(
         private readonly BillingPlanService $plans,
         private readonly BillingPeriodResolver $periods,
+        private readonly AiUsageEligibilityService $eligibility,
     ) {}
 
     /**
@@ -190,6 +191,34 @@ class AiUsageBillingService
                     extraUnitRate: (string) $plan->extra_unit_rate,
                 );
 
+                // Defense in depth for hard-capped plans: never record past included
+                // allowance when extra_unit_rate is 0.00 (closes pre-flight race windows).
+                $extraRate = Money::of($plan->extra_unit_rate, 'Extra usage rate');
+                if (
+                    $accounting['extra_billable_units'] > 0
+                    && Money::compare($extraRate, Money::zero()) === 0
+                ) {
+                    return $this->createIneligibleEntry(
+                        business: $business,
+                        period: $period,
+                        idempotencyKey: $idempotencyKey,
+                        billingUnit: $billingUnit,
+                        sourceEventType: $sourceEventType,
+                        quantity: $quantity,
+                        usageAt: $usageAt,
+                        sourceMessageId: $sourceMessageId,
+                        sourceConversationId: $sourceConversationId,
+                        plan: $plan,
+                        diagnostic: array_merge($safeDiagnostic, [
+                            'skip_reason' => 'hard_capped_allowance_exhausted',
+                            'remaining_allowance_at_record' => max(
+                                0,
+                                (int) $summary->included_allowance - (int) $summary->included_units_consumed
+                            ),
+                        ]),
+                    );
+                }
+
                 $entry = AiUsageLedgerEntry::query()->create([
                     'business_id' => $business->id,
                     'period_key' => $period['period_key'],
@@ -206,7 +235,7 @@ class AiUsageBillingService
                     'billing_plan_id' => $plan->id,
                     'plan_code_snapshot' => $plan->code,
                     'included_allowance_snapshot' => (int) $plan->included_units,
-                    'extra_unit_rate_snapshot' => Money::of($plan->extra_unit_rate, 'Extra usage rate'),
+                    'extra_unit_rate_snapshot' => $extraRate,
                     'currency_snapshot' => $plan->currency,
                     'included_units_consumed' => $accounting['included_units_consumed'],
                     'extra_billable_units' => $accounting['extra_billable_units'],
@@ -394,6 +423,8 @@ class AiUsageBillingService
             ->first();
 
         if ($plan === null) {
+            $eligibility = $this->eligibility->evaluate($business, $moment);
+
             return [
                 'available' => true,
                 'configured' => false,
@@ -408,6 +439,7 @@ class AiUsageBillingService
                 'summary' => $summary ? $this->summaryPayload($summary) : null,
                 'message' => 'No active billing plan is assigned to this business. Usage is recorded for reconciliation but extra charges are not estimated.',
                 'billing_unit_approval' => BillingUnit::SuccessfulAiReply->approvalStatus(),
+                'eligibility' => $eligibility,
             ];
         }
 
@@ -457,6 +489,7 @@ class AiUsageBillingService
             'summary' => $this->summaryPayload($summary),
             'message' => null,
             'billing_unit_approval' => $plan->billing_unit->approvalStatus(),
+            'eligibility' => $this->eligibility->evaluate($business, $moment),
         ];
     }
 

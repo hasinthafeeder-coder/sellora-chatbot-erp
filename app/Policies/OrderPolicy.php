@@ -31,6 +31,42 @@ class OrderPolicy
         return $this->hasActiveBusinessContext($user);
     }
 
+    /**
+     * Staff confirmation of draft/proposed orders (Task 32 / LD-1).
+     * Active membership + business context only — no invented role matrix.
+     */
+    public function confirm(User $user, Order $order): bool
+    {
+        return $this->belongsToCurrentBusiness($user, $order);
+    }
+
+    /**
+     * Staff fulfilment of confirmed orders (Task 32 Decision 7).
+     * Same membership + business-context rule as confirm.
+     */
+    public function fulfil(User $user, Order $order): bool
+    {
+        return $this->belongsToCurrentBusiness($user, $order);
+    }
+
+    /**
+     * Staff recording COD collection / bank evidence (Task 32 Decision 9).
+     * Authenticated business member only — never the chatbot or customer.
+     */
+    public function recordPayment(User $user, Order $order): bool
+    {
+        return $this->belongsToCurrentBusiness($user, $order);
+    }
+
+    /**
+     * Staff decision on bank-transfer evidence (paid / rejected / insufficient)
+     * and viewing private evidence.
+     */
+    public function reviewPayment(User $user, Order $order): bool
+    {
+        return $this->belongsToCurrentBusiness($user, $order);
+    }
+
     private function hasActiveBusinessContext(User $user): bool
     {
         if (! $this->businessContext->check()) {

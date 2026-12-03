@@ -5,9 +5,14 @@ namespace App\Domain\Orders\Models;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Customers\Models\Customer;
+use App\Domain\Fulfilment\Enums\OrderFulfilmentState;
+use App\Domain\Fulfilment\Models\FulfilmentBatch;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Support\Money;
+use App\Domain\Payments\Enums\OrderPaymentState;
+use App\Domain\Payments\Models\OrderPayment;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -21,6 +26,8 @@ class Order extends Model
         'created_by_user_id',
         'customer_id',
         'status',
+        'confirmed_at',
+        'confirmed_by_user_id',
         'customer_name',
         'customer_phone',
         'customer_phone_secondary',
@@ -28,6 +35,7 @@ class Order extends Model
         'postal_code',
         'payment_method',
         'subtotal',
+        'delivery_fee_amount',
         'total',
         'currency',
         'proposal_payload',
@@ -39,7 +47,9 @@ class Order extends Model
     {
         return [
             'status' => OrderStatus::class,
+            'confirmed_at' => 'datetime',
             'subtotal' => 'decimal:2',
+            'delivery_fee_amount' => 'decimal:2',
             'total' => 'decimal:2',
             'proposal_payload' => 'array',
             'validation_errors' => 'array',
@@ -61,6 +71,11 @@ class Order extends Model
         return $this->belongsTo(User::class, 'created_by_user_id');
     }
 
+    public function confirmedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'confirmed_by_user_id');
+    }
+
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Customer::class);
@@ -71,25 +86,146 @@ class Order extends Model
         return $this->hasMany(OrderItem::class);
     }
 
+    public function fulfilmentBatches(): HasMany
+    {
+        return $this->hasMany(FulfilmentBatch::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(OrderPayment::class);
+    }
+
+    /**
+     * Payment dimension (denormalised, maintained by OrderPaymentService).
+     * Independent of `orders.status`.
+     */
+    public function paymentState(): OrderPaymentState
+    {
+        return OrderPaymentState::fromStored($this->getAttribute('payment_status'));
+    }
+
+    public function totalOrderedQuantity(): int
+    {
+        $this->loadMissing('items');
+
+        return (int) $this->items->sum(fn (OrderItem $item): int => (int) $item->quantity);
+    }
+
+    public function totalFulfilledQuantity(): int
+    {
+        $this->loadMissing('items');
+
+        return (int) $this->items->sum(fn (OrderItem $item): int => (int) $item->fulfilled_quantity);
+    }
+
+    public function outstandingQuantity(): int
+    {
+        $this->loadMissing('items');
+
+        return (int) $this->items->sum(fn (OrderItem $item): int => $item->outstandingQuantity());
+    }
+
+    public function isPartiallyFulfilled(): bool
+    {
+        return $this->totalFulfilledQuantity() > 0 && $this->outstandingQuantity() > 0;
+    }
+
+    public function isFullyFulfilled(): bool
+    {
+        $this->loadMissing('items');
+
+        return $this->items->isNotEmpty() && $this->outstandingQuantity() === 0;
+    }
+
+    /**
+     * Fulfilment dimension, independent of `orders.status`.
+     */
+    public function fulfilmentState(): OrderFulfilmentState
+    {
+        if ($this->isFullyFulfilled()) {
+            return OrderFulfilmentState::Completed;
+        }
+
+        return $this->isPartiallyFulfilled()
+            ? OrderFulfilmentState::Partial
+            : OrderFulfilmentState::None;
+    }
+
+    /**
+     * SQL equivalent of {@see isFullyFulfilled()}: has lines and none outstanding.
+     */
+    public function scopeFullyFulfilled(Builder $query): Builder
+    {
+        return $query
+            ->whereHas('items')
+            ->whereDoesntHave('items', function (Builder $items): void {
+                $items->whereColumn('order_items.fulfilled_quantity', '<', 'order_items.quantity');
+            });
+    }
+
+    /**
+     * SQL equivalent of {@see isPartiallyFulfilled()}: some quantity fulfilled, some outstanding.
+     */
+    public function scopePartiallyFulfilled(Builder $query): Builder
+    {
+        return $query
+            ->whereHas('items', function (Builder $items): void {
+                $items->where('order_items.fulfilled_quantity', '>', 0);
+            })
+            ->whereHas('items', function (Builder $items): void {
+                $items->whereColumn('order_items.fulfilled_quantity', '<', 'order_items.quantity');
+            });
+    }
+
+    /**
+     * SQL equivalent of {@see fulfilmentState()} === None (nothing fulfilled yet).
+     */
+    public function scopeNothingFulfilled(Builder $query): Builder
+    {
+        return $query->whereDoesntHave('items', function (Builder $items): void {
+            $items->where('order_items.fulfilled_quantity', '>', 0);
+        });
+    }
+
+    /**
+     * Completed sale for this release (Task 32 Decision 10 / Phase E):
+     * order status `confirmed` AND fulfilment state completed. Confirmation alone
+     * is never a completed sale. Payment state is a separate dimension.
+     */
+    public function scopeCompletedSales(Builder $query): Builder
+    {
+        return $query
+            ->where('orders.status', OrderStatus::Confirmed->value)
+            ->fullyFulfilled();
+    }
+
     /**
      * Chatbot / conversation proposal path (presentation only).
-     *
-     * Persisted status remains `proposed` or `draft`; this does not imply
-     * confirmation (LD-1 / Task 32).
      */
     public function isChatbotProposal(): bool
     {
         return $this->conversation_id !== null || $this->proposal_payload !== null;
     }
 
+    public function hasSnapshottedDeliveryFee(): bool
+    {
+        return $this->delivery_fee_amount !== null && $this->delivery_fee_amount !== '';
+    }
+
     /**
-     * Optional delivery-fee figure from proposal payload when present.
-     *
-     * Delivery fees are not allocated into order totals until Task 32 money
-     * allocation is specified (LD-11). Returns null when unavailable.
+     * Snapshotted delivery fee, falling back to legacy proposal payload presentation.
      */
     public function presentationDeliveryFee(): ?string
     {
+        if ($this->hasSnapshottedDeliveryFee()) {
+            try {
+                return Money::of($this->delivery_fee_amount, 'Delivery fee');
+            } catch (InvalidArgumentException) {
+                return null;
+            }
+        }
+
         $payload = $this->proposal_payload;
         if (! is_array($payload)) {
             return null;

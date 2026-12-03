@@ -37,6 +37,7 @@ class AiGatewayTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andReturn(new AiProviderResponse(
@@ -86,6 +87,7 @@ class AiGatewayTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andReturn(new AiProviderResponse(
@@ -108,6 +110,7 @@ class AiGatewayTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->times(3)
             ->andThrow(new AiGatewayException(
@@ -132,17 +135,20 @@ class AiGatewayTest extends TestCase
     {
         config([
             'ai.gateway.max_retries' => 5,
-            'ai.gateway.total_budget_ms' => 5,
+            // 1ms budget with a generous sleep — Windows usleep can return early
+            // under load, which previously let a second attempt slip through.
+            'ai.gateway.total_budget_ms' => 1,
             'ai.gateway.sleep_enabled' => false,
         ]);
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andReturnUsing(function () {
                 // Exceed the tiny gateway budget so retries are skipped.
-                usleep(10_000);
+                usleep(50_000);
 
                 throw new AiGatewayException(
                     message: 'Gemini API network/timeout error: timed out',
@@ -171,6 +177,7 @@ class AiGatewayTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -198,6 +205,7 @@ class AiGatewayTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -227,6 +235,7 @@ class AiGatewayTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -249,6 +258,7 @@ class AiGatewayTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -273,6 +283,7 @@ class AiGatewayTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(
@@ -298,6 +309,7 @@ class AiGatewayTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->once()
             ->andThrow(new AiGatewayException(

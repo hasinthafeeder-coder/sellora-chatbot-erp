@@ -156,7 +156,7 @@ Recommended order (dependencies noted per task):
 29  Order proposal validation service                   [Complete]
 30  Expenses domain                                     [Complete]
 31  Lock decisions gate: sales lifecycle + confirmation [Complete — policy locked, docs only]
-32  Confirmed sale and fulfilment issue                 [Blocked — needs Task 32 spec + explicit release]
+32  Confirmed sale and fulfilment issue                 [Blocked — final spec baseline approved; awaiting explicit implementation release]
 33  Lock decisions gate: COGS / costing                 [Blocked — PO]
 34  Gross & net profit calculations                     [Blocked on 30+32+33]
 35  Business reports (sales / stock / expenses / profit)[Not implemented]
@@ -167,7 +167,7 @@ Recommended order (dependencies noted per task):
 40  Malaysia expansion readiness                        [Not implemented]
 ```
 
-Tasks 31, 33, and 37 are **decision gates**, not feature builds. Task 31 is **Complete**: the sales lifecycle principles are locked in `SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` (business-principle level only) and reconciled in business rules Version 1.1. That lock is not approval to start Task 32. Task 32 stays **Blocked** until its detailed implementation specification exists and it is explicitly released. Tasks that depend on Task 33 or Task 37 stay **Blocked** until those decisions are locked.
+Tasks 31, 33, and 37 are **decision gates**, not feature builds. Task 31 is **Complete**: the sales lifecycle principles are locked in `SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` (business-principle level only) and reconciled in business rules Version 1.1. That lock is not approval to start Task 32. The Task 32 implementation specification baseline is consolidated at `docs/SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1.md` (**FINAL SPECIFICATION BASELINE APPROVED** for Decisions 1–12 and listed chatbot/catalog requirements). Task 32 implementation stays **Blocked / awaiting explicit implementation release**. Approving the specification baseline is not an implementation release. Tasks that depend on Task 33 or Task 37 stay **Blocked** until those decisions are locked.
 
 ---
 
@@ -302,8 +302,8 @@ Tasks 31, 33, and 37 are **decision gates**, not feature builds. Task 31 is **Co
 | Objective | Confirm draft/proposed orders by validating and freezing them, and deduct stock separately, atomically at fulfilment issue, via the inventory domain |
 | Scope | Domain confirmation and fulfilment per the locked Task 31 principles. Confirmation validates and freezes the order and does not deduct stock. Stock deduction is an inventory-domain issue at fulfilment, not an effect of confirmation. Preserve snapshots. Replace hollow `/sales` IA appropriately |
 | Dependencies | Task 31 lock; B10; B12; Task 28 recommended |
-| Status | **Blocked** — Task 31 policy is locked, but the detailed Task 32 implementation specification (status names, transition matrix, partial-quantity data model, money allocation algorithm, operational workflows) does not exist and Task 32 has not been explicitly released |
-| Evidence | `OrderService` explicitly does not mutate stock; only `draft`/`proposed` statuses; locked principles in `SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` (LD-2: confirmation validates and freezes and does not deduct stock; LD-6: stock is deducted atomically at pick/issue to a fulfilment batch); unresolved details in addendum §5 |
+| Status | **Partial / locally implemented (Phases A–F)** — explicitly released for local coding 2026-12-02; **not production-released**. Completion report: `docs/SELLORA_E2E_SAAS_COMPLETION_REPORT_V1.md` |
+| Evidence | Spec: `docs/SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1.md`. Runtime: confirm, fulfilment+stock issue, payments/COD/bank review, delivery fee snapshots, chatbot commercial extras, Sales view, dashboard KPIs, staff inbox + lifecycle events (outbound disabled). Tests: 727 pass / 11 skipped (SQLite). Locked principles in `SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` (LD-2 / LD-6) |
 | Acceptance criteria | Confirmation validates and freezes the order, does not deduct stock, and does not collect payment; stock deduction is atomic at fulfilment issue and only in the inventory domain; no AI or customer confirmation path; money/history intact |
 | Required tests | Confirmation happy path (no stock deduction at confirmation); fulfilment-issue stock deduction per the lock; isolation; idempotency; no double-issue |
 | Exclusions | Inventing statuses; discounts/taxes unless locked; post-delivery customer returns/refunds (LD-16); formal revenue recognition and COGS (LD-17) |
@@ -456,9 +456,9 @@ Tasks 31, 33, and 37 are **decision gates**, not feature builds. Task 31 is **Co
 
 Required before related implementation tasks:
 
-1. **Sales lifecycle** — principles locked in Task 31 (`SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md`). Still required: the Task 32 implementation specification (status names, transition matrix, partial-quantity data model, money allocation algorithm, operational workflows) and explicit release of Task 32.
-2. **Returns and cancellation** — failed-delivery return receipt and explicit resolution of remaining quantities are locked at principle level (LD-5, LD-13). Post-delivery customer returns/refunds remain excluded and need a separate specification and approval (LD-16); other cancellation effects are part of the Task 32 specification.
-3. **Order confirmation** — locked in Task 31: only an authorized authenticated business member confirms; AI and customers cannot (LD-1). No open approval beyond the Task 32 specification details.
+1. **Sales lifecycle** — principles locked in Task 31 (`SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md`). Task 32 specification baseline is consolidated and approved for product behavior in `docs/SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1.md`. Still required: **explicit implementation release** of Task 32 (specification approval alone does not authorize coding). Some architecture naming choices remain `REQUIRES DECISION` inside that spec and do not reopen the approved product decisions.
+2. **Returns and cancellation** — failed-delivery return receipt and explicit resolution of remaining quantities are locked at principle level (LD-5, LD-13). Post-delivery customer returns/refunds remain excluded and need a separate specification and approval (LD-16). Automated pre-confirm cancel/replace remains deferred per Task 32 Decision 6.
+3. **Order confirmation** — locked in Task 31: only an authorized authenticated business member confirms; AI and customers cannot (LD-1). Product confirmation details are approved in the Task 32 specification baseline; coding still awaits explicit Task 32 release.
 4. **COGS / costing method** (Task 33 → 34); COGS and revenue recognition are deferred (LD-17).
 5. **Human handover** — conditions and permissions (Task 37 → 38).
 6. **Roles / permission matrix** — before any staff-capability splits beyond active membership + platform admin.
@@ -466,7 +466,7 @@ Required before related implementation tasks:
 8. **Discounts and taxes** — before order totals diverge from subtotal = total.
 9. **Billing implementation** — separate approval of draft billing architecture.
 10. **Malaysia currency/tax/locale** — before Task 40 build work.
-11. **Dashboard KPI scope** — current dashboard is membership/context shell only; product metrics not scheduled above (add a task if PO wants operational KPIs before reports).
+11. **Dashboard KPI scope** — Slice A1 delivers an operational workspace dashboard (AI activity, hybrid billing estimates, draft/proposed orders, period expenses) with honest unavailable states for Task 32 sales, profit/COGS, and low-stock. Progressive confirmed/fulfilment/payment/completed-sales KPIs are specified in Task 32 Decision 11 and remain unavailable until the corresponding released implementation phases ship. Profit stays hidden until COGS is locked.
 
 ---
 

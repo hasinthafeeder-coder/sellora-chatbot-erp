@@ -36,6 +36,7 @@ class ProductController extends Controller
                 $business,
                 $request->string('q')->toString() ?: null,
             ),
+            'categories' => $this->categories->activeForBusiness($business),
             'search' => $request->string('q')->toString(),
             'currency' => $business->currency,
         ]);
@@ -65,9 +66,7 @@ class ProductController extends Controller
                 ->withErrors(['sku' => $exception->getMessage()]);
         }
 
-        return redirect()
-            ->route('products.edit', $product)
-            ->with('success', 'Product created.');
+        return $this->redirectAfterSave($request, $product, 'Product created.');
     }
 
     public function edit(Product $product): View
@@ -94,9 +93,7 @@ class ProductController extends Controller
                 ->withErrors(['sku' => $exception->getMessage()]);
         }
 
-        return redirect()
-            ->route('products.edit', $product)
-            ->with('success', 'Product updated.');
+        return $this->redirectAfterSave($request, $product, 'Product updated.');
     }
 
     public function deactivate(Product $product): RedirectResponse
@@ -108,5 +105,18 @@ class ProductController extends Controller
         return redirect()
             ->route('products.index')
             ->with('success', 'Product deactivated.');
+    }
+
+    private function redirectAfterSave(Request $request, Product $product, string $message): RedirectResponse
+    {
+        if ($request->input('ui_context') === 'modal') {
+            return redirect()
+                ->route('products.index')
+                ->with('success', $message);
+        }
+
+        return redirect()
+            ->route('products.edit', $product)
+            ->with('success', $message);
     }
 }

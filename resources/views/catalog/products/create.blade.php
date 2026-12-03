@@ -138,6 +138,8 @@
                 </x-forms.form-section>
             </x-ui.card>
 
+            <p class="text-helper">You can add a product image after the product is created, from the edit page.</p>
+
             <div class="flex flex-wrap items-center justify-end gap-2">
                 <x-ui.button variant="secondary" href="{{ route('products.index') }}">Cancel</x-ui.button>
                 <x-ui.button type="submit">Create product</x-ui.button>

@@ -27,7 +27,9 @@ class BusinessKnowledgeTest extends TestCase
             ->get(route('chatbot.knowledge.edit'))
             ->assertOk()
             ->assertSee('Business knowledge', false)
-            ->assertSee('Shop A', false);
+            ->assertSee('Shop A', false)
+            ->assertSee('Activation readiness', false)
+            ->assertSee('Incomplete', false);
 
         $this->actingAs($user)
             ->withSession($this->businessSession($business))

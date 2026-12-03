@@ -3,6 +3,7 @@
 namespace Tests\Feature\Chatbot;
 
 use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
@@ -13,11 +14,11 @@ use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
-use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Mockery;
+use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
 /**
@@ -196,13 +197,14 @@ class MetaPageMessagingTest extends TestCase
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) use ($reply) {
-                if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                    return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
                 }
 
-                return new \App\Domain\AI\Data\AiProviderResponse(
+                return new AiProviderResponse(
                     text: $reply,
                     provider: 'gemini',
                 );

@@ -9,7 +9,6 @@ use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Inventory\Models\StockMovement;
 use App\Domain\Inventory\Services\StockMovementService;
 use App\Domain\Orders\Enums\OrderStatus;
-use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Services\OrderService;
 use App\Domain\Products\Models\Product;
 use App\Domain\Products\Models\ProductVariant;
@@ -73,15 +72,25 @@ class OrderStaffReviewUiTest extends TestCase
             ->assertSee('12 Galle Road, Colombo', false)
             ->assertSee('00300', false)
             ->assertSee('Confirm sale', false)
-            ->assertSee('Disabled — Task 32 blocked', false)
-            ->assertSee('Not included', false)
+            ->assertSee('Not determined', false)
             ->assertSee('Stored status: proposed', false);
 
         $html = $show->getContent();
+        $confirmUrl = preg_quote(route('orders.confirm', $order), '/');
         $this->assertMatchesRegularExpression(
-            '/<button[^>]*disabled[^>]*>\s*Confirm sale\s*<\/button>/s',
+            '/<form[^>]*method="post"[^>]*action="'.$confirmUrl.'"[^>]*>/i',
             $html,
         );
+        $this->assertMatchesRegularExpression(
+            '/<button[^>]*type="submit"[^>]*>\s*Confirm sale\s*<\/button>/s',
+            $html,
+        );
+        // Avoid matching Tailwind "disabled:*" utility classes on the enabled button.
+        $this->assertDoesNotMatchRegularExpression(
+            '/<button[^>]*\sdisabled(?:\s|=|>)[^>]*>\s*Confirm sale\s*<\/button>/s',
+            $html,
+        );
+        $this->assertStringNotContainsString('Disabled — Task 32 blocked', $html);
         $this->assertStringNotContainsString('confirmed_at', $html);
         $this->assertSame(OrderStatus::Proposed, $order->fresh()->status);
     }
@@ -118,8 +127,8 @@ class OrderStaffReviewUiTest extends TestCase
         $this->assertSame(7, $variant->fresh()->stock_quantity);
         $this->assertSame($movementsBefore, StockMovement::query()->count());
         $this->assertSame(OrderStatus::Proposed, $order->fresh()->status);
-        $this->assertSame(OrderStatus::values(), ['draft', 'proposed']);
-        $this->assertFalse(method_exists(app(OrderService::class), 'confirm'));
+        $this->assertContains('confirmed', OrderStatus::values());
+        $this->assertTrue(method_exists(app(OrderService::class), 'confirm'));
     }
 
     public function test_tenant_a_cannot_access_tenant_b_proposed_orders(): void
@@ -199,8 +208,9 @@ class OrderStaffReviewUiTest extends TestCase
             ->get(route('orders.show', $order))
             ->assertOk()
             ->assertSee('Draft', false)
+            ->assertSee('Draft ready for confirmation', false)
             ->assertDontSee('Pending Staff Review', false)
-            ->assertDontSee('Confirm sale', false);
+            ->assertSee('Confirm sale', false);
     }
 
     public function test_presentation_delivery_fee_uses_fixed_precision_when_present_on_payload(): void

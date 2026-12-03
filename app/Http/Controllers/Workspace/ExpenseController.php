@@ -28,6 +28,7 @@ class ExpenseController extends Controller
         $this->authorize('viewAny', Expense::class);
 
         $business = $this->businessContext->business();
+        $timezone = $business->timezone ?: 'Asia/Colombo';
 
         return view('expenses.index', [
             'expenses' => $this->expenses->paginateForBusiness(
@@ -36,7 +37,8 @@ class ExpenseController extends Controller
             ),
             'search' => $request->string('q')->toString(),
             'currency' => $business->currency,
-            'timezone' => $business->timezone ?: 'Asia/Colombo',
+            'timezone' => $timezone,
+            'defaultOccurredOn' => now($timezone)->toDateString(),
         ]);
     }
 
@@ -72,9 +74,7 @@ class ExpenseController extends Controller
                 ->withErrors(['amount' => $exception->getMessage()]);
         }
 
-        return redirect()
-            ->route('expenses.edit', $expense)
-            ->with('success', 'Expense recorded.');
+        return $this->redirectAfterSave($request, $expense, 'Expense recorded.');
     }
 
     public function edit(Expense $expense): View
@@ -100,9 +100,20 @@ class ExpenseController extends Controller
                 ->withErrors(['amount' => $exception->getMessage()]);
         }
 
+        return $this->redirectAfterSave($request, $expense, 'Expense updated.');
+    }
+
+    private function redirectAfterSave(Request $request, Expense $expense, string $message): RedirectResponse
+    {
+        if ($request->input('ui_context') === 'modal') {
+            return redirect()
+                ->route('expenses.index')
+                ->with('success', $message);
+        }
+
         return redirect()
             ->route('expenses.edit', $expense)
-            ->with('success', 'Expense updated.');
+            ->with('success', $message);
     }
 
     public function deactivate(Expense $expense): RedirectResponse

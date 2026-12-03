@@ -1,5 +1,7 @@
 @php
     $isSearch = filled($search);
+    $modalErrors = $errors->any() && old('ui_context') === 'modal';
+    $openAdjustVariantId = $modalErrors ? old('ui_variant_id') : null;
 @endphp
 
 <x-layout.app title="Inventory">
@@ -47,6 +49,8 @@
                         @php
                             $qty = (int) $variant->stock_quantity;
                             $hasStock = $qty > 0;
+                            $adjustingThis = $modalErrors
+                                && (string) $openAdjustVariantId === (string) $variant->id;
                         @endphp
                         <x-tables.table-row>
                             <x-tables.table-cell>
@@ -76,6 +80,27 @@
                             </x-tables.table-cell>
                             <x-tables.table-cell class="text-right">
                                 <x-tables.table-actions>
+                                    <x-inventory.stock-adjustment-dialog
+                                        :name="'stock-adjust-'.$variant->id"
+                                        :variant="$variant"
+                                        :open="$adjustingThis"
+                                        :show-errors="$adjustingThis"
+                                        :quantity-delta="$adjustingThis ? old('quantity_delta', '') : ''"
+                                        :reason="$adjustingThis ? old('reason', '') : ''"
+                                        :reference="$adjustingThis ? old('reference', '') : ''"
+                                        :idempotency-key="$adjustingThis ? old('idempotency_key') : null"
+                                    >
+                                        <x-slot:trigger>
+                                            <x-ui.button
+                                                variant="ghost"
+                                                size="sm"
+                                                href="{{ route('inventory.show', $variant) }}"
+                                                x-on:click.prevent="show()"
+                                            >
+                                                Adjust
+                                            </x-ui.button>
+                                        </x-slot:trigger>
+                                    </x-inventory.stock-adjustment-dialog>
                                     <x-ui.button variant="ghost" size="sm" href="{{ route('inventory.show', $variant) }}">
                                         Movements
                                     </x-ui.button>

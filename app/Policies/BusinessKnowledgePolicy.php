@@ -27,6 +27,15 @@ class BusinessKnowledgePolicy
         return $this->hasActiveBusinessContext($user);
     }
 
+    /**
+     * Explicit approval of completed business knowledge for chatbot activation.
+     * Role matrices remain unlocked — any active business member may approve.
+     */
+    public function approve(User $user): bool
+    {
+        return $this->hasActiveBusinessContext($user);
+    }
+
     public function view(User $user, BusinessKnowledge $knowledge): bool
     {
         if (! $this->hasActiveBusinessContext($user)) {

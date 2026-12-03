@@ -4,8 +4,11 @@ namespace App\Domain\Chatbot\Integrations\Services;
 
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Integrations\Meta\Providers\InstagramAccountSelectionRequiredException;
+use App\Domain\Chatbot\Integrations\Meta\Providers\MessengerPageSelectionRequiredException;
 use App\Domain\Chatbot\Integrations\Support\MessagingProviderRegistry;
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use InvalidArgumentException;
 use RuntimeException;
@@ -85,9 +88,24 @@ class PlatformOAuthService
             throw new InvalidArgumentException('OAuth state references an invalid tenant or user.');
         }
 
+        $membershipOk = BusinessMembership::query()
+            ->where('business_id', $business->id)
+            ->where('user_id', $user->id)
+            ->where('is_active', true)
+            ->exists();
+
+        if (! $membershipOk) {
+            throw new InvalidArgumentException('OAuth state user is not an active member of the bound business.');
+        }
+
         $provider = $this->providers->get($platform);
 
-        return $provider->completeOAuth($business, $user, $code, $query);
+        try {
+            return $provider->completeOAuth($business, $user, $code, $query);
+        } catch (MessengerPageSelectionRequiredException|InstagramAccountSelectionRequiredException $e) {
+            // Bubble to controller for selection UI — OAuth code already exchanged; do not mark Connected.
+            throw $e;
+        }
     }
 
     private function assertAllowedOAuthHost(string $url): void

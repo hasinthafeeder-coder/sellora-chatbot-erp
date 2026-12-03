@@ -4,7 +4,7 @@ Sellora is an AI-powered social-commerce platform.
 
 ## Current phase
 
-**Task 31 closed — tenant-secure business workspace in progress.** Status source: [SELLORA_DEVELOPMENT_BACKLOG_V1.md](SELLORA_DEVELOPMENT_BACKLOG_V1.md), summarized in [SELLORA_DEVELOPMENT_ROADMAP_V1.md](SELLORA_DEVELOPMENT_ROADMAP_V1.md) §7.1. Phases A–C are complete for the locked foundation scope. Phase D is partial: customers and draft/`proposed` orders are in place, and sales lifecycle principles LD-1 – LD-17 are locked (documentation only). Task 32 remains **Blocked** pending its implementation specification and explicit release. Confirmation, fulfilment, and delivery are not implemented. Confirmation validates and freezes an order and does not deduct stock.
+**Task 31 closed — tenant-secure business workspace in progress.** Status source: [SELLORA_DEVELOPMENT_BACKLOG_V1.md](SELLORA_DEVELOPMENT_BACKLOG_V1.md), summarized in [SELLORA_DEVELOPMENT_ROADMAP_V1.md](SELLORA_DEVELOPMENT_ROADMAP_V1.md) §7.1. Phases A–C are complete for the locked foundation scope. Phase D is partial: customers and draft/`proposed` orders are in place, and sales lifecycle principles LD-1 – LD-17 are locked (documentation only). The Task 32 implementation specification baseline is consolidated in `docs/SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1.md` (**FINAL SPECIFICATION BASELINE APPROVED**). Task 32 implementation remains **Blocked / awaiting explicit implementation release**. Confirmation, fulfilment, and delivery are not implemented. Confirmation validates and freezes an order and does not deduct stock.
 
 Local setup for the workspace and chatbot follows. Social-media integrations, and business-rule topics still marked unresolved in [SELLORA_BUSINESS_RULES_V1.md](SELLORA_BUSINESS_RULES_V1.md) §32, remain out of scope.
 
@@ -34,9 +34,13 @@ Repository capabilities include the chatbot proof surface below. Catalog, invent
 
 Frontend presentation authority: [DECISIONS.md](DECISIONS.md) **AD-009** (supersedes AD-002’s React SPA path; REST retained).
 
+## SaaS production foundations
+
+See [SELLORA_SAAS_PRODUCTION_FOUNDATIONS_V1.md](SELLORA_SAAS_PRODUCTION_FOUNDATIONS_V1.md) for the tenancy/RBAC/billing/AI eligibility audit, what was implemented locally, and the operator checklist (`SELLORA_AI_ELIGIBILITY_ENFORCEMENT`, plan assignment, secrets).
+
 ## Sign in (local)
 
-Sellora has two login surfaces on the same session guard:
+Sellora has tenant signup plus two login surfaces on the same session guard:
 
 | Role | URL | Dev seeder |
 | --- | --- | --- |
@@ -124,17 +128,21 @@ Use `.env.example` as the only committed template. Real `GEMINI_API_KEY` values 
 
 ## Tests
 
-Automated suite mocks Gemini:
+Automated suite mocks Gemini. On Windows, prefer the SQLite extension loader script:
 
 ```bash
 composer test:with-sqlite
 ```
 
-Or, with SQLite PHP extensions enabled:
+Or, with SQLite PHP extensions enabled in `php.ini`:
 
 ```bash
 php artisan test
 ```
+
+GitHub Actions CI (isolated PHPUnit only; does not deploy): `.github/workflows/ci-tests.yml`.
+
+Tenant workspace dashboard metrics (Slice A1): [SELLORA_TENANT_WORKSPACE_DASHBOARD_V1.md](SELLORA_TENANT_WORKSPACE_DASHBOARD_V1.md).
 
 ## Documentation
 
@@ -145,6 +153,12 @@ php artisan test
 - [docs/SELLORA_DEVELOPMENT_ROADMAP_V1.md](SELLORA_DEVELOPMENT_ROADMAP_V1.md) — **LOCKED** development roadmap (phases)
 - [docs/SELLORA_DEVELOPMENT_BACKLOG_V1.md](SELLORA_DEVELOPMENT_BACKLOG_V1.md) — active development backlog (tasks + status)
 - [docs/SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md](SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md) — Task 31 sales lifecycle addendum (**LOCKED** at business-principle level; implementation details deferred to the Task 32 specification)
+- [docs/SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1.md](SELLORA_TASK_32_IMPLEMENTATION_SPEC_V1.md) — Task 32 implementation specification (**FINAL SPECIFICATION BASELINE APPROVED**; implementation remains Blocked until explicit release)
+- [docs/SELLORA_TASK_32_LOCAL_VERIFICATION_V1.md](SELLORA_TASK_32_LOCAL_VERIFICATION_V1.md) — safe local (mock-only) verification of confirm / fulfil / pay / inbox; outbound stays disabled
+- [docs/SELLORA_TASK_32_LOCAL_PRODUCTION_READINESS_VERIFICATION_V1.md](SELLORA_TASK_32_LOCAL_PRODUCTION_READINESS_VERIFICATION_V1.md) — independent local production-readiness verification gate (evidence; not a deploy authorization)
+- [docs/SELLORA_TASK_32_OPERATIONS_NOTES_V1.md](SELLORA_TASK_32_OPERATIONS_NOTES_V1.md) — Task 32 rollback, backup reminder, monitoring checklist, residual risks
+- [docs/SELLORA_E2E_SAAS_COMPLETION_REPORT_V1.md](SELLORA_E2E_SAAS_COMPLETION_REPORT_V1.md) — local Task 32 / SaaS completion report (not a production release)
+- [docs/SELLORA_MEDIA_INTEGRATIONS_UX_COMPLETION_REPORT_V1.md](SELLORA_MEDIA_INTEGRATIONS_UX_COMPLETION_REPORT_V1.md) — media, integrations UX, search, and workspace modernization (local only; not a production release)
 - [docs/SELLORA_BILLING_ARCHITECTURE_V1.md](SELLORA_BILLING_ARCHITECTURE_V1.md) — **DRAFT** subscription / prepaid AI credits / payments (broader lifecycle; gated)
 - [docs/SELLORA_HYBRID_AI_USAGE_BILLING_V1.md](SELLORA_HYBRID_AI_USAGE_BILLING_V1.md) — hybrid monthly allowance + extra usage foundation (estimates; no payments)
 - [docs/SELLORA_CHATBOT_OPERATIONS_ANALYTICS_V1.md](SELLORA_CHATBOT_OPERATIONS_ANALYTICS_V1.md) — tenant + Super Admin chatbot operations analytics metric definitions

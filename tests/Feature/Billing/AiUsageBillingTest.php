@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Billing;
 
+use App\Domain\AI\Contracts\AIProviderInterface;
+use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\Billing\Enums\BillingPeriodKind;
 use App\Domain\Billing\Enums\BillingUnit;
 use App\Domain\Billing\Enums\UsageProcessingOutcome;
@@ -15,14 +17,13 @@ use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
-use App\Domain\Conversations\Models\Message;
-use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\Conversations\Services\ConversationManager;
 use App\Domain\Orders\Support\Money;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Mockery;
+use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
 class AiUsageBillingTest extends TestCase
@@ -330,12 +331,13 @@ class AiUsageBillingTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')->andReturnUsing(function (string $systemPrompt) {
-            if (\Tests\Support\AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
-                return \Tests\Support\AiProviderTestResponses::notReadyExtraction();
+            if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                return AiProviderTestResponses::notReadyExtraction();
             }
 
-            return new \App\Domain\AI\Data\AiProviderResponse(
+            return new AiProviderResponse(
                 text: 'Hello from assistant',
                 provider: 'gemini',
             );

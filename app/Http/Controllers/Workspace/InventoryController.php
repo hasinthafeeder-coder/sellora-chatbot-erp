@@ -96,9 +96,27 @@ class InventoryController extends Controller
                 ),
             };
         } catch (InventoryException $exception) {
+            $errorKey = match ($type) {
+                StockMovementType::Adjustment => str_contains($exception->getMessage(), 'reason')
+                    ? 'reason'
+                    : 'quantity_delta',
+                default => 'quantity',
+            };
+
             return back()
                 ->withInput()
-                ->withErrors(['quantity' => $exception->getMessage()]);
+                ->withErrors([$errorKey => $exception->getMessage()]);
+        }
+
+        return $this->redirectAfterStore($request, $variant);
+    }
+
+    private function redirectAfterStore(Request $request, ProductVariant $variant): RedirectResponse
+    {
+        if ($request->input('ui_context') === 'modal') {
+            return redirect()
+                ->route('inventory.index')
+                ->with('success', 'Stock movement recorded.');
         }
 
         return redirect()

@@ -3,32 +3,30 @@
 namespace App\Domain\Orders\Enums;
 
 /**
- * Controlled initial order statuses only (`draft`, `proposed`).
+ * Controlled order commercial statuses (Task 32 Decision 1–2).
  *
- * Sales lifecycle principles for confirmation / fulfilment are locked in
- * SELLORA_SALES_LIFECYCLE_DECISIONS_V1 (LD-1 – LD-17). Additional statuses must
- * not be invented here — Task 32 implementation remains blocked until its
- * specification is released.
+ * Payment and fulfilment states are tracked separately — never encode them here.
  */
 enum OrderStatus: string
 {
     /** Staff-created sales order that has not been confirmed as a sale. */
     case Draft = 'draft';
 
-    /** AI/conversation proposal path (existing schema default). Not a confirmed sale. */
+    /** AI/conversation proposal path. Not a confirmed sale. */
     case Proposed = 'proposed';
 
+    /** Staff-confirmed commercial order. Does not imply payment or fulfilment. */
+    case Confirmed = 'confirmed';
+
     /**
-     * Staff-facing presentation label. Does not change persisted status semantics.
-     *
-     * Proposed chatbot/staff proposals surface as "Pending Staff Review" until
-     * Task 32 confirmation is specified and released (LD-1).
+     * Staff-facing presentation label.
      */
     public function staffReviewLabel(): string
     {
         return match ($this) {
             self::Proposed => 'Pending Staff Review',
             self::Draft => 'Draft',
+            self::Confirmed => 'Confirmed',
         };
     }
 
@@ -40,12 +38,18 @@ enum OrderStatus: string
         return match ($this) {
             self::Proposed => 'warning',
             self::Draft => 'neutral',
+            self::Confirmed => 'success',
         };
     }
 
     public function isPendingStaffReview(): bool
     {
         return $this === self::Proposed;
+    }
+
+    public function isConfirmable(): bool
+    {
+        return $this === self::Draft || $this === self::Proposed;
     }
 
     /**

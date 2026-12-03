@@ -73,6 +73,13 @@
                 </form>
 
                 <p class="text-center text-helper">
+                    New to Sellora?
+                    <a href="{{ route('register') }}" class="font-medium text-primary-700 hover:underline">
+                        Create an account
+                    </a>
+                </p>
+
+                <p class="text-center text-helper">
                     Platform operator?
                     <a href="{{ route('admin.sign-in') }}" class="font-medium text-primary-700 hover:underline">
                         System Admin sign in

@@ -40,10 +40,36 @@ class BusinessService
     }
 
     /**
+     * Exclusive row lock for fingerprint-affecting writers and chatbot activation.
+     *
+     * Lock order (deadlock avoidance): businesses → business_knowledge → products →
+     * product_variants → chatbot_settings. Callers must already be inside a transaction.
+     * Authorization remains at the HTTP/policy boundary — this only serializes writes.
+     */
+    public function lockForUpdate(Business $business): Business
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new InvalidArgumentException('Business write lock requires an open database transaction.');
+        }
+
+        $locked = Business::query()
+            ->whereKey($business->id)
+            ->lockForUpdate()
+            ->first();
+
+        if ($locked === null) {
+            throw new InvalidArgumentException('Business was not found for write locking.');
+        }
+
+        return $locked;
+    }
+
+    /**
      * Update only the business display name.
      *
      * Does not mutate slug, currency, timezone, or is_active.
      * Authorization belongs at the HTTP/policy boundary — callers must authorize first.
+     * Takes the shared businesses row lock so identity changes serialize with the knowledge gate.
      */
     public function updateName(Business $business, string $name): Business
     {
@@ -53,10 +79,13 @@ class BusinessService
             throw new InvalidArgumentException('Business name is required.');
         }
 
-        $business->name = $name;
-        $business->save();
+        return DB::transaction(function () use ($business, $name): Business {
+            $locked = $this->lockForUpdate($business);
+            $locked->name = $name;
+            $locked->save();
 
-        return $business->refresh();
+            return $locked->refresh();
+        });
     }
 
     public function addMembership(

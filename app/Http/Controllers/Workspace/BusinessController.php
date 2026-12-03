@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Businesses\Actions\CreateBusiness;
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Security\Services\SecurityAuditLogger;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Workspace\StoreBusinessRequest;
 use App\Models\User;
@@ -25,6 +26,7 @@ class BusinessController extends Controller
     public function __construct(
         private readonly CreateBusiness $createBusiness,
         private readonly BusinessContext $businessContext,
+        private readonly SecurityAuditLogger $securityAudit,
     ) {}
 
     public function create(): View
@@ -54,6 +56,10 @@ class BusinessController extends Controller
         }
 
         $this->businessContext->activate($user, $business->id, $request);
+
+        $this->securityAudit->record('business.created', $user, $business, [
+            'membership_role_label' => self::CREATOR_ROLE,
+        ], $request);
 
         return redirect()
             ->route('dashboard')

@@ -276,13 +276,17 @@ class BusinessSwitchTest extends TestCase
         $business = $this->makeBusiness('Only Shop', 'only-shop');
         $this->attach($user, $business);
 
-        $this->actingAs($user)
+        $response = $this->actingAs($user)
             ->withSession([BusinessContext::SESSION_KEY => $business->id])
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Only Shop', false)
-            ->assertDontSee(route('business.switch'), false)
-            ->assertDontSee('aria-haspopup="listbox"', false);
+            ->assertDontSee(route('business.switch'), false);
+
+        // Single-business users must not get the business switcher listbox.
+        // Workspace search also uses aria-haspopup="listbox" — scope this check to the switcher.
+        $this->assertStringNotContainsString('aria-label="Select business"', $response->getContent());
+        $this->assertStringNotContainsString('chevrons-up-down', $response->getContent());
     }
 
     private function makeBusiness(string $name, string $slug): Business

@@ -57,9 +57,7 @@ class CustomerController extends Controller
                 ->withErrors(['name' => $exception->getMessage()]);
         }
 
-        return redirect()
-            ->route('customers.edit', $customer)
-            ->with('success', 'Customer created.');
+        return $this->redirectAfterSave($request, $customer, 'Customer created.');
     }
 
     public function edit(Customer $customer): View
@@ -81,9 +79,20 @@ class CustomerController extends Controller
                 ->withErrors(['name' => $exception->getMessage()]);
         }
 
+        return $this->redirectAfterSave($request, $customer, 'Customer updated.');
+    }
+
+    private function redirectAfterSave(Request $request, Customer $customer, string $message): RedirectResponse
+    {
+        if ($request->input('ui_context') === 'modal') {
+            return redirect()
+                ->route('customers.index')
+                ->with('success', $message);
+        }
+
         return redirect()
             ->route('customers.edit', $customer)
-            ->with('success', 'Customer updated.');
+            ->with('success', $message);
     }
 
     public function deactivate(Customer $customer): RedirectResponse

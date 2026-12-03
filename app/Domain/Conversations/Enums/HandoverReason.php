@@ -9,6 +9,8 @@ enum HandoverReason: string
     case ComplaintOrSensitive = 'complaint_or_sensitive';
     case StaffTakeover = 'staff_takeover';
     case ProviderFailure = 'provider_failure';
+    /** Staff confirmation blocked by insufficient stock (Task 32 Decision 4). */
+    case InsufficientStock = 'insufficient_stock';
 
     public function label(): string
     {
@@ -18,6 +20,7 @@ enum HandoverReason: string
             self::ComplaintOrSensitive => 'Customer complaint or sensitive order/delivery issue',
             self::StaffTakeover => 'Staff manually requested takeover',
             self::ProviderFailure => 'AI provider failure — human attention recommended',
+            self::InsufficientStock => 'Insufficient stock blocked order confirmation',
         };
     }
 }

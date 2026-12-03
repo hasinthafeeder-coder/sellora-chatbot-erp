@@ -239,4 +239,74 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Notifications (Task 32 Decision 12 / Phase F)
+    |--------------------------------------------------------------------------
+    |
+    | Outbound customer/staff notifications for order lifecycle events are
+    | DISABLED by default. Lifecycle events and staff inbox items are always
+    | persisted; this flag only governs whether a future outbound dispatcher may
+    | be used. No WhatsApp/email dispatcher is shipped in this release, so the
+    | flag must stay false until an outbound design is separately approved.
+    |
+    */
+    'notifications' => [
+        'order_lifecycle_outbound_enabled' => (bool) env('SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED', false),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Hybrid AI usage eligibility (production SaaS foundation)
+    |--------------------------------------------------------------------------
+    |
+    | When true, ConversationManager skips Gemini when the tenant has no active
+    | plan or a hard-capped plan (included allowance exhausted and extra rate is
+    | 0.00). Keep false in local/testing until plans are assigned. Enable for
+    | production so FeederDigital does not pay for unassigned tenants.
+    | Does not implement payment-provider checkout or prepaid credit packs.
+    |
+    */
+    'billing' => [
+        'ai_eligibility_enforcement' => (bool) env('SELLORA_AI_ELIGIBILITY_ENFORCEMENT', false),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Media (inbound chat + product catalog images)
+    |--------------------------------------------------------------------------
+    |
+    | Inbound media is downloaded only through authenticated provider adapters.
+    | Product images stay on a private disk and are streamed through authorised
+    | controllers. Outbound product images still require a connected platform
+    | with outbound enabled — they do not bypass SELLORA_ORDER_LIFECYCLE_OUTBOUND.
+    |
+    */
+    'media' => [
+        'inbound_retention_hours' => max(1, (int) env('SELLORA_INBOUND_MEDIA_RETENTION_HOURS', 72)),
+        'inbound_image_max_bytes' => max(1024, (int) env('SELLORA_INBOUND_IMAGE_MAX_BYTES', 5242880)),
+        'inbound_audio_max_bytes' => max(1024, (int) env('SELLORA_INBOUND_AUDIO_MAX_BYTES', 16777216)),
+        'inbound_audio_max_duration_seconds' => max(1, (int) env('SELLORA_INBOUND_AUDIO_MAX_DURATION', 120)),
+        'product_image_max_bytes' => max(1024, (int) env('SELLORA_PRODUCT_IMAGE_MAX_BYTES', 5242880)),
+        'inbound_image_mimes' => [
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+            'image/gif',
+        ],
+        'inbound_audio_mimes' => [
+            'audio/ogg',
+            'audio/mpeg',
+            'audio/mp4',
+            'audio/aac',
+            'audio/amr',
+            'audio/wav',
+            'audio/x-wav',
+        ],
+        'product_image_mimes' => [
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+        ],
+    ],
 ];

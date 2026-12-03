@@ -1,5 +1,8 @@
 @php
     $isSearch = filled($search);
+    $modalErrors = $errors->any() && old('ui_context') === 'modal';
+    $openCreateModal = $modalErrors && blank(old('ui_customer_id'));
+    $openEditCustomerId = $modalErrors ? old('ui_customer_id') : null;
 @endphp
 
 <x-layout.app title="Customers">
@@ -9,10 +12,27 @@
             description="Manage customer records for this business."
         >
             <x-slot:primaryAction>
-                <x-ui.button href="{{ route('customers.create') }}">
-                    <x-ui.icon name="plus" class="h-4 w-4" />
-                    Add customer
-                </x-ui.button>
+                <x-customers.quick-form-dialog
+                    name="customer-create"
+                    title="Add customer"
+                    description="Create a business-owned customer record."
+                    :action="route('customers.store')"
+                    method="post"
+                    submit-label="Create customer"
+                    field-id-prefix="customer-create-"
+                    :field-name="$openCreateModal ? old('name', '') : ''"
+                    :field-phone="$openCreateModal ? old('phone', '') : ''"
+                    :field-is-active="$openCreateModal ? (string) old('is_active', '1') === '1' : true"
+                    :open="$openCreateModal"
+                    :show-errors="$openCreateModal"
+                >
+                    <x-slot:trigger>
+                        <x-ui.button href="{{ route('customers.create') }}" x-on:click.prevent="show()">
+                            <x-ui.icon name="plus" class="h-4 w-4" />
+                            Add customer
+                        </x-ui.button>
+                    </x-slot:trigger>
+                </x-customers.quick-form-dialog>
             </x-slot:primaryAction>
         </x-layout.page-header>
 
@@ -40,7 +60,12 @@
         >
             @unless ($isSearch)
                 <x-slot:emptyAction>
-                    <x-ui.button href="{{ route('customers.create') }}">Add customer</x-ui.button>
+                    <x-ui.button
+                        href="{{ route('customers.create') }}"
+                        x-on:click.prevent="$dispatch('sellora-dialog-open', 'customer-create')"
+                    >
+                        Add customer
+                    </x-ui.button>
                 </x-slot:emptyAction>
             @endunless
 
@@ -55,6 +80,10 @@
                 </x-tables.table-header>
                 <tbody>
                     @foreach ($customers as $customer)
+                        @php
+                            $editingThis = $modalErrors
+                                && (string) $openEditCustomerId === (string) $customer->id;
+                        @endphp
                         <x-tables.table-row>
                             <x-tables.table-cell>
                                 <a href="{{ route('customers.edit', $customer) }}" class="font-medium text-foreground hover:text-primary-700">
@@ -73,9 +102,32 @@
                             </x-tables.table-cell>
                             <x-tables.table-cell class="text-right">
                                 <x-tables.table-actions>
-                                    <x-ui.button variant="ghost" size="sm" href="{{ route('customers.edit', $customer) }}">
-                                        Edit
-                                    </x-ui.button>
+                                    <x-customers.quick-form-dialog
+                                        :name="'customer-edit-'.$customer->id"
+                                        title="Edit customer"
+                                        description="Update a business-owned customer record."
+                                        :action="route('customers.update', $customer)"
+                                        method="put"
+                                        submit-label="Save changes"
+                                        :field-id-prefix="'customer-edit-'.$customer->id.'-'"
+                                        :field-name="$editingThis ? old('name', $customer->name) : $customer->name"
+                                        :field-phone="$editingThis ? old('phone', $customer->phone) : $customer->phone"
+                                        :field-is-active="$editingThis ? (string) old('is_active', $customer->is_active ? '1' : '0') === '1' : (bool) $customer->is_active"
+                                        :open="$editingThis"
+                                        :customer-id="$customer->id"
+                                        :show-errors="$editingThis"
+                                    >
+                                        <x-slot:trigger>
+                                            <x-ui.button
+                                                variant="ghost"
+                                                size="sm"
+                                                href="{{ route('customers.edit', $customer) }}"
+                                                x-on:click.prevent="show()"
+                                            >
+                                                Edit
+                                            </x-ui.button>
+                                        </x-slot:trigger>
+                                    </x-customers.quick-form-dialog>
                                 </x-tables.table-actions>
                             </x-tables.table-cell>
                         </x-tables.table-row>

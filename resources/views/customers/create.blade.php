@@ -14,34 +14,12 @@
 
             <x-ui.card>
                 <x-forms.form-section title="Customer details">
-                    <x-forms.form-field label="Name" htmlFor="name" required :error="$errors->first('name')">
-                        <x-forms.input
-                            id="name"
-                            name="name"
-                            value="{{ old('name') }}"
-                            required
-                            :invalid="$errors->has('name')"
-                        />
-                    </x-forms.form-field>
-
-                    <x-forms.form-field label="Phone" htmlFor="phone" :error="$errors->first('phone')">
-                        <x-forms.input
-                            id="phone"
-                            name="phone"
-                            value="{{ old('phone') }}"
-                            :invalid="$errors->has('phone')"
-                        />
-                    </x-forms.form-field>
-
-                    <input type="hidden" name="is_active" value="0">
-                    <x-forms.checkbox
-                        id="is_active"
-                        name="is_active"
-                        value="1"
-                        label="Active"
-                        description="Inactive customers remain available for historical reference."
-                        :checked="(string) old('is_active', '1') === '1'"
-                    />
+                    @include('customers.partials.form-fields', [
+                        'idPrefix' => '',
+                        'name' => old('name', ''),
+                        'phone' => old('phone', ''),
+                        'isActive' => (string) old('is_active', '1') === '1',
+                    ])
                 </x-forms.form-section>
             </x-ui.card>
 

@@ -13,8 +13,8 @@ use Tests\TestCase;
  * Workspace authentication boundary.
  *
  * Guests must not reach business workspace pages. Sign-in remains public for
- * guests; session-expired remains public. Authenticated members reach catalog,
- * inventory, and orders through verified BusinessContext.
+ * guests; session-expired and privacy-policy remain public. Authenticated
+ * members reach catalog, inventory, and orders through verified BusinessContext.
  */
 class WorkspaceAuthBoundaryTest extends TestCase
 {
@@ -73,6 +73,10 @@ class WorkspaceAuthBoundaryTest extends TestCase
         $this->get('/session-expired')
             ->assertOk()
             ->assertSee('Session expired', false);
+
+        $this->get('/privacy-policy')
+            ->assertOk()
+            ->assertSee('Privacy Policy', false);
     }
 
     public function test_authenticated_member_can_open_workspace_and_business_modules(): void

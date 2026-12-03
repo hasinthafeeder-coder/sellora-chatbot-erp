@@ -18,6 +18,7 @@ use App\Domain\Conversations\Models\Message;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -308,7 +309,7 @@ class WhatsAppManualConnectionTest extends TestCase
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
 
-        Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        Http::fake(function (Request $request) {
             $url = $request->url();
 
             if (str_contains($url, '/subscribed_apps')) {
@@ -395,7 +396,9 @@ class WhatsAppManualConnectionTest extends TestCase
 
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
-            ->post(route('chatbot.connections.disconnect', $connection))
+            ->post(route('chatbot.connections.disconnect', $connection), [
+                'confirm_disconnect' => '1',
+            ])
             ->assertRedirect(route('chatbot.platforms.setup', 'whatsapp_business'));
 
         $connection->refresh();
@@ -448,7 +451,7 @@ class WhatsAppManualConnectionTest extends TestCase
             'auto_reply' => true,
         ]);
 
-        app(PlatformConnectionService::class)->disconnect($connection, $business);
+        app(PlatformConnectionService::class)->disconnect($connection, $business, confirmed: true);
 
         Http::fake();
         Queue::fake();
@@ -489,7 +492,7 @@ class WhatsAppManualConnectionTest extends TestCase
 
     private function fakeSuccessfulMetaVerification(): void
     {
-        Http::fake(function (\Illuminate\Http\Client\Request $request) {
+        Http::fake(function (Request $request) {
             $url = $request->url();
 
             if (str_contains($url, '/subscribed_apps')) {

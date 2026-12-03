@@ -276,6 +276,196 @@ document.addEventListener('alpine:init', () => {
     }));
 
     /**
+     * Top-bar workspace search. Display only: the server scopes results to the
+     * active business and to the types the user may view; this component just
+     * debounces the request, renders groups and handles keyboard navigation.
+     */
+    Alpine.data('workspaceSearch', (endpoint, debounceMs = 250, minLength = 2) => ({
+        endpoint,
+        query: '',
+        open: false,
+        loading: false,
+        error: false,
+        groups: [],
+        activeIndex: -1,
+        _timer: null,
+        _controller: null,
+        _requestId: 0,
+
+        get trimmed() {
+            return this.query.trim();
+        },
+
+        get tooShort() {
+            return this.trimmed.length < minLength;
+        },
+
+        get items() {
+            return this.groups.flatMap((group) => group.items);
+        },
+
+        get hasResults() {
+            return this.items.length > 0;
+        },
+
+        get status() {
+            if (this.loading) return 'Searching…';
+            if (this.error) return 'Search is unavailable right now. Try again.';
+            if (this.tooShort) return `Type at least ${minLength} characters to search.`;
+            if (!this.hasResults) return `No results for “${this.trimmed}”.`;
+
+            return `${this.items.length} result${this.items.length === 1 ? '' : 's'} found.`;
+        },
+
+        optionId(item) {
+            const group = this.groups.find((candidate) => candidate.items.includes(item));
+
+            return `workspace-search-${group ? group.key : 'item'}-${item.id}`;
+        },
+
+        isActive(item) {
+            return this.activeIndex >= 0 && this.items[this.activeIndex] === item;
+        },
+
+        get activeDescendant() {
+            const item = this.items[this.activeIndex];
+
+            return item ? this.optionId(item) : null;
+        },
+
+        onInput() {
+            this.open = true;
+            this.activeIndex = -1;
+            window.clearTimeout(this._timer);
+
+            if (this._controller) {
+                this._controller.abort();
+                this._controller = null;
+            }
+
+            this._requestId += 1;
+            this.error = false;
+
+            if (this.tooShort) {
+                this.groups = [];
+                this.loading = false;
+
+                return;
+            }
+
+            this.loading = true;
+            this._timer = window.setTimeout(() => this.fetchResults(), debounceMs);
+        },
+
+        async fetchResults() {
+            const requestId = this._requestId;
+            const controller = new AbortController();
+            this._controller = controller;
+
+            try {
+                const url = `${this.endpoint}?${new URLSearchParams({ q: this.trimmed })}`;
+                const response = await fetch(url, {
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin',
+                    signal: controller.signal,
+                });
+
+                if (!response.ok) {
+                    throw new Error(`Search failed (${response.status})`);
+                }
+
+                const payload = await response.json();
+
+                if (requestId !== this._requestId) return;
+
+                this.groups = Array.isArray(payload.groups) ? payload.groups : [];
+                this.error = false;
+            } catch (exception) {
+                if (exception && exception.name === 'AbortError') return;
+                if (requestId !== this._requestId) return;
+
+                this.groups = [];
+                this.error = true;
+            } finally {
+                if (requestId === this._requestId) {
+                    this.loading = false;
+                    this._controller = null;
+                }
+            }
+        },
+
+        openPanel() {
+            if (this.trimmed.length > 0) {
+                this.open = true;
+            }
+        },
+
+        close() {
+            this.open = false;
+            this.activeIndex = -1;
+        },
+
+        clear() {
+            this.query = '';
+            this.groups = [];
+            this.error = false;
+            this.loading = false;
+            this._requestId += 1;
+            window.clearTimeout(this._timer);
+
+            if (this._controller) {
+                this._controller.abort();
+                this._controller = null;
+            }
+
+            this.close();
+            this.$refs.input?.focus();
+        },
+
+        onEscape() {
+            if (this.open) {
+                this.close();
+            } else if (this.query !== '') {
+                this.clear();
+            }
+        },
+
+        move(delta) {
+            const count = this.items.length;
+
+            if (!this.open) {
+                this.openPanel();
+            }
+
+            if (count === 0) return;
+
+            if (this.activeIndex === -1) {
+                this.activeIndex = delta > 0 ? 0 : count - 1;
+            } else {
+                this.activeIndex = (this.activeIndex + delta + count) % count;
+            }
+
+            this.$nextTick(() => {
+                document.getElementById(this.activeDescendant)?.scrollIntoView({ block: 'nearest' });
+            });
+        },
+
+        onEnter(event) {
+            const item = this.items[this.activeIndex];
+
+            if (item) {
+                event.preventDefault();
+                window.location.assign(item.url);
+            } else if (this.items.length > 0 && !this.loading) {
+                event.preventDefault();
+                window.location.assign(this.items[0].url);
+            } else {
+                event.preventDefault();
+            }
+        },
+    }));
+
+    /**
      * Draft order line editor. Estimated totals are display-only;
      * the server recalculates prices from the catalog on submit.
      */

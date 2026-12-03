@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Ui;
 
+use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Models\User;
@@ -94,6 +95,8 @@ class AccessibilityPrimitivesTest extends TestCase
         $this->assertStringContainsString('x-ref="dialogPanel"', $html);
         $this->assertStringContainsString('onWindowKeydown($event)', $html);
         $this->assertStringContainsString('x-data="dialog()"', $html);
+        $this->assertStringContainsString('sellora-dialog-open.window', $html);
+        $this->assertStringContainsString('sellora-dialog-close.window', $html);
     }
 
     public function test_workspace_shell_exposes_mobile_menu_trigger_ref(): void
@@ -180,7 +183,7 @@ class AccessibilityPrimitivesTest extends TestCase
     }
 
     /**
-     * @return array{0: User, 1: \App\Domain\Businesses\Models\Business}
+     * @return array{0: User, 1: Business}
      */
     private function memberWithBusiness(
         string $name = 'A11y Shell Co',

@@ -17,7 +17,7 @@ The AI may propose:
 - optional `customer_id`
 - payment method
 - `customer_confirmed` (chat gate only — not ERP confirmation)
-- `replace_existing_proposal`
+- `replace_existing_proposal` (accepted for extraction compatibility; see contract below)
 - conversation / idempotency metadata
 
 ## Chat persistence gate (Task 36)
@@ -30,7 +30,16 @@ The AI may propose:
 4. Catalog validation succeeds
 
 Missing details or missing confirmation soft-skip persistence without breaking the customer reply.
-A second confirmation in the same conversation reuses the existing `proposed` order unless `replace_existing_proposal` is true.
+A second confirmation in the same conversation **always reuses** the existing open `proposed` order.
+
+### `replace_existing_proposal` contract (Phase 4B)
+
+| Input | Behavior |
+| --- | --- |
+| `false` / omitted | Skip create; return existing open `proposed` for the conversation |
+| `true` | **Same as false today.** Flag is recorded in assistant metadata (`replace_existing_proposal_requested=true`, `replace_existing_proposal_applied=false`) but does **not** close, supersede, or replace the prior proposal |
+
+Rationale: there is no approved supersede/close status or soft-close rule for proposals (Task 32 / business rules still blocked). Creating a second open `proposed` row without closing the first was the prior unsafe implication and is disabled until a business rule is approved. Do not invent a superseded status or migration for this.
 
 This chat gate is **not** authorized business-member ERP confirmation (LD-1). Task 32 remains blocked.
 

@@ -4,10 +4,12 @@ namespace App\Domain\Chatbot\Integrations\WhatsApp;
 
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
+use App\Domain\Chatbot\Services\ProductImageOutboundService;
 use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
@@ -15,6 +17,8 @@ use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
 use App\Domain\Conversations\Services\ConversationManager;
 use App\Domain\Conversations\Services\HumanHandoverService;
+use App\Domain\Media\Exceptions\MediaException;
+use App\Domain\Media\Services\InboundMediaMessageService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -34,6 +38,8 @@ class WhatsAppInboundProcessor
         private readonly ConversationManager $conversationManager,
         private readonly WhatsAppOutboundDispatcher $outbound,
         private readonly HumanHandoverService $handover,
+        private readonly InboundMediaMessageService $inboundMedia,
+        private readonly ProductImageOutboundService $productImageOutbound,
     ) {}
 
     /**
@@ -194,6 +200,40 @@ class WhatsAppInboundProcessor
                         continue;
                     }
 
+                    if ($type === 'image') {
+                        $mediaId = (string) data_get($message, 'image.id', '');
+                        $caption = data_get($message, 'image.caption');
+                        if ($mediaId !== '') {
+                            $this->handleMediaInbound(
+                                $event,
+                                $connection,
+                                $conversation,
+                                kind: 'image',
+                                providerMediaId: $mediaId,
+                                providerMessageId: $providerMessageId,
+                                caption: is_string($caption) ? $caption : null,
+                            );
+
+                            continue;
+                        }
+                    }
+
+                    if ($type === 'audio' || $type === 'voice') {
+                        $mediaId = (string) (data_get($message, 'audio.id') ?: data_get($message, 'voice.id') ?: '');
+                        if ($mediaId !== '') {
+                            $this->handleMediaInbound(
+                                $event,
+                                $connection,
+                                $conversation,
+                                kind: 'audio',
+                                providerMediaId: $mediaId,
+                                providerMessageId: $providerMessageId,
+                            );
+
+                            continue;
+                        }
+                    }
+
                     $this->persistUnsupportedInbound(
                         $conversation,
                         $event,
@@ -330,6 +370,166 @@ class WhatsAppInboundProcessor
             && $assistant->visibility === MessageVisibility::Customer) {
             $assistant->auto_reply = true;
             $assistant->save();
+            $this->outbound->queueIfApplicable($assistant->fresh());
+
+            $this->productImageOutbound->maybeQueueProductImageReply(
+                $connection,
+                $conversation->fresh(),
+                trim((string) $text),
+                $assistant->fresh(),
+            );
+        }
+    }
+
+    private function handleMediaInbound(
+        PlatformWebhookEvent $event,
+        PlatformConnection $connection,
+        Conversation $conversation,
+        string $kind,
+        string $providerMediaId,
+        ?string $providerMessageId,
+        ?string $caption = null,
+    ): void {
+        if ($providerMessageId !== null) {
+            $existing = $this->findPersistedInbound($providerMessageId);
+            if ($existing !== null && $this->inboundAiProcessingComplete($existing)) {
+                return;
+            }
+        }
+
+        $business = Business::query()->find($connection->business_id);
+        if ($business === null) {
+            $this->persistUnsupportedInbound($conversation, $event, $providerMessageId, $kind);
+
+            return;
+        }
+
+        $conversation->forceFill([
+            'last_customer_inbound_at' => now(),
+            'last_message_at' => now(),
+        ])->save();
+
+        // Capture eligibility before media processing may request handover.
+        $couldAutoReply = $conversation->fresh()->allowsAutomaticAiReplies()
+            && $connection->allowsOutboundDispatch();
+
+        try {
+            $processed = $kind === 'image'
+                ? $this->inboundMedia->processInboundImage(
+                    $connection,
+                    $conversation,
+                    $business,
+                    $providerMediaId,
+                    $caption,
+                )
+                : $this->inboundMedia->processInboundAudio(
+                    $connection,
+                    $conversation,
+                    $business,
+                    $providerMediaId,
+                );
+        } catch (MediaException $e) {
+            Log::warning('whatsapp_inbound_media_failed', [
+                'conversation_id' => $conversation->id,
+                'webhook_event_id' => $event->id,
+                'kind' => $kind,
+                'reason' => $e->reasonCode,
+                'retryable' => $e->retryable,
+            ]);
+
+            if ($e->retryable) {
+                throw new WhatsAppInboundAiRetryableException(
+                    message: 'Transient WhatsApp inbound media failure; queue will retry.',
+                    outcome: AiRequestOutcome::ConnectionError,
+                    conversationId: (int) $conversation->id,
+                    webhookEventId: (int) $event->id,
+                    providerMessageId: $providerMessageId,
+                    previous: $e,
+                );
+            }
+
+            $this->persistCustomerMessage(
+                $conversation,
+                $kind === 'image' ? '[Customer sent an image]' : '[Customer sent a voice message]',
+                $providerMessageId,
+                $event->id,
+                extraMeta: [
+                    'inbound_media_failed' => true,
+                    'failure_reason' => $e->reasonCode,
+                    'ai_processing_complete' => true,
+                ],
+            );
+
+            if ($conversation->fresh()->allowsAutomaticAiReplies()) {
+                $this->handover->requestHandover(
+                    $conversation->fresh(),
+                    HandoverReason::ProviderFailure,
+                    note: 'Inbound '.$kind.' media could not be retrieved or validated.',
+                );
+            }
+
+            return;
+        }
+
+        // Audio transcription feeds the normal AI conversation pipeline.
+        if ($kind === 'audio' && ! ($processed['handover'] ?? false) && ! empty($processed['meta']['from_audio_transcription'])) {
+            $this->handleTextInbound(
+                $event,
+                $connection,
+                $conversation->fresh(),
+                $processed['text'],
+                $providerMessageId,
+                recoveryFinalAttempt: false,
+                recovering: false,
+            );
+
+            $inbound = $providerMessageId !== null ? $this->findPersistedInbound($providerMessageId) : null;
+            if ($inbound !== null) {
+                $inbound->metadata = array_merge($inbound->metadata ?? [], $processed['meta']);
+                $inbound->save();
+            }
+
+            return;
+        }
+
+        $customer = $this->persistCustomerMessage(
+            $conversation,
+            $kind === 'image'
+                ? (trim((string) $caption) !== '' ? trim((string) $caption) : '[Customer sent an image]')
+                : '[Customer sent a voice message]',
+            $providerMessageId,
+            $event->id,
+            extraMeta: array_merge($processed['meta'], [
+                'ai_processing_complete' => true,
+            ]),
+        );
+
+        // Always persist the customer-safe media reply when we already decided one,
+        // even if processing requested handover (limitation / failure explanations).
+        if (! $couldAutoReply && ! ($processed['handover'] ?? false)) {
+            return;
+        }
+
+        if (trim((string) ($processed['text'] ?? '')) === '') {
+            return;
+        }
+
+        $assistant = $conversation->messages()->create([
+            'role' => 'assistant',
+            'visibility' => MessageVisibility::Customer,
+            'content' => $processed['text'],
+            'auto_reply' => true,
+            'delivery_status' => MessageDeliveryStatus::LocalOnly,
+            'metadata' => [
+                'source' => 'whatsapp_webhook',
+                'outcome' => 'success',
+                'in_reply_to_message_id' => $customer->id,
+                'media_reply' => true,
+                'inbound_media_kind' => $kind,
+            ],
+        ]);
+
+        if ($connection->allowsOutboundDispatch()) {
             $this->outbound->queueIfApplicable($assistant->fresh());
         }
     }

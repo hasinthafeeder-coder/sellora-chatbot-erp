@@ -1,12 +1,12 @@
-# Sellora — Production Deployment Runbook (Virtualmin VPS)
+# Sellora — Production Deployment Runbook (Webmin / Virtualmin VPS)
 
 **Document type:** Deployment operations reference (not business-rules authority)  
-**Checked against repo:** 2026-12-01  
-**Authority:** `SELLORA_BUSINESS_RULES_V1` remains authoritative. Task 32 stays blocked.
+**Checked against repo:** 2026-12-03  
+**Authority:** `SELLORA_BUSINESS_RULES_V1` remains authoritative. Task 32 stays blocked (no role matrix, payment-provider subscriptions/webhooks, prepaid credit packs, or live outbound lifecycle notifications).
 
 ## 0. What this runbook covers
 
-Automated (GitHub Actions → SSH) and manual deployment of the Laravel app to the existing Virtualmin VPS layout:
+Automated (GitHub Actions → SSH) and manual deployment of the Laravel app to the existing **Webmin-managed VPS with Virtualmin** layout (Virtualmin is the hosting control panel on top of Webmin; domain/PHP-FPM/docroot settings live there):
 
 | Item | Value |
 | --- | --- |
@@ -21,6 +21,21 @@ Automated (GitHub Actions → SSH) and manual deployment of the Laravel app to t
 This workflow uses **in-place Git updates** under `/home/sellora/app` so Virtualmin’s document root can keep pointing at `…/public`. Release-directory symlink switching is **not** implemented (would require Virtualmin docroot + shared `storage` redesign).
 
 **Rollback of schema-changing migrations is not claimed safe.** See §8.
+
+### 0.1 Env flags that must stay aligned on production `.env`
+
+Do **not** invent §32-blocked features during deploy. Confirm these after every update (also checked by `scripts/deploy/preflight.sh` and `scripts/deploy/post-deploy-smoke.sh`):
+
+| Env | Safe update default | Notes |
+| --- | --- | --- |
+| `SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED` | `false` / unset | Decision 12 kill-switch — stay off until separately authorized |
+| `SELLORA_AI_ELIGIBILITY_ENFORCEMENT` | `false` until plans assigned; then `true` | See `docs/SELLORA_SAAS_PRODUCTION_FOUNDATIONS_V1.md` |
+| `AI_CHAT_RATE_LIMIT_PER_MINUTE` | `20` (or tighter) | `throttle:chat` |
+| `META_OAUTH_LIVE_ENABLED` | `false` until Meta app approved | Not flipped by deploy |
+| `CACHE_STORE` / `QUEUE_CONNECTION` / `SESSION_DRIVER` | `redis` | Required for AI eligibility locks under load |
+| `SESSION_SECURE_COOKIE` | `true` behind HTTPS | Production checklist |
+
+Deploy never overwrites `.env`. Operators merge new keys from `.env.example` manually when needed.
 
 ---
 
@@ -181,7 +196,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now sellora-queue.service
 ```
 
-No chatbot-specific scheduler is registered in-repo; do not invent cron entries without a purpose. Laravel’s `/up` health route and `/api/health` are used for post-deploy checks.
+No Laravel `Schedule::` jobs are registered in-repo (`routes/console.php` has no schedule). Do **not** invent `schedule:run` cron on Webmin/Virtualmin until an approved command exists. Queue workers **are** required for Meta webhooks / inbound AI jobs. Laravel’s `/up` health route and `/api/health` are used for post-deploy checks; run `scripts/deploy/post-deploy-smoke.sh` after each update.
 
 ### 2.6 Ready flag
 
@@ -276,6 +291,7 @@ cd /home/sellora/app
 bash scripts/deploy/preflight.sh
 bash scripts/deploy/deploy.sh --dry-run
 bash scripts/deploy/deploy.sh
+bash scripts/deploy/post-deploy-smoke.sh
 ```
 
 If assets are built on the server instead of CI:
@@ -287,6 +303,94 @@ SELLORA_BUILD_ASSETS_ON_SERVER=1
 
 ---
 
+## 6A. Updating an existing Webmin / Virtualmin build (recommended sequence)
+
+Use this when an older Sellora build is already live under `/home/sellora/app` and you need to land the latest `main` changes **without** enabling §32-blocked items.
+
+### Preconditions
+
+1. VPS app tree is a clean Git checkout (or convert once per §2.2).
+2. `/home/sellora/deploy/deploy.conf` exists (from `deploy.conf.example`).
+3. `READY` flag exists after a successful preflight: `/home/sellora/deploy/READY`.
+4. Production `.env` already has PostgreSQL + Redis; do **not** copy local `.env`.
+5. Supervised queue worker exists (`sellora-queue.service` or equivalent).
+6. Do **not** set `SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED=true`.
+7. Only set `SELLORA_AI_ELIGIBILITY_ENFORCEMENT=true` after Super Admin has assigned billing plans.
+
+### Step-by-step (on VPS as `sellora`, or via `manual-deploy.sh`)
+
+```bash
+# 0) SSH as sellora (never root for deploy)
+ssh sellora@YOUR_VPS_HOST
+cd /home/sellora/app
+
+# 1) Preflight (read-only) — PHP 8.3, extensions, clean tree, env flag INFO lines
+bash scripts/deploy/preflight.sh
+
+# 2) Optional: merge NEW keys into .env from .env.example by hand
+#    (deploy will NOT overwrite .env). Typical new keys since older builds:
+#      SELLORA_AI_ELIGIBILITY_ENFORCEMENT=false
+#      # SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED=false
+#      AI_CHAT_RATE_LIMIT_PER_MINUTE=20
+#      SESSION_SECURE_COOKIE=true
+#    Leave outbound false. Flip AI enforcement only after plans exist.
+
+# 3) Dry-run (no Git/composer/DB/cache mutation; no backups written)
+bash scripts/deploy/deploy.sh --dry-run
+
+# 4) Live update (order inside deploy.sh):
+#    - application-code tar.gz backup
+#    - git fetch + ff-only (or --ref SHA)
+#    - composer install --no-dev (never composer update)
+#    - assets archive or SELLORA_BUILD_ASSETS_ON_SERVER=1
+#    - storage/bootstrap/cache permissions + storage:link if missing
+#    - PostgreSQL pg_dump backup
+#    - php artisan migrate --force
+#    - optimize:clear + config/route/view(/event):cache
+#    - queue:restart
+#    - optional PHP-FPM reload
+#    - HTTP /up + /api/health
+bash scripts/deploy/deploy.sh
+# Prefer maintenance window for schema-heavy releases:
+# bash scripts/deploy/deploy.sh --maintenance
+
+# 5) Post-deploy smoke (read-only verification + flag checks)
+bash scripts/deploy/post-deploy-smoke.sh
+```
+
+From a workstation (builds Vite locally, uploads archive, then runs remote deploy):
+
+```bash
+export SELLORA_SSH_HOST=YOUR_VPS_HOST
+export SELLORA_SSH_USER=sellora
+./scripts/deploy/manual-deploy.sh --dry-run
+./scripts/deploy/manual-deploy.sh
+# then SSH and run post-deploy-smoke.sh, or:
+ssh sellora@YOUR_VPS_HOST 'cd /home/sellora/app && bash scripts/deploy/post-deploy-smoke.sh'
+```
+
+### What deploy does **not** do (by design)
+
+- Does not enable outbound lifecycle notifications, payment providers, prepaid packs, or role matrices
+- Does not run `composer update`, `migrate:fresh`, `db:wipe`, or `git reset --hard` on dirty trees
+- Does not invent `schedule:run` cron — **no in-repo Laravel scheduler jobs** are registered today
+- Does not restart Redis/PostgreSQL
+
+### Webmin / Virtualmin gotchas
+
+| Topic | Guidance |
+| --- | --- |
+| Document root | Virtualmin domain must serve `/home/sellora/app/public`, not `public_html` with an old copy |
+| PHP CLI vs FPM | `php -v` for `sellora` CLI must match the Virtualmin PHP-FPM version (8.3). Mismatched CLI breaks `artisan` while the site “looks fine” |
+| Permissions | `storage/` and `bootstrap/cache` must be writable by the FPM/pool user (`sellora`). Deploy runs `chmod -R ug+rwX` on those trees only |
+| Queue worker | Use systemd `sellora-queue.service` (`queue:work redis`). Webmin “Custom Commands” alone are not durable supervision |
+| Scheduler | Do **not** add `* * * * * php artisan schedule:run` until an approved scheduled command exists in-repo |
+| Redis | Production: `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`, `SESSION_DRIVER=redis`, `REDIS_CLIENT=phpredis` with PHP `redis` ext preferred |
+| Secrets | Keep Gemini/Meta/DB credentials only in VPS `.env`. Never paste into Webmin notes or GitHub deploy secrets |
+| Asset builds | Prefer CI/`manual-deploy.sh` Vite build; server Node is optional via `SELLORA_BUILD_ASSETS_ON_SERVER=1` |
+
+---
+
 ## 7. Verify the live commit
 
 ```bash
@@ -294,12 +398,24 @@ sudo -u sellora -H bash -lc '
   cd /home/sellora/app
   git rev-parse HEAD
   cat storage/app/deploy/REVISION
+  bash scripts/deploy/post-deploy-smoke.sh
   curl -fsS "$(grep ^APP_URL= .env | cut -d= -f2- | tr -d "\"")/up"
   curl -fsS "$(grep ^APP_URL= .env | cut -d= -f2- | tr -d "\"")/api/health"
 '
 ```
 
 GitHub Actions also prints `REVISION` in the “Show deployed revision” step.
+
+Manual verification checklist after an update:
+
+- [ ] `storage/app/deploy/REVISION` matches expected `main` commit
+- [ ] `GET /up` and `GET /api/health` return HTTP 200
+- [ ] `SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED` still false/unset
+- [ ] `SELLORA_AI_ELIGIBILITY_ENFORCEMENT` matches operator intent (plans assigned ⇒ true)
+- [ ] `php artisan queue:failed` empty or understood
+- [ ] `systemctl status sellora-queue` active (or equivalent worker)
+- [ ] Sign-in / register / one tenant dashboard page loads
+- [ ] No live Meta outbound or lifecycle notifications enabled without approval
 
 ---
 
@@ -396,11 +512,19 @@ Application-code archives are **not** a substitute for `.env`, user-upload, or d
 | Queue jobs stuck | `systemctl status sellora-queue`, Redis up, `php artisan queue:restart` |
 | Concurrent deploy error | Wait for flock release; check `storage/app/deploy/deploy.lock` |
 | SSH host key failure | Refresh `SSH_KNOWN_HOSTS` from `ssh-keyscan` |
+| CLI artisan fails, site OK | PHP CLI version ≠ Virtualmin PHP-FPM 8.3; align both |
+| Smoke fails on outbound flag | Set `SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED=false` (or unset) |
+| AI locks / eligibility flaky | Ensure `CACHE_STORE=redis` + phpredis; not `array`/`file` under multi-worker |
 
 ---
 
 ## 11. Related docs
 
+- `docs/SELLORA_SAAS_PRODUCTION_FOUNDATIONS_V1.md` — production env flags, AI eligibility, operator checklist
 - `docs/LOCAL_AUTH_SETUP.md` §5 — VPS admin/demo provisioning (not part of deploy)
 - `docs/chatbot/CHATBOT_OPERATIONS_RUNBOOK_V1.md` — queue / Meta / Gemini ops
 - `scripts/deploy/deploy.conf.example` — non-secret deploy settings
+- `scripts/deploy/preflight.sh` — read-only pre-deploy checks
+- `scripts/deploy/deploy.sh` — non-destructive-guarded production update
+- `scripts/deploy/post-deploy-smoke.sh` — read-only post-deploy verification
+- `scripts/deploy/manual-deploy.sh` — workstation SSH wrapper with Vite asset upload

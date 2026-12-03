@@ -45,6 +45,7 @@ class ProofChatTimeoutTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) {
                 if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
@@ -89,6 +90,7 @@ class ProofChatTimeoutTest extends TestCase
 
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $attempts = 0;
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) use (&$attempts) {
@@ -141,6 +143,7 @@ class ProofChatTimeoutTest extends TestCase
         $calls = 0;
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
             ->andReturnUsing(function (string $systemPrompt) use (&$calls) {
                 $calls++;
