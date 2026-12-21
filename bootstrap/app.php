@@ -23,6 +23,9 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->validateCsrfTokens(except: [
             'integrations/meta/webhook',
+            'integrations/commerce/shopify/*',
+            'integrations/commerce/woocommerce/*',
+            'integrations/stripe/webhook',
         ]);
 
         $middleware->redirectGuestsTo(function (Request $request) {

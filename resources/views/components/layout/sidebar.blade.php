@@ -28,16 +28,16 @@
             class="gap-2.5 px-4"
         @endif
     >
-        <span class="shell-brand-mark" aria-hidden="true">S</span>
+        <span class="shell-brand-mark" aria-hidden="true">{{ \App\Support\Brand::markLetter() }}</span>
         @if ($collapsible)
             <span
                 class="text-base font-semibold tracking-tight text-foreground"
                 x-show="!collapsed"
                 x-cloak
-            >Sellora</span>
-            <span class="sr-only" x-show="collapsed">Sellora</span>
+            >{{ \App\Support\Brand::productName() }}</span>
+            <span class="sr-only" x-show="collapsed">{{ \App\Support\Brand::productName() }}</span>
         @else
-            <span class="text-base font-semibold tracking-tight text-foreground">Sellora</span>
+            <span class="text-base font-semibold tracking-tight text-foreground">{{ \App\Support\Brand::productName() }}</span>
         @endif
     </div>
 

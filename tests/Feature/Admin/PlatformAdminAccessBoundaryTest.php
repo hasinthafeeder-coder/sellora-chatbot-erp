@@ -58,7 +58,7 @@ class PlatformAdminAccessBoundaryTest extends TestCase
         $this->actingAs($admin)
             ->get(route('admin.landing'))
             ->assertOk()
-            ->assertSee('Sellora System Administration', false)
+            ->assertSee('BizBot System Administration', false)
             ->assertSee('Tenant business directory', false);
     }
 

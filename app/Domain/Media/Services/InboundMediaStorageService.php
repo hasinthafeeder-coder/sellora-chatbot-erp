@@ -18,9 +18,28 @@ class InboundMediaStorageService
     /**
      * @param  array{business_id: int, platform_connection_id: int, provider_media_id: string, mime: string, bytes: string, duration_seconds?: ?int}  $payload
      */
+    /**
+     * Normalize provider MIME types before allow-list checks.
+     * Trims whitespace and strips parameters (e.g. `audio/ogg; codecs=opus` → `audio/ogg`).
+     */
+    public function normalizeMimeType(string $mime): string
+    {
+        $mime = strtolower(trim($mime));
+        if ($mime === '') {
+            return '';
+        }
+
+        $semicolon = strpos($mime, ';');
+        if ($semicolon !== false) {
+            $mime = trim(substr($mime, 0, $semicolon));
+        }
+
+        return $mime;
+    }
+
     public function storeDownloaded(array $payload): StoredMediaAsset
     {
-        $mime = strtolower(trim((string) ($payload['mime'] ?? '')));
+        $mime = $this->normalizeMimeType((string) ($payload['mime'] ?? ''));
         $bytes = (string) ($payload['bytes'] ?? '');
         $businessId = (int) ($payload['business_id'] ?? 0);
         $connectionId = (int) ($payload['platform_connection_id'] ?? 0);
@@ -101,6 +120,8 @@ class InboundMediaStorageService
 
     public function assertMimeAndSize(string $mime, int $sizeBytes, string $kind = 'any'): void
     {
+        $mime = $this->normalizeMimeType($mime);
+
         $allowed = match ($kind) {
             'image' => (array) config('sellora.media.inbound_image_mimes', []),
             'audio' => (array) config('sellora.media.inbound_audio_mimes', []),
@@ -130,7 +151,7 @@ class InboundMediaStorageService
 
     public function kindForMime(string $mime): ?string
     {
-        $mime = strtolower(trim($mime));
+        $mime = $this->normalizeMimeType($mime);
         if (in_array($mime, (array) config('sellora.media.inbound_image_mimes', []), true)) {
             return 'image';
         }

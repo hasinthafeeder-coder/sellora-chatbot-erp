@@ -14,6 +14,7 @@ use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
+use App\Domain\FollowUps\Services\ConversationFollowUpService;
 use App\Domain\Security\Services\SecurityAuditLogger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -38,6 +39,7 @@ class ConversationManager
         private readonly ChatOrderProposalPipeline $orderProposalPipeline,
         private readonly FaqLearningService $faqLearning,
         private readonly SecurityAuditLogger $securityAudit,
+        private readonly ConversationFollowUpService $followUps,
     ) {}
 
     /**
@@ -65,6 +67,9 @@ class ConversationManager
             $source,
             $inboundMeta,
         );
+
+        // Cancel obsolete automated nudges when the customer replies.
+        $this->followUps->markCustomerActivity($conversation->fresh() ?? $conversation);
 
         $existingAssistant = $this->findAssistantReplyTo($customerMessage);
         if ($existingAssistant !== null) {

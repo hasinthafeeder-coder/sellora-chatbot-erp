@@ -125,7 +125,7 @@ class AccessibilityPrimitivesTest extends TestCase
             ->get(route('admin.landing'))
             ->assertOk()
             ->assertSee('[x-cloak]{display:none!important}', false)
-            ->assertSee('Sellora System Administration', false);
+            ->assertSee('BizBot System Administration', false);
     }
 
     public function test_settings_validation_error_associates_field_in_http_response(): void

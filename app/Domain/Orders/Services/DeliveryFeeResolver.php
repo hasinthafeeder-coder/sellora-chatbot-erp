@@ -19,15 +19,33 @@ class DeliveryFeeResolver
 {
     public function __construct(
         private readonly BusinessKnowledgeService $knowledge,
+        private readonly DeliveryFeeRuleService $rules = new DeliveryFeeRuleService,
     ) {}
 
     /**
-     * @param  array{delivery_fee_amount?: mixed}  $input
+     * @param  array{
+     *     delivery_fee_amount?: mixed,
+     *     postal_code?: mixed,
+     *     city?: mixed,
+     *     district?: mixed,
+     *     delivery_address?: mixed
+     * }  $input
      */
     public function resolveForCreate(Business $business, array $input): ?string
     {
         if (array_key_exists('delivery_fee_amount', $input) && $input['delivery_fee_amount'] !== null && $input['delivery_fee_amount'] !== '') {
             return Money::of($input['delivery_fee_amount'], 'Delivery fee');
+        }
+
+        $fromRules = $this->rules->resolveAmount(
+            $business,
+            postalCode: isset($input['postal_code']) ? (string) $input['postal_code'] : null,
+            city: isset($input['city']) ? (string) $input['city'] : null,
+            district: isset($input['district']) ? (string) $input['district'] : null,
+        );
+
+        if ($fromRules !== null) {
+            return $fromRules;
         }
 
         $record = $this->knowledge->findForBusiness($business);

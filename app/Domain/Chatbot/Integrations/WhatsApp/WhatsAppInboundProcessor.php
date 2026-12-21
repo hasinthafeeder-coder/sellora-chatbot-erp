@@ -6,6 +6,7 @@ use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
+use App\Domain\Attribution\Services\ConversationAttributionService;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
@@ -40,6 +41,7 @@ class WhatsAppInboundProcessor
         private readonly HumanHandoverService $handover,
         private readonly InboundMediaMessageService $inboundMedia,
         private readonly ProductImageOutboundService $productImageOutbound,
+        private readonly ConversationAttributionService $attributions,
     ) {}
 
     /**
@@ -144,6 +146,11 @@ class WhatsAppInboundProcessor
                         continue;
                     }
 
+                    $referral = $message['referral'] ?? null;
+                    if (is_array($referral)) {
+                        $this->attributions->captureWhatsAppReferral($conversation, $referral);
+                    }
+
                     $text = data_get($message, 'text.body');
                     $isText = $type === 'text' && is_string($text) && trim($text) !== '';
 
@@ -157,12 +164,9 @@ class WhatsAppInboundProcessor
                                 'platform_connection_id' => $connection->id,
                                 'provider_message_id' => $providerMessageId,
                                 'customer_message_id' => $existingInbound->id,
+                                'message_type' => $type,
                                 'ai_complete' => $this->inboundAiProcessingComplete($existingInbound),
                             ]);
-
-                            if (! $isText) {
-                                continue;
-                            }
 
                             if ($this->inboundAiProcessingComplete($existingInbound)) {
                                 $this->ensureOutboundForCompletedInbound($existingInbound, $connection);
@@ -170,13 +174,24 @@ class WhatsAppInboundProcessor
                                 continue;
                             }
 
+                            // Text and media-converted turns: resume ConversationManager using
+                            // persisted customer content (avoids re-transcription / re-vision).
                             $this->logRecoveryAttempt($event, $conversation, $providerMessageId, $existingInbound, $recoveryFinalAttempt);
+
+                            $recoveryContent = trim((string) $existingInbound->content);
+                            if ($recoveryContent === '' && $isText) {
+                                $recoveryContent = trim((string) $text);
+                            }
+
+                            if ($recoveryContent === '') {
+                                continue;
+                            }
 
                             $this->handleTextInbound(
                                 $event,
                                 $connection,
                                 $conversation->fresh(),
-                                trim((string) $text),
+                                $recoveryContent,
                                 $providerMessageId,
                                 recoveryFinalAttempt: $recoveryFinalAttempt,
                                 recovering: true,
@@ -212,6 +227,7 @@ class WhatsAppInboundProcessor
                                 providerMediaId: $mediaId,
                                 providerMessageId: $providerMessageId,
                                 caption: is_string($caption) ? $caption : null,
+                                recoveryFinalAttempt: $recoveryFinalAttempt,
                             );
 
                             continue;
@@ -228,6 +244,7 @@ class WhatsAppInboundProcessor
                                 kind: 'audio',
                                 providerMediaId: $mediaId,
                                 providerMessageId: $providerMessageId,
+                                recoveryFinalAttempt: $recoveryFinalAttempt,
                             );
 
                             continue;
@@ -245,6 +262,9 @@ class WhatsAppInboundProcessor
         }
     }
 
+    /**
+     * @param  array<string, mixed>  $extraInboundMeta
+     */
     private function handleTextInbound(
         PlatformWebhookEvent $event,
         PlatformConnection $connection,
@@ -253,6 +273,7 @@ class WhatsAppInboundProcessor
         ?string $providerMessageId,
         bool $recoveryFinalAttempt = false,
         bool $recovering = false,
+        array $extraInboundMeta = [],
     ): void {
         $conversation->forceFill([
             'last_customer_inbound_at' => now(),
@@ -268,12 +289,12 @@ class WhatsAppInboundProcessor
                 $text,
                 $providerMessageId,
                 $event->id,
-                extraMeta: [
+                extraMeta: array_merge($extraInboundMeta, [
                     'ai_suppressed' => true,
                     'conversation_status' => $conversation->status?->value,
                     'outbound_enabled' => $connection->allowsOutboundDispatch(),
                     'ai_processing_complete' => true,
-                ],
+                ]),
             );
 
             Log::info('whatsapp_inbound_ai_suppressed', [
@@ -303,12 +324,12 @@ class WhatsAppInboundProcessor
                 $conversation->fresh(),
                 $text,
                 source: 'whatsapp_webhook',
-                inboundMeta: [
+                inboundMeta: array_merge([
                     'provider_message_id' => $providerMessageId,
                     'webhook_event_id' => $event->id,
                     'ai_recovery_final_attempt' => $recoveryFinalAttempt,
                     'ai_recovering' => $recovering,
-                ],
+                ], $extraInboundMeta),
             );
         } catch (Throwable $e) {
             $this->ensureProviderMessageIdLinked($conversation, $providerMessageId);
@@ -372,13 +393,41 @@ class WhatsAppInboundProcessor
             $assistant->save();
             $this->outbound->queueIfApplicable($assistant->fresh());
 
-            $this->productImageOutbound->maybeQueueProductImageReply(
-                $connection,
-                $conversation->fresh(),
-                trim((string) $text),
-                $assistant->fresh(),
-            );
+            // Image-vision turns use synthetic text that contains "photo" and may name
+            // catalog products — that must not be treated as a customer photo request.
+            if (! $this->shouldSkipProductImageOutboundForMediaTurn($providerMessageId, $extraInboundMeta)) {
+                $this->productImageOutbound->maybeQueueProductImageReply(
+                    $connection,
+                    $conversation->fresh(),
+                    trim((string) $text),
+                    $assistant->fresh(),
+                );
+            }
         }
+    }
+
+    /**
+     * Skip product-image request detection for inbound image-vision customer turns.
+     * Ordinary text (and audio transcription) photo requests remain eligible.
+     *
+     * @param  array<string, mixed>  $extraInboundMeta
+     */
+    private function shouldSkipProductImageOutboundForMediaTurn(
+        ?string $providerMessageId,
+        array $extraInboundMeta,
+    ): bool {
+        if ((bool) ($extraInboundMeta['from_image_vision'] ?? false) === true) {
+            return true;
+        }
+
+        if ($providerMessageId === null || $providerMessageId === '') {
+            return false;
+        }
+
+        $inbound = $this->findPersistedInbound($providerMessageId);
+
+        return $inbound !== null
+            && (bool) data_get($inbound->metadata, 'from_image_vision') === true;
     }
 
     private function handleMediaInbound(
@@ -389,11 +438,29 @@ class WhatsAppInboundProcessor
         string $providerMediaId,
         ?string $providerMessageId,
         ?string $caption = null,
+        bool $recoveryFinalAttempt = false,
     ): void {
         if ($providerMessageId !== null) {
             $existing = $this->findPersistedInbound($providerMessageId);
-            if ($existing !== null && $this->inboundAiProcessingComplete($existing)) {
-                return;
+            if ($existing !== null) {
+                if ($this->inboundAiProcessingComplete($existing)) {
+                    return;
+                }
+
+                // Incomplete AI after media already became customer text: resume without re-analysis.
+                if ($this->mediaTurnAlreadyAnalyzed($existing)) {
+                    $this->handleTextInbound(
+                        $event,
+                        $connection,
+                        $conversation->fresh(),
+                        trim((string) $existing->content),
+                        $providerMessageId,
+                        recoveryFinalAttempt: $recoveryFinalAttempt,
+                        recovering: true,
+                    );
+
+                    return;
+                }
             }
         }
 
@@ -471,23 +538,33 @@ class WhatsAppInboundProcessor
             return;
         }
 
-        // Audio transcription feeds the normal AI conversation pipeline.
-        if ($kind === 'audio' && ! ($processed['handover'] ?? false) && ! empty($processed['meta']['from_audio_transcription'])) {
+        // Successful image vision / audio transcription → ConversationManager pipeline.
+        $feedsTextPipeline = ! ($processed['handover'] ?? false) && (
+            ($kind === 'audio' && ! empty($processed['meta']['from_audio_transcription']))
+            || ($kind === 'image' && ! empty($processed['meta']['from_image_vision']))
+        );
+
+        if ($feedsTextPipeline) {
+            // Durable analysis checkpoint before ConversationManager: retries can resume
+            // from persisted content/meta without re-running vision or transcription.
+            $this->persistCustomerMessage(
+                $conversation,
+                $processed['text'],
+                $providerMessageId,
+                $event->id,
+                extraMeta: $processed['meta'],
+            );
+
             $this->handleTextInbound(
                 $event,
                 $connection,
                 $conversation->fresh(),
                 $processed['text'],
                 $providerMessageId,
-                recoveryFinalAttempt: false,
+                recoveryFinalAttempt: $recoveryFinalAttempt,
                 recovering: false,
+                extraInboundMeta: $processed['meta'],
             );
-
-            $inbound = $providerMessageId !== null ? $this->findPersistedInbound($providerMessageId) : null;
-            if ($inbound !== null) {
-                $inbound->metadata = array_merge($inbound->metadata ?? [], $processed['meta']);
-                $inbound->save();
-            }
 
             return;
         }
@@ -532,6 +609,26 @@ class WhatsAppInboundProcessor
         if ($connection->allowsOutboundDispatch()) {
             $this->outbound->queueIfApplicable($assistant->fresh());
         }
+    }
+
+    /**
+     * True when inbound media was already analysed into customer text (vision/transcription).
+     */
+    private function mediaTurnAlreadyAnalyzed(Message $inbound): bool
+    {
+        if ((bool) data_get($inbound->metadata, 'from_audio_transcription') === true) {
+            return true;
+        }
+
+        if ((bool) data_get($inbound->metadata, 'from_image_vision') === true) {
+            return true;
+        }
+
+        if ((bool) data_get($inbound->metadata, 'vision_processed') === true) {
+            return true;
+        }
+
+        return false;
     }
 
     private function ensureOutboundForCompletedInbound(Message $inbound, PlatformConnection $connection): void

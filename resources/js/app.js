@@ -40,15 +40,15 @@ function isUsableFocusTarget(el) {
 }
 
 document.addEventListener('alpine:init', () => {
-    Alpine.data('appShell', () => ({
+    Alpine.data('appShell', (storageKey = 'sellora.sidebarCollapsed') => ({
         mobileOpen: false,
         collapsed: false,
+        storageKey,
 
         init() {
             try {
                 this.collapsed =
-                    window.localStorage.getItem('sellora.sidebarCollapsed') ===
-                    '1';
+                    window.localStorage.getItem(this.storageKey) === '1';
             } catch {
                 this.collapsed = false;
             }
@@ -56,7 +56,7 @@ document.addEventListener('alpine:init', () => {
             this.$watch('collapsed', (value) => {
                 try {
                     window.localStorage.setItem(
-                        'sellora.sidebarCollapsed',
+                        this.storageKey,
                         value ? '1' : '0',
                     );
                 } catch {

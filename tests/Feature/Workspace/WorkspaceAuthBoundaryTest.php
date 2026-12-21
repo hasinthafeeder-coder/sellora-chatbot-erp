@@ -57,7 +57,8 @@ class WorkspaceAuthBoundaryTest extends TestCase
         }
 
         $this->get('/')
-            ->assertRedirect('/dashboard');
+            ->assertOk()
+            ->assertSee('BizBot by FeederGlobal', false);
 
         $this->get('/dashboard')
             ->assertRedirect(route('sign-in'));
@@ -77,6 +78,10 @@ class WorkspaceAuthBoundaryTest extends TestCase
         $this->get('/privacy-policy')
             ->assertOk()
             ->assertSee('Privacy Policy', false);
+
+        $this->get('/terms-of-service')
+            ->assertOk()
+            ->assertSee('Terms of Service', false);
     }
 
     public function test_authenticated_member_can_open_workspace_and_business_modules(): void

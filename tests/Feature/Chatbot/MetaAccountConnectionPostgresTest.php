@@ -102,7 +102,7 @@ class MetaAccountConnectionPostgresTest extends TestCase
         $this->assertNotNull(PlatformOAuthState::query()->whereKey($state->id)->value('consumed_at'));
     }
 
-    public function test_competing_reconnects_cannot_overwrite_working_connection(): void
+    public function test_competing_distinct_page_connects_succeed_without_overwriting_existing(): void
     {
         if (! $this->postgresReady) {
             $this->markTestSkipped('PostgreSQL test database is not available.');
@@ -137,17 +137,15 @@ class MetaAccountConnectionPostgresTest extends TestCase
         });
 
         $accepted = count(array_filter($results, fn (array $r): bool => $r['exit'] === 0));
-        $rejected = count(array_filter($results, fn (array $r): bool => $r['exit'] === 2));
 
-        $this->assertSame(0, $accepted, 'No competing different-account reconnect may succeed.');
-        $this->assertSame($workers, $rejected);
+        $this->assertSame($workers, $accepted, 'Distinct Pages may connect concurrently for one business.');
 
         $existing->refresh();
         $this->assertSame(PlatformConnectionStatus::Connected, $existing->status);
         $this->assertSame('page-keep', $existing->external_account_id);
         $this->assertSame('keep-token', $existing->credentials['page_access_token'] ?? null);
         $this->assertSame(
-            1,
+            1 + $workers,
             PlatformConnection::query()
                 ->where('business_id', $business->id)
                 ->whereNull('disconnected_at')
@@ -220,7 +218,7 @@ class MetaAccountConnectionPostgresTest extends TestCase
         $this->assertSame($acceptedBusinessIds[0], $owners[0]);
     }
 
-    public function test_whatsapp_connection_unchanged_after_conflicting_concurrent_reconnects(): void
+    public function test_whatsapp_distinct_phone_connects_succeed_without_disabling_existing(): void
     {
         if (! $this->postgresReady) {
             $this->markTestSkipped('PostgreSQL test database is not available.');
@@ -259,7 +257,7 @@ class MetaAccountConnectionPostgresTest extends TestCase
         });
 
         $accepted = count(array_filter($results, fn (array $r): bool => $r['exit'] === 0));
-        $this->assertSame(0, $accepted);
+        $this->assertSame($workers, $accepted, 'Distinct WhatsApp phones may connect concurrently.');
 
         $existing->refresh();
         $this->assertSame(PlatformConnectionStatus::Connected, $existing->status);
@@ -268,7 +266,7 @@ class MetaAccountConnectionPostgresTest extends TestCase
         $this->assertTrue((bool) $existing->outbound_enabled);
         $this->assertTrue((bool) $existing->webhook_subscribed);
         $this->assertSame(
-            1,
+            1 + $workers,
             PlatformConnection::query()->where('business_id', $business->id)->count()
         );
     }

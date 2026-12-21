@@ -25,6 +25,8 @@ class RegisterRequest extends FormRequest
             'is_platform_admin' => ['prohibited'],
             'role' => ['prohibited'],
             'business_id' => ['prohibited'],
+            // Intent is a session hint only — prices/entitlements are never accepted from the client.
+            'intent' => ['sometimes', 'nullable', 'string', 'in:subscribe,top_up'],
         ];
     }
 }

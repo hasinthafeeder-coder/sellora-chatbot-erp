@@ -2,6 +2,7 @@
 
 namespace App\Domain\Analytics\Services;
 
+use App\Domain\Billing\Services\TenantCreditDashboardService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Expenses\Models\Expense;
 use App\Domain\Orders\Enums\OrderStatus;
@@ -24,6 +25,7 @@ class TenantWorkspaceDashboardService
 {
     public function __construct(
         private readonly TenantChatbotAnalyticsService $chatbotAnalytics,
+        private readonly TenantCreditDashboardService $creditDashboard,
     ) {}
 
     /**
@@ -44,11 +46,13 @@ class TenantWorkspaceDashboardService
          * } $range
          */
         $range = $chatbot['range'];
+        $creditOverview = $this->creditDashboard->overview($business);
 
         return [
             'range' => $range,
             'ai' => $this->aiMetrics($chatbot),
             'billing' => $chatbot['billing'],
+            'credits' => $creditOverview,
             'orders' => $this->orderMetrics($business, $range['starts_at'], $range['ends_at']),
             'expenses' => $this->expenseMetrics($business, $range['from_date'], $range['to_date']),
             'lifecycle' => $this->lifecycleMetrics($business, $range['starts_at'], $range['ends_at']),
@@ -268,6 +272,7 @@ class TenantWorkspaceDashboardService
             'low_stock' => 'Unavailable: inventory has stock_quantity movements but no reorder/low-stock threshold rule.',
             'ai' => 'Inbound/outbound AI activity and handovers come from TenantChatbotAnalyticsService period metrics; gateway success/failure from ai_request_events.',
             'billing' => 'Calendar-month hybrid allowance overview via AiUsageBillingService. Extra charges are estimates only.',
+            'credits' => 'AI credit balances from CreditAccountService / TenantCreditDashboardService (ledger). Distinct from hybrid unit allowance.',
         ];
     }
 }

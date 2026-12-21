@@ -1,7 +1,7 @@
 <x-layout.admin title="System Administration">
     <x-layout.page-header
         title="System administration"
-        description="Platform administration for FeederDigital operators. Tenant workspace access remains separate and membership-gated."
+        description="Platform administration for {{ \App\Support\Brand::operatorName() }} operators. Tenant workspace access remains separate and membership-gated."
     />
 
     <div class="space-y-8">
@@ -13,10 +13,10 @@
                 <div class="min-w-0 space-y-1">
                     <p class="text-helper font-semibold tracking-wider uppercase">Platform boundary</p>
                     <h2 class="truncate text-xl font-semibold tracking-tight text-foreground">
-                        Sellora System Administration
+                        {{ \App\Support\Brand::productName() }} System Administration
                     </h2>
                     <p class="text-helper">
-                        No tenant BusinessContext · billing estimates only · no payment collection
+                        No tenant BusinessContext · billing estimates only · Stripe webhooks verify payments
                     </p>
                 </div>
                 <div class="flex flex-wrap gap-2">
@@ -87,6 +87,15 @@
                     <span class="min-w-0">
                         <span class="text-card-heading block">Tenant usage</span>
                         <span class="text-helper mt-0.5 block">Inspect period summaries and ledger outcomes.</span>
+                    </span>
+                </a>
+                <a href="{{ route('admin.billing.profitability.index') }}" class="workspace-shortcut">
+                    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-700">
+                        <x-ui.icon name="bar-chart-3" class="h-5 w-5" />
+                    </span>
+                    <span class="min-w-0">
+                        <span class="text-card-heading block">Credits &amp; profitability</span>
+                        <span class="text-helper mt-0.5 block">AI credit balances, provider cost, and contribution estimates.</span>
                     </span>
                 </a>
             </div>

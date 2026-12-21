@@ -53,7 +53,7 @@ class AdminAuthenticationTest extends TestCase
 
         $this->get(route('admin.landing'))
             ->assertOk()
-            ->assertSee('Sellora System Administration', false);
+            ->assertSee('BizBot System Administration', false);
     }
 
     public function test_invalid_admin_credentials_show_generic_error(): void

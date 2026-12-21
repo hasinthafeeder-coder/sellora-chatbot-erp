@@ -3,15 +3,22 @@
 use App\Http\Controllers\Admin\AdminLandingController;
 use App\Http\Controllers\Admin\BillingAssignmentController;
 use App\Http\Controllers\Admin\BillingPlanController;
+use App\Http\Controllers\Admin\BillingProfitabilityController;
 use App\Http\Controllers\Admin\BillingUsageController as AdminBillingUsageController;
 use App\Http\Controllers\Admin\BusinessDirectoryController;
 use App\Http\Controllers\Admin\PlatformAnalyticsController;
+use App\Http\Controllers\Admin\StripeBillingHealthController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Chat\ConversationController;
 use App\Http\Controllers\Chat\MessageController;
+use App\Http\Controllers\Integrations\CommerceWebhookController;
 use App\Http\Controllers\Integrations\MetaOAuthController;
 use App\Http\Controllers\Integrations\MetaWebhookController;
+use App\Http\Controllers\Integrations\StripeWebhookController;
+use App\Http\Controllers\Marketing\LandingController;
+use App\Http\Controllers\Workspace\MetaMarketingController;
+use App\Http\Controllers\Workspace\BillingCheckoutController;
 use App\Http\Controllers\Workspace\BillingUsageController;
 use App\Http\Controllers\Workspace\BusinessController;
 use App\Http\Controllers\Workspace\BusinessFaqController;
@@ -19,19 +26,22 @@ use App\Http\Controllers\Workspace\BusinessKnowledgeController;
 use App\Http\Controllers\Workspace\CategoryController;
 use App\Http\Controllers\Workspace\ChatbotAnalyticsController;
 use App\Http\Controllers\Workspace\ChatbotControlCenterController;
+use App\Http\Controllers\Workspace\CommerceConnectionController;
 use App\Http\Controllers\Workspace\ConversationInboxController;
 use App\Http\Controllers\Workspace\ConversationsProofController;
 use App\Http\Controllers\Workspace\CustomerController;
 use App\Http\Controllers\Workspace\DashboardController;
+use App\Http\Controllers\Workspace\DeliveryFeeRuleController;
 use App\Http\Controllers\Workspace\ExpenseController;
 use App\Http\Controllers\Workspace\FeederConnectionController;
+use App\Http\Controllers\Workspace\FollowUpSettingsController;
 use App\Http\Controllers\Workspace\InventoryController;
 use App\Http\Controllers\Workspace\OrderController;
 use App\Http\Controllers\Workspace\OrderPaymentController;
-use App\Http\Controllers\Workspace\PlaceholderController;
 use App\Http\Controllers\Workspace\ProductController;
 use App\Http\Controllers\Workspace\ProductImageController;
 use App\Http\Controllers\Workspace\PurchaseController;
+use App\Http\Controllers\Workspace\ReportController;
 use App\Http\Controllers\Workspace\SalesController;
 use App\Http\Controllers\Workspace\SettingsController;
 use App\Http\Controllers\Workspace\StaffInboxController;
@@ -54,7 +64,16 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Route::redirect('/', '/dashboard');
+/*
+|--------------------------------------------------------------------------
+| Public marketing site (BizBot by FeederGlobal)
+|--------------------------------------------------------------------------
+|
+| Guests and authenticated users may view the landing page. Authenticated
+| workspace routes remain under /dashboard and related paths.
+|
+*/
+Route::get('/', LandingController::class)->name('home');
 
 /*
 |--------------------------------------------------------------------------
@@ -97,6 +116,7 @@ Route::view('/session-expired', 'pages.session-expired')->name('session-expired'
 |
 */
 Route::view('/privacy-policy', 'pages.privacy-policy')->name('privacy-policy');
+Route::view('/terms-of-service', 'pages.terms-of-service')->name('terms-of-service');
 
 /*
 |--------------------------------------------------------------------------
@@ -111,6 +131,19 @@ Route::get('/integrations/meta/webhook', [MetaWebhookController::class, 'verify'
     ->name('integrations.meta.webhook.verify');
 Route::post('/integrations/meta/webhook', [MetaWebhookController::class, 'receive'])
     ->name('integrations.meta.webhook.receive');
+
+Route::post('/integrations/commerce/shopify/{token}', [CommerceWebhookController::class, 'shopify'])
+    ->name('integrations.commerce.shopify.webhook');
+Route::post('/integrations/commerce/woocommerce/{token}', [CommerceWebhookController::class, 'woocommerce'])
+    ->name('integrations.commerce.woocommerce.webhook');
+
+/*
+|--------------------------------------------------------------------------
+| Stripe webhooks (no session CSRF — signature verified)
+|--------------------------------------------------------------------------
+*/
+Route::post('/integrations/stripe/webhook', StripeWebhookController::class)
+    ->name('integrations.stripe.webhook');
 
 /*
 |--------------------------------------------------------------------------
@@ -159,6 +192,14 @@ Route::middleware(['auth', 'platform.admin'])
 
         Route::get('/billing/usage', [AdminBillingUsageController::class, 'index'])
             ->name('billing.usage.index');
+
+        Route::get('/billing/profitability', [BillingProfitabilityController::class, 'index'])
+            ->name('billing.profitability.index');
+        Route::get('/billing/profitability/businesses/{business}', [BillingProfitabilityController::class, 'show'])
+            ->name('billing.profitability.show');
+
+        Route::get('/billing/stripe', StripeBillingHealthController::class)
+            ->name('billing.stripe.health');
     });
 
 Route::middleware('auth')->group(function () {
@@ -220,6 +261,17 @@ Route::middleware('auth')->group(function () {
         | counts, and honest billing empty states. Meta OAuth start/callback below.
         */
         Route::get('/billing/usage', [BillingUsageController::class, 'index'])->name('billing.usage');
+        Route::get('/billing/top-up', [BillingCheckoutController::class, 'topUp'])->name('billing.top-up');
+        Route::post('/billing/checkout/subscription', [BillingCheckoutController::class, 'startSubscription'])
+            ->middleware('throttle:auth')
+            ->name('billing.checkout.subscription');
+        Route::post('/billing/checkout/top-up', [BillingCheckoutController::class, 'startTopUp'])
+            ->middleware('throttle:auth')
+            ->name('billing.checkout.top-up');
+        Route::get('/billing/checkout/success', [BillingCheckoutController::class, 'success'])
+            ->name('billing.checkout.success');
+        Route::get('/billing/checkout/cancel', [BillingCheckoutController::class, 'cancel'])
+            ->name('billing.checkout.cancel');
 
         Route::get('/chatbot', [ChatbotControlCenterController::class, 'index'])->name('chatbot.index');
         Route::get('/chatbot/analytics', ChatbotAnalyticsController::class)->name('chatbot.analytics');
@@ -328,10 +380,37 @@ Route::middleware('auth')->group(function () {
         Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('/customers/create', [CustomerController::class, 'create'])->name('customers.create');
         Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
+        Route::get('/customers/{customer}', [CustomerController::class, 'show'])->name('customers.show');
         Route::get('/customers/{customer}/edit', [CustomerController::class, 'edit'])->name('customers.edit');
         Route::put('/customers/{customer}', [CustomerController::class, 'update'])->name('customers.update');
         Route::post('/customers/{customer}/deactivate', [CustomerController::class, 'deactivate'])
             ->name('customers.deactivate');
+
+        Route::get('/delivery-fees', [DeliveryFeeRuleController::class, 'index'])->name('delivery-fees.index');
+        Route::post('/delivery-fees', [DeliveryFeeRuleController::class, 'store'])->name('delivery-fees.store');
+        Route::post('/delivery-fees/{deliveryFeeRule}/deactivate', [DeliveryFeeRuleController::class, 'deactivate'])
+            ->name('delivery-fees.deactivate');
+
+        Route::get('/chatbot/follow-ups', [FollowUpSettingsController::class, 'edit'])->name('follow-ups.settings');
+        Route::put('/chatbot/follow-ups', [FollowUpSettingsController::class, 'update'])->name('follow-ups.settings.update');
+
+        Route::get('/integrations/commerce', [CommerceConnectionController::class, 'index'])
+            ->name('integrations.commerce.index');
+        Route::post('/integrations/commerce/connect', [CommerceConnectionController::class, 'connect'])
+            ->name('integrations.commerce.connect');
+        Route::post('/integrations/commerce/disconnect', [CommerceConnectionController::class, 'disconnect'])
+            ->name('integrations.commerce.disconnect');
+        Route::post('/integrations/commerce/pull', [CommerceConnectionController::class, 'pull'])
+            ->name('integrations.commerce.pull');
+
+        Route::get('/integrations/meta-ads', [MetaMarketingController::class, 'show'])
+            ->name('integrations.meta-ads.show');
+        Route::post('/integrations/meta-ads/connect', [MetaMarketingController::class, 'connect'])
+            ->name('integrations.meta-ads.connect');
+        Route::post('/integrations/meta-ads/disconnect', [MetaMarketingController::class, 'disconnect'])
+            ->name('integrations.meta-ads.disconnect');
+        Route::post('/integrations/meta-ads/sync', [MetaMarketingController::class, 'sync'])
+            ->name('integrations.meta-ads.sync');
 
         Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
         Route::get('/suppliers/create', [SupplierController::class, 'create'])->name('suppliers.create');
@@ -373,13 +452,10 @@ Route::middleware('auth')->group(function () {
             ->name('integrations.feeder.connect');
         Route::post('/integrations/feeder/revoke', [FeederConnectionController::class, 'revoke'])
             ->name('integrations.feeder.revoke');
-    });
 
-    Route::get('/reports', PlaceholderController::class)
-        ->defaults('title', 'Reports')
-        ->defaults('description', 'Business reports and insights.')
-        ->defaults('phaseNote', 'Reporting will be implemented in the Finance phase.')
-        ->name('reports');
+        Route::get('/reports', [ReportController::class, 'index'])->name('reports');
+        Route::get('/reports/sales.csv', [ReportController::class, 'exportSalesCsv'])->name('reports.sales-csv');
+    });
 });
 
 /*

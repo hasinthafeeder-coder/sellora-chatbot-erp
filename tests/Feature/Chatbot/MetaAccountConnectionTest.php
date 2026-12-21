@@ -292,6 +292,89 @@ class MetaAccountConnectionTest extends TestCase
         $this->assertSame('token-2', $connection->credentials['page_access_token']);
     }
 
+    public function test_whatsapp_multi_phone_requires_selection_before_connected(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $state = app(OAuthStateService::class)->issue($business, $user, PlatformIdentifier::WhatsappBusiness);
+
+        Http::fake([
+            'graph.facebook.com/*/oauth/access_token*' => Http::response([
+                'access_token' => 'EAAG-wa-user-secret',
+                'token_type' => 'bearer',
+                'expires_in' => 3600,
+            ], 200),
+            'graph.facebook.com/*/me/businesses*' => Http::response([
+                'data' => [[
+                    'id' => 'biz-1',
+                    'owned_whatsapp_business_accounts' => [
+                        'data' => [[
+                            'id' => 'waba-1',
+                            'name' => 'WABA One',
+                            'phone_numbers' => [
+                                'data' => [
+                                    [
+                                        'id' => 'phone-wa-1',
+                                        'display_phone_number' => '+94771111111',
+                                        'verified_name' => 'WA Phone One',
+                                    ],
+                                    [
+                                        'id' => 'phone-wa-2',
+                                        'display_phone_number' => '+94772222222',
+                                        'verified_name' => 'WA Phone Two',
+                                    ],
+                                ],
+                            ],
+                        ]],
+                    ],
+                ]],
+            ], 200),
+            'graph.facebook.com/*/waba-1/subscribed_apps*' => Http::response(['success' => true], 200),
+        ]);
+
+        $response = $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->get(route('integrations.meta.oauth.callback', [
+                'state' => $state->state,
+                'code' => 'auth-code-wa-multi',
+            ]));
+
+        $this->assertSame(0, PlatformConnection::query()->count());
+        $pending = PlatformOAuthPendingSelection::query()->first();
+        $this->assertNotNull($pending);
+        $this->assertSame(PlatformIdentifier::WhatsappBusiness, $pending->platform);
+
+        $response->assertRedirect(route('integrations.meta.oauth.select', [
+            'platform' => 'whatsapp_business',
+            'selection' => $pending->selection_token,
+        ]));
+
+        $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->get(route('integrations.meta.oauth.select', [
+                'platform' => 'whatsapp_business',
+                'selection' => $pending->selection_token,
+            ]))
+            ->assertOk()
+            ->assertSee('WA Phone One', false)
+            ->assertSee('WA Phone Two', false)
+            ->assertDontSee('EAAG-wa-user-secret', false);
+
+        $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->post(route('integrations.meta.oauth.select.submit', 'whatsapp_business'), [
+                'selection_token' => $pending->selection_token,
+                'phone_number_id' => 'phone-wa-2',
+            ])
+            ->assertRedirect(route('chatbot.platforms.setup', 'whatsapp_business'));
+
+        $connection = PlatformConnection::query()->first();
+        $this->assertNotNull($connection);
+        $this->assertSame('phone-wa-2', $connection->external_account_id);
+        $this->assertSame('WA Phone Two', $connection->display_name);
+        $this->assertSame('EAAG-wa-user-secret', $connection->credentials['access_token']);
+        $this->assertSame('phone-wa-2', $connection->credentials['phone_number_id']);
+    }
+
     public function test_instagram_oauth_binds_professional_account_id(): void
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
@@ -336,7 +419,7 @@ class MetaAccountConnectionTest extends TestCase
         $this->assertFalse((bool) data_get($connection->provider_metadata, 'messaging_ready'));
     }
 
-    public function test_existing_whatsapp_connection_preserved_when_oauth_targets_different_phone(): void
+    public function test_existing_whatsapp_connection_preserved_when_oauth_connects_different_phone(): void
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
 
@@ -374,21 +457,26 @@ class MetaAccountConnectionTest extends TestCase
                     ],
                 ]],
             ], 200),
+            'graph.facebook.com/*/waba-1/subscribed_apps*' => Http::response(['success' => true], 200),
         ]);
 
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
             ->get(route('integrations.meta.oauth.callback', [
                 'state' => $state->state,
-                'code' => 'auth-code-conflict',
+                'code' => 'auth-code-second-phone',
             ]))
-            ->assertRedirect()
-            ->assertSessionHasErrors('oauth');
+            ->assertRedirect(route('chatbot.platforms.setup', 'whatsapp_business'));
 
         $existing->refresh();
         $this->assertSame(PlatformConnectionStatus::Connected, $existing->status);
         $this->assertSame('keep-me-token', $existing->credentials['access_token']);
-        $this->assertSame(1, PlatformConnection::query()->where('business_id', $business->id)->count());
+        $this->assertSame(2, PlatformConnection::query()->where('business_id', $business->id)->count());
+        $this->assertDatabaseHas('platform_connections', [
+            'business_id' => $business->id,
+            'external_account_id' => 'phone-other',
+            'platform' => PlatformIdentifier::WhatsappBusiness->value,
+        ]);
     }
 
     public function test_failed_verify_does_not_destroy_working_connection(): void

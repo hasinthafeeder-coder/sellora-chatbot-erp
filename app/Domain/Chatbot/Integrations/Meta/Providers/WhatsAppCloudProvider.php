@@ -9,7 +9,9 @@ use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Integrations\Contracts\MessagingPlatformProvider;
 use App\Domain\Chatbot\Integrations\Meta\MetaGraphClient;
 use App\Domain\Chatbot\Integrations\Meta\Support\MetaFacebookLogin;
+use App\Domain\Chatbot\Integrations\Services\PlatformOAuthPendingSelectionService;
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Chatbot\Models\PlatformOAuthPendingSelection;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Models\User;
 use InvalidArgumentException;
@@ -20,15 +22,16 @@ use Throwable;
  * Official WhatsApp Business Platform (Cloud API) connection provider.
  *
  * Uses Facebook Login for Business / OAuth code exchange, then discovers
- * WABA + phone number assets via Graph API. Embedded Signup SDK is not
- * implemented — document Meta Embedded Signup as an external prerequisite when needed.
- * Does not invent connected status when credentials or assets are missing.
+ * WABA + phone number assets via Graph API. When multiple phones are eligible,
+ * the tenant must explicitly select one — never silently bind the first.
+ * Embedded Signup SDK is not implemented.
  */
 class WhatsAppCloudProvider implements MessagingPlatformProvider
 {
     public function __construct(
         private readonly MetaGraphClient $graph,
         private readonly PlatformConnectionService $connections,
+        private readonly PlatformOAuthPendingSelectionService $pendingSelections,
     ) {}
 
     public function platform(): PlatformIdentifier
@@ -57,6 +60,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             'Subscribe the Sellora webhook callback URL in the Meta App Dashboard so inbound messages reach this business.',
             'Optional OAuth: META_APP_ID / META_APP_SECRET / META_OAUTH_REDIRECT_URI plus META_OAUTH_LIVE_ENABLED=true. Manual connection does not require OAuth or Embedded Signup.',
             'WhatsApp Embedded Signup (FB.login extras.setup) is not implemented in Sellora. Use manual IDs/token or Facebook Login OAuth when live OAuth is enabled.',
+            'A business may connect multiple distinct phone number IDs. The same phone number cannot be claimed by another business while active.',
         ];
     }
 
@@ -80,7 +84,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
         string $authorizationCode,
         array $callbackQuery = [],
     ): PlatformConnection {
-        unset($actor, $callbackQuery);
+        unset($callbackQuery);
 
         if (! $this->isConfigured()) {
             throw new RuntimeException('WhatsApp Cloud API OAuth is not configured on this server.');
@@ -98,26 +102,138 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             'fields' => 'id,name,owned_whatsapp_business_accounts{id,name,phone_numbers{id,display_phone_number,verified_name}}',
         ]);
 
-        $asset = $this->selectFirstPhoneAsset($shared['data'] ?? []);
+        $phones = $this->discoverPhoneAssets($shared['data'] ?? []);
 
-        if ($asset === null) {
+        if ($phones === []) {
             throw new InvalidArgumentException(
                 'No WhatsApp Business phone number assets were available for this Meta authorization. Complete WABA / phone setup in Meta, then retry. Embedded Signup is not implemented in Sellora.'
             );
         }
 
-        // Refuse replacing a different active phone — preserve the working connection.
+        if (count($phones) === 1) {
+            return $this->bindPhone(
+                $business,
+                $phones[0],
+                $accessToken,
+                $expiresIn,
+                $tokenPayload['token_type'] ?? 'bearer',
+            );
+        }
+
+        $pending = $this->pendingSelections->issue($business, $actor, $this->platform(), [
+            'phones' => $phones,
+            'access_token' => $accessToken,
+            'token_type' => $tokenPayload['token_type'] ?? 'bearer',
+            'expires_in' => $expiresIn,
+            'scopes' => $this->scopes(),
+        ]);
+
+        throw new WhatsAppPhoneSelectionRequiredException($pending);
+    }
+
+    /**
+     * Complete binding after the tenant selects a phone from a pending OAuth session.
+     */
+    public function completePhoneSelection(
+        Business $business,
+        User $actor,
+        string $selectionToken,
+        string $phoneNumberId,
+    ): PlatformConnection {
+        $pending = $this->pendingSelections->consume(
+            $selectionToken,
+            $business,
+            $actor,
+            $this->platform()
+        );
+
+        $phone = $this->findPendingPhone($pending, $phoneNumberId);
+        $accessToken = trim((string) data_get($pending->assets, 'access_token', ''));
+        if ($accessToken === '') {
+            throw new InvalidArgumentException('Pending WhatsApp authorization token is missing. Restart authorization.');
+        }
+
+        return $this->bindPhone(
+            $business,
+            $phone,
+            $accessToken,
+            isset($pending->assets['expires_in']) ? (int) $pending->assets['expires_in'] : null,
+            (string) ($pending->assets['token_type'] ?? 'bearer'),
+        );
+    }
+
+    /**
+     * @param  list<mixed>  $businesses
+     * @return list<array{waba_id: string, waba_name: ?string, phone_number_id: string, phone_number: ?string, display_name: string}>
+     */
+    private function discoverPhoneAssets(array $businesses): array
+    {
+        $phones = [];
+
+        foreach ($businesses as $businessNode) {
+            if (! is_array($businessNode)) {
+                continue;
+            }
+
+            $wabas = data_get($businessNode, 'owned_whatsapp_business_accounts.data', []);
+            if (! is_array($wabas)) {
+                continue;
+            }
+
+            foreach ($wabas as $waba) {
+                if (! is_array($waba) || blank($waba['id'] ?? null)) {
+                    continue;
+                }
+
+                $phoneRows = data_get($waba, 'phone_numbers.data', []);
+                if (! is_array($phoneRows)) {
+                    continue;
+                }
+
+                foreach ($phoneRows as $phone) {
+                    if (! is_array($phone) || blank($phone['id'] ?? null)) {
+                        continue;
+                    }
+
+                    $display = (string) ($phone['verified_name'] ?? $phone['display_phone_number'] ?? 'WhatsApp number');
+
+                    $phones[] = [
+                        'waba_id' => (string) $waba['id'],
+                        'waba_name' => isset($waba['name']) ? (string) $waba['name'] : null,
+                        'phone_number_id' => (string) $phone['id'],
+                        'phone_number' => isset($phone['display_phone_number']) ? (string) $phone['display_phone_number'] : null,
+                        'display_name' => $display,
+                    ];
+                }
+            }
+        }
+
+        return $phones;
+    }
+
+    /**
+     * @param  array{waba_id: string, waba_name: ?string, phone_number_id: string, phone_number: ?string, display_name: string}  $asset
+     */
+    private function bindPhone(
+        Business $business,
+        array $asset,
+        string $accessToken,
+        ?int $expiresIn,
+        string $tokenType,
+    ): PlatformConnection {
+        $phoneNumberId = (string) $asset['phone_number_id'];
+
         $this->connections->assertNoConflictingActiveAccount(
             $business,
             $this->platform(),
-            $asset['phone_number_id']
+            $phoneNumberId
         );
 
         $credentials = [
             'access_token' => $accessToken,
-            'token_type' => $tokenPayload['token_type'] ?? 'bearer',
+            'token_type' => $tokenType,
             'waba_id' => $asset['waba_id'],
-            'phone_number_id' => $asset['phone_number_id'],
+            'phone_number_id' => $phoneNumberId,
             'connection_method' => 'oauth',
             'scopes' => $this->scopes(),
         ];
@@ -133,7 +249,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
 
         return $this->connections->upsertActiveConnection($business, [
             'platform' => $this->platform(),
-            'external_account_id' => $asset['phone_number_id'],
+            'external_account_id' => $phoneNumberId,
             'display_name' => $asset['display_name'],
             'status' => PlatformConnectionStatus::Connected,
             'credentials' => $credentials,
@@ -156,49 +272,27 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
     }
 
     /**
-     * @param  list<mixed>  $businesses
-     * @return array{waba_id: string, waba_name: ?string, phone_number_id: string, phone_number: ?string, display_name: string}|null
+     * @return array{waba_id: string, waba_name: ?string, phone_number_id: string, phone_number: ?string, display_name: string}
      */
-    private function selectFirstPhoneAsset(array $businesses): ?array
+    private function findPendingPhone(PlatformOAuthPendingSelection $pending, string $phoneNumberId): array
     {
-        foreach ($businesses as $businessNode) {
-            if (! is_array($businessNode)) {
-                continue;
-            }
+        $phones = data_get($pending->assets, 'phones', []);
+        if (! is_array($phones)) {
+            throw new InvalidArgumentException('Pending WhatsApp phone list is empty. Restart authorization.');
+        }
 
-            $wabas = data_get($businessNode, 'owned_whatsapp_business_accounts.data', []);
-            if (! is_array($wabas)) {
-                continue;
-            }
-
-            foreach ($wabas as $waba) {
-                if (! is_array($waba) || blank($waba['id'] ?? null)) {
-                    continue;
-                }
-
-                $phones = data_get($waba, 'phone_numbers.data', []);
-                if (! is_array($phones)) {
-                    continue;
-                }
-
-                foreach ($phones as $phone) {
-                    if (! is_array($phone) || blank($phone['id'] ?? null)) {
-                        continue;
-                    }
-
-                    $display = (string) ($phone['verified_name'] ?? $phone['display_phone_number'] ?? 'WhatsApp number');
-
-                    return [
-                        'waba_id' => (string) $waba['id'],
-                        'waba_name' => isset($waba['name']) ? (string) $waba['name'] : null,
-                        'phone_number_id' => (string) $phone['id'],
-                        'phone_number' => isset($phone['display_phone_number']) ? (string) $phone['display_phone_number'] : null,
-                        'display_name' => $display,
-                    ];
-                }
+        foreach ($phones as $phone) {
+            if (is_array($phone) && (string) ($phone['phone_number_id'] ?? '') === $phoneNumberId) {
+                return [
+                    'waba_id' => (string) $phone['waba_id'],
+                    'waba_name' => isset($phone['waba_name']) ? (string) $phone['waba_name'] : null,
+                    'phone_number_id' => (string) $phone['phone_number_id'],
+                    'phone_number' => isset($phone['phone_number']) ? (string) $phone['phone_number'] : null,
+                    'display_name' => (string) ($phone['display_name'] ?? 'WhatsApp number'),
+                ];
             }
         }
 
-        return null;
+        throw new InvalidArgumentException('Selected WhatsApp phone number was not part of this authorization session.');
     }
 }

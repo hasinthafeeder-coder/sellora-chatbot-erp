@@ -1,6 +1,6 @@
 @extends('layouts.guest')
 
-@section('title', 'Session expired · '.config('app.name', 'Sellora'))
+@section('title', 'Session expired · '.\App\Support\Brand::productName())
 
 @section('content')
     <x-layout.content-container narrow class="flex min-h-screen items-center">
@@ -15,6 +15,10 @@
                 action-label="Go to sign in"
                 :action-href="route('sign-in')"
             />
+
+            <div class="mt-8">
+                @include('pages.partials.legal-footer-links')
+            </div>
         </div>
     </x-layout.content-container>
 @endsection

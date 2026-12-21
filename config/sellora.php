@@ -143,6 +143,13 @@ return [
                     'icon' => 'bar-chart-3',
                 ],
                 [
+                    'id' => 'follow-ups',
+                    'label' => 'Follow-ups',
+                    'href' => '/chatbot/follow-ups',
+                    'route' => 'follow-ups.settings',
+                    'icon' => 'message-square',
+                ],
+                [
                     'id' => 'conversations',
                     'label' => 'Conversations',
                     'href' => '/conversations',
@@ -163,11 +170,32 @@ return [
                     'icon' => 'settings',
                 ],
                 [
+                    'id' => 'delivery-fees',
+                    'label' => 'Delivery fees',
+                    'href' => '/delivery-fees',
+                    'route' => 'delivery-fees.index',
+                    'icon' => 'truck',
+                ],
+                [
                     'id' => 'feeder-integration',
                     'label' => 'Feeder connection',
                     'href' => '/integrations/feeder',
                     'route' => 'integrations.feeder.show',
                     'icon' => 'link',
+                ],
+                [
+                    'id' => 'commerce-sync',
+                    'label' => 'Commerce sync',
+                    'href' => '/integrations/commerce',
+                    'route' => 'integrations.commerce.index',
+                    'icon' => 'link',
+                ],
+                [
+                    'id' => 'meta-ads',
+                    'label' => 'Meta Ads',
+                    'href' => '/integrations/meta-ads',
+                    'route' => 'integrations.meta-ads.show',
+                    'icon' => 'bar-chart-3',
                 ],
             ],
         ],
@@ -235,6 +263,20 @@ return [
                     'route' => 'admin.billing.usage.index',
                     'icon' => 'wallet',
                 ],
+                [
+                    'id' => 'profitability',
+                    'label' => 'Credits & profitability',
+                    'href' => '/admin/billing/profitability',
+                    'route' => 'admin.billing.profitability.index',
+                    'icon' => 'bar-chart-3',
+                ],
+                [
+                    'id' => 'stripe-health',
+                    'label' => 'Stripe health',
+                    'href' => '/admin/billing/stripe',
+                    'route' => 'admin.billing.stripe.health',
+                    'icon' => 'link',
+                ],
             ],
         ],
     ],
@@ -269,6 +311,24 @@ return [
     */
     'billing' => [
         'ai_eligibility_enforcement' => (bool) env('SELLORA_AI_ELIGIBILITY_ENFORCEMENT', false),
+
+        /*
+        | V1.1 credit metering (provider-cost × multiplier). Independent of hybrid
+        | successful_ai_reply unit billing. Keep disabled until rate cards + FX exist.
+        */
+        'credit_metering_enabled' => (bool) env('SELLORA_CREDIT_METERING_ENABLED', false),
+        'credit_metering_enforcement' => (bool) env('SELLORA_CREDIT_METERING_ENFORCEMENT', false),
+        'credit_conversion_multiplier' => env('SELLORA_CREDIT_CONVERSION_MULTIPLIER', '2.2'),
+        'credit_conversion_version' => env('SELLORA_CREDIT_CONVERSION_VERSION', 'credit_conversion_v1'),
+        'welcome_credit_amount' => env('SELLORA_WELCOME_CREDIT_AMOUNT', '2000.00'),
+        'welcome_credit_expiry_months' => (int) env('SELLORA_WELCOME_CREDIT_EXPIRY_MONTHS', 3),
+        'purchased_credit_expiry_months' => (int) env('SELLORA_PURCHASED_CREDIT_EXPIRY_MONTHS', 3),
+        'low_credit_threshold_percent' => (float) env('SELLORA_LOW_CREDIT_THRESHOLD_PERCENT', 90),
+        'subscription_price_lkr' => env('SELLORA_SUBSCRIPTION_PRICE_LKR', '2990.00'),
+        'subscription_plan_code' => env('SELLORA_SUBSCRIPTION_PLAN_CODE', 'sellora_standard'),
+        'payment_topup_enabled' => (bool) env('SELLORA_PAYMENT_TOPUP_ENABLED', false),
+        'rounding' => 'half_up_2dp',
+        'expiry_tie_break' => 'allocation_id_asc',
     ],
 
     /*

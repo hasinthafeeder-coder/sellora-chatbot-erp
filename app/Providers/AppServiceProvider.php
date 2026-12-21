@@ -7,10 +7,12 @@ use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Providers\GeminiProvider;
 use App\Domain\AI\Services\AiGateway;
 use App\Domain\Billing\Models\BillingPlan;
+use App\Domain\Billing\Services\StripeClientFactory;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppCloudApiClient;
 use App\Domain\Chatbot\Models\BusinessFaq;
+use App\Domain\Couriers\Services\CourierProviderRegistry;
 use App\Domain\Chatbot\Models\BusinessFaqPendingQuestion;
 use App\Domain\Chatbot\Models\BusinessKnowledge;
 use App\Domain\Chatbot\Models\ChatbotSetting;
@@ -65,6 +67,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(BusinessContext::class);
+        $this->app->singleton(StripeClientFactory::class);
 
         $this->app->singleton(AIProviderInterface::class, function (): AIProviderInterface {
             $provider = config('ai.default', 'gemini');
@@ -89,6 +92,11 @@ class AppServiceProvider extends ServiceProvider
         });
 
         $this->app->bind(ProviderMediaDownloaderInterface::class, WhatsAppCloudApiClient::class);
+
+        // Courier adapters register here when documented provider integrations exist.
+        $this->app->singleton(CourierProviderRegistry::class, function (): CourierProviderRegistry {
+            return new CourierProviderRegistry;
+        });
     }
 
     /**

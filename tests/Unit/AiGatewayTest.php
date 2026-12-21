@@ -12,6 +12,7 @@ use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\AI\Models\AiRequestEvent;
 use App\Domain\AI\Services\AiGateway;
 use App\Domain\AI\Services\AiRequestTelemetry;
+use App\Domain\Billing\Services\AiCreditMeteringService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
 use Mockery;
@@ -30,7 +31,16 @@ class AiGatewayTest extends TestCase
             'ai.gateway.sleep_enabled' => false,
             'ai.gateway.retry_backoff_ms' => 0,
             'ai.gateway.max_backoff_ms' => 0,
+            'sellora.billing.credit_metering_enabled' => false,
         ]);
+    }
+
+    private function gateway(AIProviderInterface $provider): AiGateway
+    {
+        $metering = Mockery::mock(AiCreditMeteringService::class);
+        $metering->shouldReceive('meteringEnabled')->andReturn(false);
+
+        return new AiGateway($provider, new AiRequestTelemetry, $metering);
     }
 
     public function test_successful_response_through_gateway(): void
@@ -52,7 +62,7 @@ class AiGatewayTest extends TestCase
                 providerRequestId: 'int_abc',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         $result = $gateway->generate(new AiGatewayRequest(
             systemPrompt: 'system',
@@ -96,7 +106,7 @@ class AiGatewayTest extends TestCase
                 usage: AiTokenUsage::unavailable(),
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
         $result = $gateway->generate(new AiGatewayRequest('sys', 'user'));
 
         $this->assertSame(AiTokenUsageSource::Unavailable, $result->usage->source);
@@ -120,7 +130,7 @@ class AiGatewayTest extends TestCase
                 provider: 'gemini',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         try {
             $gateway->generate(new AiGatewayRequest('sys', 'user'));
@@ -158,7 +168,7 @@ class AiGatewayTest extends TestCase
                 );
             });
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         try {
             $gateway->generate(new AiGatewayRequest('sys', 'user'));
@@ -187,7 +197,7 @@ class AiGatewayTest extends TestCase
                 provider: 'gemini',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         try {
             $gateway->generate(new AiGatewayRequest(
@@ -223,7 +233,7 @@ class AiGatewayTest extends TestCase
                 provider: 'gemini',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
         $result = $gateway->generate(new AiGatewayRequest('sys', 'user'));
 
         $this->assertSame('Recovered', $result->text);
@@ -246,7 +256,7 @@ class AiGatewayTest extends TestCase
                 provider: 'gemini',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         $this->expectException(AiGatewayException::class);
         $this->expectExceptionMessage('HTTP 401');
@@ -268,7 +278,7 @@ class AiGatewayTest extends TestCase
                 provider: 'gemini',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         try {
             $gateway->generate(new AiGatewayRequest('sys', 'user'));
@@ -293,7 +303,7 @@ class AiGatewayTest extends TestCase
                 provider: 'gemini',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         try {
             $gateway->generate(new AiGatewayRequest('sys', 'user'));
@@ -319,7 +329,7 @@ class AiGatewayTest extends TestCase
                 provider: 'gemini',
             ));
 
-        $gateway = new AiGateway($provider, new AiRequestTelemetry);
+        $gateway = $this->gateway($provider);
 
         try {
             $gateway->generate(new AiGatewayRequest(

@@ -154,8 +154,7 @@ class WorkspaceBusinessBoundaryTest extends TestCase
         $this->actingAs($user)
             ->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('No business membership', false)
-            ->assertSee('No business selected', false);
+            ->assertSee('No business membership', false);
 
         $this->actingAs($user)
             ->get(route('conversations'))

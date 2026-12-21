@@ -27,17 +27,17 @@
             class="gap-2.5 px-4"
         @endif
     >
-        <span class="shell-brand-mark" aria-hidden="true">S</span>
+        <span class="shell-brand-mark" aria-hidden="true">{{ \App\Support\Brand::markLetter() }}</span>
         @if ($collapsible)
             <div class="min-w-0" x-show="!collapsed" x-cloak>
-                <p class="text-[10px] font-semibold tracking-wider text-muted uppercase">FeederDigital</p>
-                <p class="truncate text-sm font-semibold tracking-tight text-foreground">Sellora System Administration</p>
+                <p class="text-[10px] font-semibold tracking-wider text-muted uppercase">{{ \App\Support\Brand::operatorName() }}</p>
+                <p class="truncate text-sm font-semibold tracking-tight text-foreground">{{ \App\Support\Brand::productName() }} System Administration</p>
             </div>
-            <span class="sr-only" x-show="collapsed">Sellora System Administration</span>
+            <span class="sr-only" x-show="collapsed">{{ \App\Support\Brand::productName() }} System Administration</span>
         @else
             <div class="min-w-0">
-                <p class="text-[10px] font-semibold tracking-wider text-muted uppercase">FeederDigital</p>
-                <p class="truncate text-sm font-semibold tracking-tight text-foreground">Sellora System Administration</p>
+                <p class="text-[10px] font-semibold tracking-wider text-muted uppercase">{{ \App\Support\Brand::operatorName() }}</p>
+                <p class="truncate text-sm font-semibold tracking-tight text-foreground">{{ \App\Support\Brand::productName() }} System Administration</p>
             </div>
         @endif
     </div>
@@ -47,22 +47,27 @@
             @foreach ($groups as $group)
                 <div>
                     @if ($collapsible)
-                        <template x-if="!collapsed">
-                            <p class="text-helper mb-2 px-2.5 font-semibold tracking-wider uppercase">{{ $group['label'] }}</p>
-                        </template>
+                        <p
+                            class="text-helper mb-2 px-2.5 font-semibold tracking-wider uppercase"
+                            x-show="!collapsed"
+                        >{{ $group['label'] }}</p>
                         <span class="sr-only" x-show="collapsed">{{ $group['label'] }}</span>
                     @else
                         <p class="text-helper mb-2 px-2.5 font-semibold tracking-wider uppercase">{{ $group['label'] }}</p>
                     @endif
 
-                    <ul class="space-y-0.5">
+                    <ul class="space-y-0.5" data-testid="admin-nav-group-{{ $group['id'] }}">
                         @foreach ($group['items'] as $item)
                             @php
                                 $active = Navigation::isItemActive($item['href']);
+                                // Prefer configured relative href (tenant convention). Fall back to named route.
+                                $href = $item['href'] ?? route($item['route']);
                             @endphp
                             <li>
                                 <a
-                                    href="{{ route($item['route']) }}"
+                                    href="{{ $href }}"
+                                    data-testid="admin-nav-{{ $item['id'] }}"
+                                    title="{{ $item['label'] }}"
                                     @if ($mobile) x-on:click="closeMobile()" @endif
                                     @if ($collapsible) :title="collapsed ? @js($item['label']) : null" @endif
                                     @if ($active) aria-current="page" @endif

@@ -18,6 +18,7 @@ class Product extends Model
         'image_path',
         'image_mime',
         'is_active',
+        'external_commerce_key',
     ];
 
     /**

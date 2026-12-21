@@ -32,11 +32,20 @@ class AiUsageEligibilityService
     public function __construct(
         private readonly BillingPlanService $plans,
         private readonly BillingPeriodResolver $periods,
+        private readonly SubscriptionBillingService $subscriptions,
+        private readonly CreditAccountService $credits,
+        private readonly AiCreditMeteringService $creditMetering,
     ) {}
 
     public function enforcementEnabled(): bool
     {
         return (bool) config('sellora.billing.ai_eligibility_enforcement', false);
+    }
+
+    public function creditMeteringEnforcementEnabled(): bool
+    {
+        return $this->creditMetering->meteringEnabled()
+            && $this->creditMetering->enforcementEnabled();
     }
 
     /**
@@ -59,9 +68,71 @@ class AiUsageEligibilityService
     {
         $moment = $moment ?? now();
         $enforcement = $this->enforcementEnabled();
+        $creditEnforcement = $this->creditMeteringEnforcementEnabled();
+
+        // V1.1 subscription + credit gates (when credit metering enforcement is on).
+        if ($creditEnforcement) {
+            $subscription = $this->subscriptions->evaluateEligibility($business, $moment);
+            if (! $subscription['eligible']) {
+                return [
+                    'eligible' => false,
+                    'enforcement_enabled' => true,
+                    'would_block' => true,
+                    'code' => $subscription['code'],
+                    'reason' => $subscription['reason'],
+                    'plan_configured' => true,
+                    'remaining_allowance' => null,
+                    'included_allowance' => null,
+                    'extra_unit_rate' => null,
+                    'allows_extra_usage' => false,
+                    'hard_capped' => false,
+                    'customer_message' => 'Automated AI replies are paused because this business is not currently eligible for AI processing.',
+                    'credit_balance' => $this->credits->balance($business, false, $moment),
+                ];
+            }
+
+            $balance = $this->credits->balance($business, true, $moment);
+            if (Money::compare($balance['spendable'], Money::zero()) <= 0) {
+                return [
+                    'eligible' => false,
+                    'enforcement_enabled' => true,
+                    'would_block' => true,
+                    'code' => 'insufficient_credits',
+                    'reason' => 'Spendable AI credits are exhausted.',
+                    'plan_configured' => true,
+                    'remaining_allowance' => null,
+                    'included_allowance' => null,
+                    'extra_unit_rate' => null,
+                    'allows_extra_usage' => false,
+                    'hard_capped' => true,
+                    'customer_message' => 'Automated AI replies are paused due to insufficient AI credits. Conversation history is preserved.',
+                    'credit_balance' => $balance,
+                ];
+            }
+        }
+
         $plan = $this->plans->currentActivePlan($business, $moment);
 
         if ($plan === null) {
+            // When only credit metering is the commercial model, missing hybrid plans
+            // should not block if credit enforcement already passed (or is off).
+            if ($this->creditMetering->meteringEnabled() && ! $enforcement) {
+                return [
+                    'eligible' => true,
+                    'enforcement_enabled' => false,
+                    'would_block' => false,
+                    'code' => 'ok_credit_metering',
+                    'reason' => null,
+                    'plan_configured' => false,
+                    'remaining_allowance' => null,
+                    'included_allowance' => null,
+                    'extra_unit_rate' => null,
+                    'allows_extra_usage' => false,
+                    'hard_capped' => false,
+                    'customer_message' => null,
+                ];
+            }
+
             return $this->withEnforcementGate([
                 'eligible' => false,
                 'enforcement_enabled' => $enforcement,

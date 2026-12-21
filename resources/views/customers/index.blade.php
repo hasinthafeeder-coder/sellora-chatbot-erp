@@ -74,6 +74,7 @@
                     <x-tables.table-row>
                         <x-tables.table-cell header>Name</x-tables.table-cell>
                         <x-tables.table-cell header>Phone</x-tables.table-cell>
+                        <x-tables.table-cell header>Confirmed spend</x-tables.table-cell>
                         <x-tables.table-cell header>Status</x-tables.table-cell>
                         <x-tables.table-cell header class="text-right">Actions</x-tables.table-cell>
                     </x-tables.table-row>
@@ -83,15 +84,20 @@
                         @php
                             $editingThis = $modalErrors
                                 && (string) $openEditCustomerId === (string) $customer->id;
+                            $spend = $spendIndex[$customer->id] ?? ['confirmed_order_count' => 0, 'total_spend' => '0.00'];
                         @endphp
                         <x-tables.table-row>
                             <x-tables.table-cell>
-                                <a href="{{ route('customers.edit', $customer) }}" class="font-medium text-foreground hover:text-primary-700">
+                                <a href="{{ route('customers.show', $customer) }}" class="font-medium text-foreground hover:text-primary-700">
                                     {{ $customer->name }}
                                 </a>
                             </x-tables.table-cell>
                             <x-tables.table-cell>
                                 <span class="text-muted">{{ $customer->phone ?: '—' }}</span>
+                            </x-tables.table-cell>
+                            <x-tables.table-cell>
+                                <span class="text-sm">{{ $currency }} {{ $spend['total_spend'] }}</span>
+                                <span class="block text-xs text-muted-foreground">{{ $spend['confirmed_order_count'] }} orders</span>
                             </x-tables.table-cell>
                             <x-tables.table-cell>
                                 @if ($customer->is_active)

@@ -8,19 +8,27 @@ use App\Domain\AI\Data\AiGatewayRequest;
 use App\Domain\AI\Data\AiGatewayResult;
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\Billing\Enums\AiUsageModality;
+use App\Domain\Billing\Models\BillingCreditReservation;
+use App\Domain\Billing\Services\AiCreditMeteringService;
+use App\Domain\Businesses\Models\Business;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Shared AI gateway: centralizes provider calls, bounded retries, and telemetry.
+ * Shared AI gateway: centralizes provider calls, bounded retries, telemetry,
+ * and optional V1.1 credit metering (reserve → call → settle/release).
  *
- * Does not persist messages or record tenant billing.
+ * Does not persist conversation messages. Hybrid successful_ai_reply unit
+ * billing remains on ConversationManager after assistant persistence.
  */
 class AiGateway implements AiGatewayInterface
 {
     public function __construct(
         private readonly AIProviderInterface $provider,
         private readonly AiRequestTelemetry $telemetry,
+        private readonly AiCreditMeteringService $creditMetering,
     ) {}
 
     public function generate(AiGatewayRequest $request): AiGatewayResult
@@ -34,6 +42,36 @@ class AiGateway implements AiGatewayInterface
         $attempt = 0;
         $lastException = null;
         $model = $request->model ?? (string) config('ai.gemini.model');
+        $providerName = $this->provider->name();
+        $modality = $this->resolveModality($request);
+        $reservation = null;
+        $business = $this->resolveBusiness($request);
+
+        if ($business !== null && $this->creditMetering->meteringEnabled()) {
+            $begin = $this->creditMetering->beginAttempt(
+                business: $business,
+                idempotencyKey: $requestId,
+                provider: $providerName,
+                model: $model,
+                modality: $modality,
+                options: [
+                    'image_units' => $this->countImageUnits($request),
+                    'audio_units' => $this->countAudioUnits($request),
+                ],
+            );
+
+            if (! $begin['allowed']) {
+                throw new AiGatewayException(
+                    message: $begin['reason'] ?? 'AI credit metering blocked this request.',
+                    outcome: AiRequestOutcome::Configuration,
+                    retryable: false,
+                    provider: $providerName,
+                    model: $model,
+                );
+            }
+
+            $reservation = $begin['reservation'];
+        }
 
         while ($attempt < $maxAttempts) {
             $attempt++;
@@ -54,7 +92,7 @@ class AiGateway implements AiGatewayInterface
 
                 $result = new AiGatewayResult(
                     text: $response->text,
-                    provider: $response->provider !== '' ? $response->provider : $this->provider->name(),
+                    provider: $response->provider !== '' ? $response->provider : $providerName,
                     model: $resolvedModel,
                     usage: $response->usage,
                     outcome: AiRequestOutcome::Success,
@@ -65,6 +103,7 @@ class AiGateway implements AiGatewayInterface
                 );
 
                 $this->telemetry->recordSuccess($request, $result);
+                $this->recordMeteringSuccess($business, $requestId, $result, $reservation, $modality, $request);
 
                 return $result;
             } catch (AiGatewayException $e) {
@@ -85,7 +124,7 @@ class AiGateway implements AiGatewayInterface
                     message: 'AI provider request failed: '.$this->redact($e->getMessage()),
                     outcome: AiRequestOutcome::Unknown,
                     retryable: false,
-                    provider: $this->provider->name(),
+                    provider: $providerName,
                     model: $model,
                     previous: $e,
                 );
@@ -98,14 +137,14 @@ class AiGateway implements AiGatewayInterface
             message: 'AI provider request failed with no exception detail.',
             outcome: AiRequestOutcome::Unknown,
             retryable: false,
-            provider: $this->provider->name(),
+            provider: $providerName,
             model: $model,
         );
 
         $this->telemetry->recordFailure(
             request: $request,
             outcome: $exception->outcome,
-            provider: $exception->provider !== '' ? $exception->provider : $this->provider->name(),
+            provider: $exception->provider !== '' ? $exception->provider : $providerName,
             model: $exception->model ?? $model,
             requestId: $requestId,
             attemptCount: max(1, $attempt),
@@ -113,7 +152,153 @@ class AiGateway implements AiGatewayInterface
             exception: $exception,
         );
 
+        $this->recordMeteringFailure(
+            $business,
+            $requestId,
+            $exception,
+            $reservation,
+            $modality,
+            $request,
+            max(1, $attempt),
+        );
+
         throw $exception;
+    }
+
+    private function resolveBusiness(AiGatewayRequest $request): ?Business
+    {
+        if ($request->businessId === null) {
+            return null;
+        }
+
+        return Business::query()->find($request->businessId);
+    }
+
+    private function resolveModality(AiGatewayRequest $request): AiUsageModality
+    {
+        $images = $this->countImageUnits($request);
+        $audio = $this->countAudioUnits($request);
+
+        if ($images > 0 && $audio > 0) {
+            return AiUsageModality::Multimodal;
+        }
+        if ($images > 0) {
+            return AiUsageModality::Image;
+        }
+        if ($audio > 0) {
+            return AiUsageModality::Audio;
+        }
+
+        return AiUsageModality::Text;
+    }
+
+    private function countImageUnits(AiGatewayRequest $request): int
+    {
+        $attachments = $request->options['attachments'] ?? [];
+        if (! is_array($attachments)) {
+            return 0;
+        }
+
+        $count = 0;
+        foreach ($attachments as $attachment) {
+            if (is_array($attachment) && ($attachment['type'] ?? null) === 'image') {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    private function countAudioUnits(AiGatewayRequest $request): int
+    {
+        $attachments = $request->options['attachments'] ?? [];
+        if (! is_array($attachments)) {
+            return 0;
+        }
+
+        $count = 0;
+        foreach ($attachments as $attachment) {
+            if (is_array($attachment) && ($attachment['type'] ?? null) === 'audio') {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    private function recordMeteringSuccess(
+        ?Business $business,
+        string $requestId,
+        AiGatewayResult $result,
+        ?BillingCreditReservation $reservation,
+        AiUsageModality $modality,
+        AiGatewayRequest $request,
+    ): void {
+        if ($business === null || ! $this->creditMetering->meteringEnabled()) {
+            return;
+        }
+
+        try {
+            $this->creditMetering->completeSuccessfulAttempt(
+                business: $business,
+                idempotencyKey: 'attempt:'.$requestId,
+                result: $result,
+                reservation: $reservation,
+                modality: $modality,
+                context: [
+                    'conversation_id' => $request->conversationId,
+                    'gateway_request_id' => $requestId,
+                    'image_units' => $this->countImageUnits($request) ?: null,
+                    'audio_units' => $this->countAudioUnits($request) ?: null,
+                ],
+            );
+        } catch (Throwable $e) {
+            Log::warning('billing.credit_metering.success_record_failed', [
+                'business_id' => $business->id,
+                'request_id' => $requestId,
+                'error_class' => class_basename($e),
+            ]);
+        }
+    }
+
+    private function recordMeteringFailure(
+        ?Business $business,
+        string $requestId,
+        AiGatewayException $exception,
+        ?BillingCreditReservation $reservation,
+        AiUsageModality $modality,
+        AiGatewayRequest $request,
+        int $attemptCount,
+    ): void {
+        if ($business === null || ! $this->creditMetering->meteringEnabled()) {
+            return;
+        }
+
+        try {
+            $this->creditMetering->completeFailedAttempt(
+                business: $business,
+                idempotencyKey: 'attempt:'.$requestId,
+                provider: $exception->provider !== '' ? $exception->provider : $this->provider->name(),
+                model: $exception->model,
+                outcome: $exception->outcome->value,
+                usage: null,
+                reservation: $reservation,
+                modality: $modality,
+                attemptCount: $attemptCount,
+                context: [
+                    'conversation_id' => $request->conversationId,
+                    'gateway_request_id' => $requestId,
+                    'image_units' => $this->countImageUnits($request) ?: null,
+                    'audio_units' => $this->countAudioUnits($request) ?: null,
+                ],
+            );
+        } catch (Throwable $e) {
+            Log::warning('billing.credit_metering.failure_record_failed', [
+                'business_id' => $business->id,
+                'request_id' => $requestId,
+                'error_class' => class_basename($e),
+            ]);
+        }
     }
 
     private function maxAttempts(AiGatewayRequest $request): int

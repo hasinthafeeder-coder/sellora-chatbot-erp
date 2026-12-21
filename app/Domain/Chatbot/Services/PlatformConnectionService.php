@@ -78,9 +78,22 @@ class PlatformConnectionService
     }
 
     /**
-     * Active (non-disconnected) connection for a platform on this business, if any.
+     * Most recent active (non-disconnected) connection for a platform on this business, if any.
+     *
+     * Prefer {@see listActiveForPlatform()} or lookup by external_account_id when multiple
+     * distinct Pages / phone numbers may be connected simultaneously.
      */
     public function findActiveForPlatform(Business $business, PlatformIdentifier $platform): ?PlatformConnection
+    {
+        return $this->listActiveForPlatform($business, $platform)->first();
+    }
+
+    /**
+     * All active (non-disconnected) connections for a platform on this business.
+     *
+     * @return Collection<int, PlatformConnection>
+     */
+    public function listActiveForPlatform(Business $business, PlatformIdentifier $platform): Collection
     {
         return PlatformConnection::query()
             ->where('business_id', $business->id)
@@ -88,32 +101,23 @@ class PlatformConnectionService
             ->whereNull('disconnected_at')
             ->where('status', '!=', PlatformConnectionStatus::Disconnected->value)
             ->orderByDesc('id')
-            ->first();
+            ->get();
     }
 
     /**
-     * Refuse binding a different external account while another active connection exists.
-     * Same external account may refresh credentials. Failed attempts must not call this with a wipe.
+     * Guard reconnect / upsert races for a specific external account.
+     *
+     * Multiple distinct Pages or WhatsApp phone numbers may be active on the same business.
+     * The same external account must not be claimed by another business (see
+     * {@see assertExternalAccountAvailable()} and the partial unique index).
+     * Same-account reconnects refresh credentials via upsert and are allowed.
      */
     public function assertNoConflictingActiveAccount(
         Business $business,
         PlatformIdentifier $platform,
         string $externalAccountId,
     ): void {
-        $existing = $this->findActiveForPlatform($business, $platform);
-
-        if ($existing === null) {
-            return;
-        }
-
-        $current = trim((string) ($existing->external_account_id ?? ''));
-        if ($current !== '' && $current !== $externalAccountId) {
-            throw new InvalidArgumentException(
-                'This business already has an active '.$platform->label()
-                .' connection ('.$current.'). Disconnect it first before connecting a different account. '
-                .'A failed reconnect will not replace the working connection.'
-            );
-        }
+        $this->assertExternalAccountAvailable($platform, $externalAccountId, $business);
     }
 
     /**

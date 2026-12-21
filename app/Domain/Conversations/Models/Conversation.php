@@ -29,6 +29,8 @@ class Conversation extends Model
         'handover_reason',
         'last_message_at',
         'last_customer_inbound_at',
+        'follow_up_eligible_at',
+        'follow_up_opt_out',
         'resolved_at',
         'platform_connection_id',
     ];
@@ -43,6 +45,8 @@ class Conversation extends Model
             'handover_reason' => HandoverReason::class,
             'last_message_at' => 'datetime',
             'last_customer_inbound_at' => 'datetime',
+            'follow_up_eligible_at' => 'datetime',
+            'follow_up_opt_out' => 'boolean',
             'resolved_at' => 'datetime',
         ];
     }

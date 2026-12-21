@@ -2,6 +2,7 @@
 
 namespace App\Domain\Businesses\Services;
 
+use App\Domain\Billing\Services\BillingOwnerService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
@@ -13,6 +14,10 @@ use InvalidArgumentException;
 
 class BusinessService
 {
+    public function __construct(
+        private readonly BillingOwnerService $billingOwners,
+    ) {}
+
     /**
      * @param  array{name: string, slug?: string, currency?: string, timezone?: string, is_active?: bool}  $attributes
      */
@@ -36,6 +41,7 @@ class BusinessService
             'currency' => $attributes['currency'] ?? 'LKR',
             'timezone' => $attributes['timezone'] ?? 'Asia/Colombo',
             'is_active' => $attributes['is_active'] ?? true,
+            'billing_owner_id' => $attributes['billing_owner_id'] ?? null,
         ]);
     }
 
@@ -118,7 +124,10 @@ class BusinessService
     public function createWithMembership(User $creator, array $attributes, string $creatorRole): Business
     {
         return DB::transaction(function () use ($creator, $attributes, $creatorRole): Business {
-            $business = $this->create($attributes);
+            $owner = $this->billingOwners->resolveOrCreateForUser($creator);
+            $business = $this->create(array_merge($attributes, [
+                'billing_owner_id' => $owner->id,
+            ]));
             $this->addMembership($business, $creator, $creatorRole);
 
             return $business;

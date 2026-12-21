@@ -285,7 +285,7 @@ class BusinessCreationTest extends TestCase
             'email' => 'signup-user@example.com',
             'password' => 'password-secret-1',
             'password_confirmation' => 'password-secret-1',
-        ])->assertRedirect(route('dashboard'));
+        ])->assertRedirect(route('businesses.create'));
 
         $user = User::query()->where('email', 'signup-user@example.com')->firstOrFail();
         $this->assertFalse($user->isPlatformAdmin());

@@ -1,6 +1,7 @@
 @extends('layouts.guest')
 
-@section('title', 'Privacy Policy · '.config('app.name', 'Sellora'))
+@section('title', 'Privacy Policy · '.\App\Support\Brand::productName())
+@section('meta_description', 'Privacy Policy for BizBot by FeederGlobal: account and business data, WhatsApp messages and media, Meta integrations, AI-assisted processing, retention, security, and how to request access or deletion.')
 
 @section('content')
     <div class="relative min-h-screen overflow-hidden bg-background">
@@ -12,12 +13,12 @@
         <x-layout.content-container narrow class="relative py-10 sm:py-12">
             <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
                 <div class="flex items-center gap-3">
-                    <span class="shell-brand-mark h-10 w-10 text-base" aria-hidden="true">S</span>
+                    <span class="shell-brand-mark h-10 w-10 text-base" aria-hidden="true">{{ \App\Support\Brand::markLetter() }}</span>
                     <div>
                         <p class="text-sm font-semibold tracking-tight text-foreground">
-                            {{ config('app.name', 'Sellora') }}
+                            {{ \App\Support\Brand::productName() }}
                         </p>
-                        <p class="text-helper">by FeederDigital</p>
+                        <p class="text-helper">by {{ \App\Support\Brand::operatorName() }}</p>
                     </div>
                 </div>
                 <a href="{{ route('sign-in') }}" class="text-sm font-medium text-primary-700 hover:underline">
@@ -29,14 +30,19 @@
                 <header class="space-y-3 border-b border-border pb-6">
                     <h1 id="privacy-policy-title" class="text-page-title">Privacy Policy</h1>
                     <p class="text-body text-muted">
-                        This Privacy Policy explains how Sellora by FeederDigital (“Sellora”, “we”, “us”)
-                        collects, uses, stores, and shares information when you use the Sellora service at
-                        <span class="font-medium text-foreground">sellora.feederglobal.tech</span>
-                        and related messaging integrations.
+                        This Privacy Policy explains how BizBot by FeederGlobal (“BizBot”, “we”, “us”)
+                        collects, uses, stores, and shares information when you use the BizBot service and
+                        related messaging integrations. See also our
+                        <a href="{{ route('terms-of-service') }}" class="font-medium text-primary-700 hover:underline">Terms of Service</a>.
                     </p>
                     <p class="text-helper">
                         <span class="font-medium text-foreground">Effective date:</span>
-                        1 December 2026
+                        3 December 2026
+                    </p>
+                    <p class="text-helper">
+                        Production service hostname is configured per deployment via
+                        <span class="font-medium text-foreground">APP_URL</span>. Confirm the live hostname with
+                        FeederGlobal for the environment you use; this policy applies to that BizBot deployment.
                     </p>
                 </header>
 
@@ -45,7 +51,7 @@
                     <ul class="grid gap-2 text-sm text-primary-700 sm:grid-cols-2">
                         <li><a class="hover:underline" href="#who-we-are">Who we are</a></li>
                         <li><a class="hover:underline" href="#information-we-collect">Information we collect</a></li>
-                        <li><a class="hover:underline" href="#messaging-and-ai">Messaging and AI processing</a></li>
+                        <li><a class="hover:underline" href="#messaging-and-ai">Messaging, media, and AI</a></li>
                         <li><a class="hover:underline" href="#how-we-use-information">How we use information</a></li>
                         <li><a class="hover:underline" href="#sharing-and-processors">Sharing and processors</a></li>
                         <li><a class="hover:underline" href="#retention-and-security">Retention and security</a></li>
@@ -59,22 +65,22 @@
                 <section id="who-we-are" class="space-y-3" aria-labelledby="who-we-are-heading">
                     <h2 id="who-we-are-heading" class="text-section-heading">1. Who we are</h2>
                     <p class="text-body">
-                        Sellora is a multi-business commerce and messaging workspace operated by FeederDigital.
-                        Businesses use Sellora to manage catalog, customers, conversations, and related
-                        operational records. Sellora keeps each business’s data isolated through server-side
+                        BizBot is a multi-business commerce and messaging workspace operated by FeederGlobal.
+                        Businesses use BizBot to manage catalog, customers, conversations, orders, and related
+                        operational records. BizBot keeps each business’s data isolated through server-side
                         membership and business context checks.
                     </p>
                     <p class="text-body">
-                        This policy covers personal information processed by Sellora as the service operator.
-                        When a business uses Sellora to communicate with its own customers (for example over
+                        This policy covers personal information processed by BizBot as the service operator.
+                        When a business uses BizBot to communicate with its own customers (for example over
                         WhatsApp), that business may also act as an independent controller of customer message
-                        content it chooses to collect and retain in its workspace.
+                        and media content it chooses to collect and retain in its workspace.
                     </p>
                 </section>
 
                 <section id="information-we-collect" class="space-y-3" aria-labelledby="information-we-collect-heading">
                     <h2 id="information-we-collect-heading" class="text-section-heading">2. Information we collect</h2>
-                    <p class="text-body">Depending on how Sellora is used, we may process:</p>
+                    <p class="text-body">Depending on how BizBot is used, we may process:</p>
                     <ul class="list-disc space-y-2 pl-5 text-body">
                         <li>
                             <span class="font-medium text-foreground">Account information:</span>
@@ -88,9 +94,9 @@
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Operational business records:</span>
-                            products, categories, inventory movements, customers (including name and phone),
-                            suppliers, purchases, expenses, and draft or proposed orders, including customer
-                            fulfilment contact details collected for an order.
+                            products and product images, categories, inventory movements, customers (including
+                            name and phone), suppliers, purchases, expenses, and draft, proposed, or confirmed
+                            orders, including customer fulfilment contact details collected for an order.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Conversation and message data:</span>
@@ -99,50 +105,74 @@
                             related conversation state.
                         </li>
                         <li>
+                            <span class="font-medium text-foreground">Inbound messaging media:</span>
+                            images and audio/voice media downloaded through authenticated provider APIs when a
+                            customer sends them on a connected channel, plus related metadata such as MIME type
+                            and temporary storage path references. Media may be analyzed (for example image
+                            interpretation) or transcribed when those capabilities are enabled for the
+                            deployment.
+                        </li>
+                        <li>
                             <span class="font-medium text-foreground">Messaging platform connection data:</span>
                             WhatsApp Business Account identifiers, phone number identifiers, display names,
-                            connection status, and encrypted access credentials needed to send and receive
-                            messages through Meta’s WhatsApp Cloud API (and other connected Meta messaging
-                            channels when configured).
+                            connection status, webhook subscription state, and encrypted access credentials
+                            needed to send and receive messages through Meta’s WhatsApp Cloud API (and other
+                            connected Meta messaging channels when configured).
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Usage and technical data:</span>
                             authentication sessions, application logs, queue and cache operational data,
-                            and AI usage/billing ledger entries needed to operate and meter the service.
+                            AI request telemetry, and AI usage/billing ledger entries needed to operate and
+                            meter the service.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Optional Feeder integration data:</span>
                             connection tokens and company identifiers when a business connects an optional
-                            Feeder integration from within Sellora.
+                            Feeder integration from within BizBot.
                         </li>
                     </ul>
                     <p class="text-body">
-                        Sellora does not use public self-serve visitor registration as the primary account path.
-                        User accounts and business memberships are created through authorized onboarding and
-                        administration workflows.
+                        Accounts may be created through self-serve registration where enabled, or through
+                        authorized onboarding and administration workflows. Business membership is established
+                        separately from basic user registration.
                     </p>
                 </section>
 
                 <section id="messaging-and-ai" class="space-y-3" aria-labelledby="messaging-and-ai-heading">
-                    <h2 id="messaging-and-ai-heading" class="text-section-heading">3. Customer messages, WhatsApp, and AI processing</h2>
+                    <h2 id="messaging-and-ai-heading" class="text-section-heading">3. Customer messages, WhatsApp media, and AI processing</h2>
                     <p class="text-body">
                         When a business connects WhatsApp (or another supported Meta messaging channel), Meta
-                        delivers inbound customer messages to Sellora’s webhook endpoints. Sellora verifies
+                        delivers inbound customer messages to BizBot’s webhook endpoints. BizBot verifies
                         webhook signatures, stores durable conversation and message records for the owning
                         business, and may queue outbound replies.
                     </p>
                     <p class="text-body">
-                        Sellora may use AI-assisted processing to draft or send customer-facing replies, extract
-                        proposed order details, and support staff review workflows. In the current product phase,
-                        AI generation is provided through Google Gemini under FeederDigital’s centralized
-                        provider configuration. Message content and relevant business knowledge/catalog context
-                        for the active business may be sent to that AI provider solely to generate responses or
-                        structured proposals for that business.
+                        Inbound images and voice messages may be downloaded only through authenticated Graph
+                        media adapters (not by fetching arbitrary customer URLs), validated against allow-listed
+                        MIME types and size limits, and stored temporarily on a private disk. Successful analysis
+                        results may be converted into customer-turn text for the ordinary conversation pipeline
+                        (FAQ matching, sales assistance, and soft order-proposal validation). Failed or
+                        unsupported media handling may produce a customer-safe explanation and staff handover.
+                    </p>
+                    <p class="text-body">
+                        BizBot may use AI-assisted processing to draft or send customer-facing replies, interpret
+                        images when vision is enabled, transcribe audio when a transcription driver is configured
+                        and available, extract proposed order details, and support staff review workflows. In the
+                        current product architecture, AI text/vision generation is provided through Google Gemini
+                        under FeederGlobal’s centralized provider configuration when keys and models are
+                        configured. Message content, media-derived interpretation text, and relevant business
+                        knowledge/catalog context for the active business may be sent to that AI provider solely
+                        to generate responses or structured proposals for that business.
+                    </p>
+                    <p class="text-body">
+                        Live speech-to-text is not claimed as generally available unless a transcription driver
+                        is explicitly configured for the deployment. The default transcription configuration is
+                        unavailable until FeederGlobal enables a supported driver.
                     </p>
                     <p class="text-body">
                         AI suggestions and proposed orders are not the system of record for confirmed sales,
                         inventory deductions, or payments. Authorized human members validate and persist business
-                        outcomes through Sellora’s domain services.
+                        outcomes through BizBot’s domain services.
                     </p>
                 </section>
 
@@ -151,9 +181,9 @@
                     <p class="text-body">We process information to:</p>
                     <ul class="list-disc space-y-2 pl-5 text-body">
                         <li>authenticate users and enforce multi-business access boundaries;</li>
-                        <li>provide workspace features such as catalog, customers, conversations, and settings;</li>
+                        <li>provide workspace features such as catalog, customers, conversations, orders, and settings;</li>
                         <li>connect and operate messaging channels requested by a business;</li>
-                        <li>generate AI-assisted replies and order proposals for the relevant business only;</li>
+                        <li>process inbound media safely and generate AI-assisted replies or order proposals for the relevant business only;</li>
                         <li>meter AI usage, support billing administration, and maintain service reliability;</li>
                         <li>secure the platform, prevent abuse, diagnose faults, and comply with legal obligations;</li>
                         <li>respond to privacy, support, and deletion requests.</li>
@@ -164,22 +194,23 @@
                     <h2 id="sharing-and-processors-heading" class="text-section-heading">5. Sharing and third-party service providers</h2>
                     <p class="text-body">
                         We do not sell personal information. We share information only as needed to operate
-                        Sellora, including with:
+                        BizBot, including with:
                     </p>
                     <ul class="list-disc space-y-2 pl-5 text-body">
                         <li>
                             <span class="font-medium text-foreground">Meta Platforms</span>
-                            for WhatsApp Cloud API / Meta messaging connection, webhook delivery, and message
-                            send/receive when a business connects those channels.
+                            for WhatsApp Cloud API / Meta messaging connection, webhook delivery, media
+                            download/upload, and message send/receive when a business connects those channels.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Google (Gemini)</span>
-                            for AI-assisted reply generation and related structured extraction.
+                            for AI-assisted reply generation, vision interpretation when enabled, and related
+                            structured extraction.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Infrastructure providers</span>
-                            used to host Sellora, including database, cache/queue, and application hosting
-                            components required to run the production service.
+                            used to host BizBot, including database, cache/queue, object/file storage, and
+                            application hosting components required to run the production service.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Feeder systems</span>
@@ -187,7 +218,7 @@
                         </li>
                         <li>
                             Professional advisers or authorities where disclosure is required by law or necessary
-                            to protect the rights, security, or integrity of Sellora, its users, or others.
+                            to protect the rights, security, or integrity of BizBot, its users, or others.
                         </li>
                     </ul>
                     <p class="text-body">
@@ -201,30 +232,41 @@
                 <section id="retention-and-security" class="space-y-3" aria-labelledby="retention-and-security-heading">
                     <h2 id="retention-and-security-heading" class="text-section-heading">6. Retention and security</h2>
                     <p class="text-body">
-                        Sellora retains account, business, conversation, order, and related operational records
+                        BizBot retains account, business, conversation, order, and related operational records
                         for as long as needed to provide the service, preserve historical business integrity,
                         meet billing/audit needs, and handle disputes or legal requirements. A single fixed
-                        retention period is not published in this policy because retention depends on the record
-                        type, business relationship, and legal or operational needs.
+                        retention period for all record types is not published in this policy because retention
+                        depends on the record type, business relationship, and legal or operational needs.
+                    </p>
+                    <p class="text-body">
+                        Temporary inbound chat media files are stored on a private disk and are intended for
+                        short-lived operational use. The application configuration default for inbound media
+                        retention is
+                        {{ (int) config('BizBot.media.inbound_retention_hours', 72) }}
+                        hours and may be changed per deployment. A scheduled purge command can delete expired
+                        inbound media files by path age. Conversation text and analysis metadata retained in the
+                        database may outlive the temporary media binary.
                     </p>
                     <p class="text-body">
                         Where master data such as products, categories, suppliers, or customers has been
-                        referenced by historical records, Sellora generally soft-deactivates rather than
+                        referenced by historical records, BizBot generally soft-deactivates rather than
                         permanently erasing those records, so historical transactions remain understandable.
                     </p>
                     <p class="text-body">
                         We apply technical and organizational measures appropriate to the service, including
                         hashed passwords, encrypted messaging credentials at rest, server-side authorization,
                         CSRF protection on browser session routes, signed webhook verification for Meta
-                        callbacks, and separation of tenant data by business membership. No method of
-                        transmission or storage is perfectly secure, and we do not claim absolute security.
+                        callbacks, private storage for inbound media and product images, and separation of
+                        tenant data by business membership. No method of transmission or storage is perfectly
+                        secure, and we do not claim absolute security or any specific compliance certification
+                        (including GDPR certification) in this policy.
                     </p>
                 </section>
 
                 <section id="your-rights" class="space-y-3" aria-labelledby="your-rights-heading">
                     <h2 id="your-rights-heading" class="text-section-heading">7. Your privacy rights</h2>
                     <p class="text-body">
-                        Subject to applicable law and the nature of your relationship with Sellora, you may
+                        Subject to applicable law and the nature of your relationship with BizBot, you may
                         request to:
                     </p>
                     <ul class="list-disc space-y-2 pl-5 text-body">
@@ -244,27 +286,27 @@
                 <section id="data-deletion" class="space-y-3" aria-labelledby="data-deletion-heading">
                     <h2 id="data-deletion-heading" class="text-section-heading">8. Data deletion request procedure</h2>
                     <p class="text-body">
-                        To request deletion of personal information associated with a Sellora user account,
-                        business workspace, or customer messaging record processed by Sellora:
+                        To request deletion of personal information associated with a BizBot user account,
+                        business workspace, or customer messaging record processed by BizBot:
                     </p>
                     <ol class="list-decimal space-y-2 pl-5 text-body">
                         <li>
-                            Send a written deletion request to FeederDigital using the privacy contact method
+                            Send a written deletion request to FeederGlobal using the privacy contact method
                             described in the Contact section below.
                         </li>
                         <li>
-                            Include the email address used for the Sellora account (if any), the business name,
+                            Include the email address used for the BizBot account (if any), the business name,
                             and enough detail to identify the data in scope (for example a WhatsApp phone number
                             or conversation reference).
                         </li>
                         <li>
-                            FeederDigital will review the request, verify authority where needed, and confirm
+                            FeederGlobal will review the request, verify authority where needed, and confirm
                             what can be deleted, anonymized, deactivated, or retained for legitimate operational
                             or legal reasons.
                         </li>
                     </ol>
                     <p class="text-body">
-                        Sellora does not currently expose a separate automated Meta “Data Deletion Request”
+                        BizBot does not currently expose a separate automated Meta “Data Deletion Request”
                         callback URL or self-serve deletion API endpoint. Deletion requests are handled through
                         the manual procedure above. If Meta App settings require a dedicated callback URL in
                         addition to this Privacy Policy URL, that endpoint must be implemented and published
@@ -276,20 +318,14 @@
                     <h2 id="contact-heading" class="text-section-heading">9. Contact for privacy inquiries</h2>
                     <p class="text-body">
                         Privacy inquiries and requests to access, correct, or delete information should be
-                        directed to FeederDigital, the operator of Sellora.
+                        directed to FeederGlobal, the operator of BizBot.
                     </p>
                     <p class="text-body">
-                        A dedicated privacy contact email address has not yet been published in application
-                        configuration or product documentation. Until FeederDigital publishes a dedicated
-                        privacy email for Sellora, submit privacy or deletion requests through your FeederDigital
-                        account representative or the commercial support channel provided with your Sellora
-                        subscription, and clearly mark the message as a privacy request.
-                    </p>
-                    <p class="text-body">
-                        Service URL:
-                        <a class="font-medium text-primary-700 hover:underline" href="https://sellora.feederglobal.tech">
-                            https://sellora.feederglobal.tech
-                        </a>
+                        A dedicated privacy contact email address and registered office address have not yet been
+                        published in application configuration or product documentation. Until FeederGlobal
+                        publishes those details for BizBot, submit privacy or deletion requests through your
+                        FeederGlobal account representative or the commercial support channel provided with your
+                        BizBot subscription, and clearly mark the message as a privacy request.
                     </p>
                 </section>
 
@@ -297,22 +333,16 @@
                     <h2 id="updates-heading" class="text-section-heading">10. Policy updates</h2>
                     <p class="text-body">
                         We may update this Privacy Policy from time to time. The effective date at the top of
-                        this page will be revised when changes are published. Continued use of Sellora after an
+                        this page will be revised when changes are published. Continued use of BizBot after an
                         update means the revised policy applies to subsequent processing, except where
                         applicable law requires additional notice or consent.
                     </p>
                 </section>
             </article>
 
-            <p class="mt-8 text-center text-helper">
-                <a href="{{ route('privacy-policy') }}" class="font-medium text-primary-700 hover:underline">
-                    Privacy Policy
-                </a>
-                <span aria-hidden="true"> · </span>
-                <a href="{{ route('sign-in') }}" class="font-medium text-primary-700 hover:underline">
-                    Sign in to Sellora
-                </a>
-            </p>
+            <div class="mt-8">
+                @include('pages.partials.legal-footer-links', ['showSignIn' => true])
+            </div>
         </x-layout.content-container>
     </div>
 @endsection

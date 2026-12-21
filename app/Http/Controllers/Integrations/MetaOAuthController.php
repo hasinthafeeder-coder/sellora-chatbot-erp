@@ -8,6 +8,8 @@ use App\Domain\Chatbot\Integrations\Meta\Providers\InstagramAccountSelectionRequ
 use App\Domain\Chatbot\Integrations\Meta\Providers\InstagramMessagingProvider;
 use App\Domain\Chatbot\Integrations\Meta\Providers\MessengerPageSelectionRequiredException;
 use App\Domain\Chatbot\Integrations\Meta\Providers\MessengerProvider;
+use App\Domain\Chatbot\Integrations\Meta\Providers\WhatsAppCloudProvider;
+use App\Domain\Chatbot\Integrations\Meta\Providers\WhatsAppPhoneSelectionRequiredException;
 use App\Domain\Chatbot\Integrations\Services\OAuthStateService;
 use App\Domain\Chatbot\Integrations\Services\PlatformOAuthPendingSelectionService;
 use App\Domain\Chatbot\Integrations\Services\PlatformOAuthService;
@@ -39,6 +41,7 @@ class MetaOAuthController extends Controller
         private readonly PlatformOAuthPendingSelectionService $pendingSelections,
         private readonly MessengerProvider $messenger,
         private readonly InstagramMessagingProvider $instagram,
+        private readonly WhatsAppCloudProvider $whatsApp,
     ) {}
 
     public function start(Request $request, string $platform): RedirectResponse
@@ -87,6 +90,12 @@ class MetaOAuthController extends Controller
                     'platform' => PlatformIdentifier::Instagram->value,
                     'selection' => $e->pending->selection_token,
                 ]);
+        } catch (WhatsAppPhoneSelectionRequiredException $e) {
+            return redirect()
+                ->route('integrations.meta.oauth.select', [
+                    'platform' => PlatformIdentifier::WhatsappBusiness->value,
+                    'selection' => $e->pending->selection_token,
+                ]);
         } catch (InvalidArgumentException|RuntimeException $e) {
             return redirect()
                 ->route('chatbot.platforms.setup', $fallbackPlatform)
@@ -126,7 +135,11 @@ class MetaOAuthController extends Controller
         abort_unless($business !== null, 403);
 
         $identifier = PlatformIdentifier::tryFrom($platform);
-        abort_unless(in_array($identifier, [PlatformIdentifier::FacebookMessenger, PlatformIdentifier::Instagram], true), 404);
+        abort_unless(in_array($identifier, [
+            PlatformIdentifier::FacebookMessenger,
+            PlatformIdentifier::Instagram,
+            PlatformIdentifier::WhatsappBusiness,
+        ], true), 404);
 
         $user = $request->user();
         abort_unless($user !== null, 403);
@@ -147,11 +160,16 @@ class MetaOAuthController extends Controller
                 ->withErrors(['oauth' => 'Asset selection session is invalid or expired. Restart authorization.']);
         }
 
+        $options = $identifier === PlatformIdentifier::WhatsappBusiness
+            ? $this->pendingSelections->publicPhones($pending)
+            : $this->pendingSelections->publicPages($pending);
+
         return view('chatbot.oauth-select', [
             'business' => $business,
             'platform' => $identifier,
             'selection_token' => $pending->selection_token,
-            'pages' => $this->pendingSelections->publicPages($pending),
+            'pages' => $options,
+            'selection_mode' => $identifier === PlatformIdentifier::WhatsappBusiness ? 'phone' : 'page',
         ]);
     }
 
@@ -163,14 +181,19 @@ class MetaOAuthController extends Controller
         abort_unless($business !== null, 403);
 
         $identifier = PlatformIdentifier::tryFrom($platform);
-        abort_unless(in_array($identifier, [PlatformIdentifier::FacebookMessenger, PlatformIdentifier::Instagram], true), 404);
+        abort_unless(in_array($identifier, [
+            PlatformIdentifier::FacebookMessenger,
+            PlatformIdentifier::Instagram,
+            PlatformIdentifier::WhatsappBusiness,
+        ], true), 404);
 
         $user = $request->user();
         abort_unless($user !== null, 403);
 
+        $assetField = $identifier === PlatformIdentifier::WhatsappBusiness ? 'phone_number_id' : 'page_id';
         $validated = $request->validate([
             'selection_token' => ['required', 'uuid'],
-            'page_id' => ['required', 'string', 'max:64'],
+            $assetField => ['required', 'string', 'max:64'],
         ]);
 
         try {
@@ -186,6 +209,12 @@ class MetaOAuthController extends Controller
                     $user,
                     $validated['selection_token'],
                     $validated['page_id'],
+                ),
+                PlatformIdentifier::WhatsappBusiness => $this->whatsApp->completePhoneSelection(
+                    $business,
+                    $user,
+                    $validated['selection_token'],
+                    $validated['phone_number_id'],
                 ),
                 default => throw new InvalidArgumentException('Unsupported platform.'),
             };

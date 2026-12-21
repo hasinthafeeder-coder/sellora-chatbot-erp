@@ -3,6 +3,8 @@
 
     $ai = $dashboard['ai'] ?? null;
     $billing = $dashboard['billing'] ?? null;
+    $credits = $dashboard['credits'] ?? null;
+    $creditBalance = is_array($credits) ? ($credits['balance'] ?? null) : null;
     $orders = $dashboard['orders'] ?? null;
     $expenses = $dashboard['expenses'] ?? null;
     $sales = $dashboard['sales'] ?? null;
@@ -25,7 +27,7 @@
             <x-ui.card padding="lg" class="text-center">
                 <x-feedback.empty-state
                     title="No business membership"
-                    description="Your account is signed in, but you are not a member of any active business. Create a business to start your workspace — Sellora will not assign one automatically."
+                    description="Your account is signed in, but you are not a member of any active business. Create a business to start your workspace — {{ \App\Support\Brand::productName() }} will not assign one automatically."
                 >
                     <x-slot:action>
                         <x-ui.button href="{{ route('businesses.create') }}" size="lg">
@@ -181,11 +183,51 @@
                         </div>
                     </section>
 
+                    <section aria-label="AI credits">
+                        <x-ui.card>
+                            <x-forms.form-section
+                                title="AI credit balance"
+                                description="Ledger balances for this business (LKR). Distinct from the hybrid unit allowance below. Reservations are held, not used."
+                            >
+                                @if ($creditBalance === null || (($creditBalance['total_allocated'] ?? '0.00') === '0.00' && ($creditBalance['used'] ?? '0.00') === '0.00' && ($creditBalance['expired'] ?? '0.00') === '0.00'))
+                                    <x-feedback.empty-state
+                                        title="No AI credits allocated"
+                                        description="Welcome or purchased credits will appear here after allocation."
+                                    />
+                                @endif
+
+                                <dl class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-testid="dashboard-credit-balance">
+                                    <div>
+                                        <dt class="text-helper">Total allocated</dt>
+                                        <dd class="font-medium text-foreground" data-testid="dashboard-credit-total-allocated">{{ $creditBalance['total_allocated'] ?? '0.00' }} LKR</dd>
+                                    </div>
+                                    <div>
+                                        <dt class="text-helper">Used credits</dt>
+                                        <dd class="font-medium text-foreground" data-testid="dashboard-credit-used">{{ $creditBalance['used'] ?? '0.00' }} LKR</dd>
+                                    </div>
+                                    <div>
+                                        <dt class="text-helper">Remaining / spendable</dt>
+                                        <dd class="font-medium text-foreground" data-testid="dashboard-credit-remaining">{{ $creditBalance['remaining'] ?? ($creditBalance['spendable'] ?? '0.00') }} LKR</dd>
+                                    </div>
+                                    <div>
+                                        <dt class="text-helper">Expired (unused)</dt>
+                                        <dd class="font-medium text-foreground" data-testid="dashboard-credit-expired">{{ $creditBalance['expired'] ?? '0.00' }} LKR</dd>
+                                    </div>
+                                </dl>
+                                <div class="mt-4">
+                                    <x-ui.button href="{{ route('billing.usage') }}" variant="secondary" size="sm">
+                                        View AI credits &amp; usage
+                                    </x-ui.button>
+                                </div>
+                            </x-forms.form-section>
+                        </x-ui.card>
+                    </section>
+
                     <section aria-label="AI usage allowance">
                         <x-ui.card>
                             <x-forms.form-section
                                 title="AI usage allowance (calendar month)"
-                                description="{{ $billing['estimate_label'] ?? 'Estimated extra-usage charges only — not an invoice.' }} Separate from the analytics date filter above."
+                                description="{{ $billing['estimate_label'] ?? 'Estimated extra-usage charges only — not an invoice.' }} Hybrid unit plan — not AI credit balances. Separate from the analytics date filter above."
                             >
                                 @if (! $billingConfigured)
                                     <x-feedback.empty-state

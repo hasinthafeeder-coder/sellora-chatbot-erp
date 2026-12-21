@@ -85,9 +85,10 @@ class InboundMediaMessageService
             $bytes = $this->storage->readBytes($asset);
             $context = $this->salesContext->buildForBusiness($business);
             $systemPrompt = $this->visionSystemPrompt($this->salesContext->renderPromptContext($context));
-            $userMessage = trim((string) $caption) !== ''
-                ? 'Customer caption: '.trim((string) $caption)."\n\nPlease identify whether this matches any product in the business catalog and answer helpfully."
-                : 'The customer sent a product photo. Identify whether it matches catalog items and answer helpfully. Never claim stock availability from the image alone.';
+            $captionTrimmed = trim((string) $caption);
+            $userMessage = $captionTrimmed !== ''
+                ? 'Customer caption: '.$captionTrimmed."\n\nInterpret whether this photo may match any product in the business catalog. Never claim stock availability from the image alone."
+                : 'The customer sent a product photo. Interpret whether it may match catalog items. Never claim stock availability from the image alone.';
 
             $result = $this->gateway->generate(new AiGatewayRequest(
                 systemPrompt: $systemPrompt,
@@ -103,20 +104,26 @@ class InboundMediaMessageService
                 ],
             ));
 
-            $reply = trim($result->text);
-            if ($reply === '') {
+            $interpretation = trim($result->text);
+            if ($interpretation === '') {
                 throw new AiGatewayException(
-                    message: 'Vision reply was empty.',
+                    message: 'Vision interpretation was empty.',
                     outcome: AiRequestOutcome::InvalidResponse,
                     retryable: false,
                 );
             }
 
+            // Structured customer-facing text for ConversationManager — not a final reply.
+            $text = $this->buildImageCustomerText($captionTrimmed !== '' ? $captionTrimmed : null, $interpretation);
+
             return [
-                'text' => $reply,
+                'text' => $text,
                 'media' => $asset,
                 'meta' => array_merge($meta, [
                     'vision_processed' => true,
+                    'from_image_vision' => true,
+                    'original_caption' => $captionTrimmed !== '' ? $captionTrimmed : null,
+                    'image_interpretation' => $interpretation,
                     'ai_outcome' => 'success',
                 ]),
                 'handover' => false,
@@ -234,17 +241,38 @@ class InboundMediaMessageService
         }
     }
 
+    /**
+     * Build the customer-turn text that ConversationManager will process.
+     * Preserves the original caption when present.
+     */
+    private function buildImageCustomerText(?string $caption, string $interpretation): string
+    {
+        $parts = ['Customer sent a photo.'];
+
+        if ($caption !== null && trim($caption) !== '') {
+            $parts[] = 'Caption: '.trim($caption);
+        }
+
+        $parts[] = 'Photo interpretation: '.trim($interpretation);
+
+        return implode("\n", $parts);
+    }
+
     private function visionSystemPrompt(string $catalogBlock): string
     {
         return <<<PROMPT
-You are Sellora's tenant sales assistant analysing a customer-sent product photo.
+You are Sellora's vision interpreter for a tenant sales assistant.
+
+Produce a concise structured interpretation of the customer-sent photo for downstream sales handling.
+Do NOT write the final customer-facing reply.
+Do NOT confirm orders, invent quotes, or claim stock from the image alone.
 
 Rules:
-- Ground answers only in the approved business catalog and knowledge below.
+- Ground observations only in the approved business catalog and knowledge below.
 - Never invent products, prices, or stock levels.
 - Never claim the image proves identity or availability when evidence is insufficient.
-- If unsure, say so clearly and suggest a staff follow-up.
-- Keep replies concise and customer-friendly.
+- If unsure, say so clearly.
+- Keep the interpretation concise.
 
 {$catalogBlock}
 PROMPT;

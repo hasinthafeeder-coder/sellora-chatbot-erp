@@ -26,7 +26,7 @@ class ApplicationBootTest extends TestCase
 
     public function test_workspace_shell_requires_authentication(): void
     {
-        $this->get('/')->assertRedirect('/dashboard');
+        $this->get('/')->assertOk()->assertSee('BizBot by FeederGlobal', false);
         $this->get('/dashboard')->assertRedirect(route('sign-in'));
     }
 

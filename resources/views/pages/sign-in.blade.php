@@ -1,6 +1,6 @@
 @extends('layouts.guest')
 
-@section('title', 'Tenant Owner sign in · '.config('app.name', 'Sellora'))
+@section('title', 'Tenant Owner sign in · '.\App\Support\Brand::productName())
 
 @section('content')
     <div class="relative min-h-screen overflow-hidden bg-background">
@@ -13,12 +13,12 @@
             <div class="auth-panel mx-auto max-w-md space-y-6">
                 <div class="space-y-3 text-center">
                     <div class="flex justify-center">
-                        <span class="shell-brand-mark h-10 w-10 text-base">S</span>
+                        <span class="shell-brand-mark h-10 w-10 text-base">{{ \App\Support\Brand::markLetter() }}</span>
                     </div>
                     <div class="space-y-1">
                         <h1 class="text-page-title">Tenant Owner sign in</h1>
                         <p class="text-body text-muted">
-                            Access your Sellora business workspace. Tenant access is resolved from your membership, not from browser-supplied business IDs.
+                            Access your {{ \App\Support\Brand::productName() }} business workspace. Tenant access is resolved from your membership, not from browser-supplied business IDs.
                         </p>
                     </div>
                 </div>
@@ -73,7 +73,7 @@
                 </form>
 
                 <p class="text-center text-helper">
-                    New to Sellora?
+                    New to {{ \App\Support\Brand::productName() }}?
                     <a href="{{ route('register') }}" class="font-medium text-primary-700 hover:underline">
                         Create an account
                     </a>
@@ -85,6 +85,8 @@
                         System Admin sign in
                     </a>
                 </p>
+
+                @include('pages.partials.legal-footer-links')
             </div>
         </x-layout.content-container>
     </div>

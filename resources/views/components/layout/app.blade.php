@@ -11,7 +11,7 @@
         @isset($workspaceBusinessId)
             <meta name="sellora-business-id" content="{{ $workspaceBusinessId }}">
         @endisset
-        <title>{{ $title ? $title.' · '.config('app.name', 'Sellora') : config('app.name', 'Sellora') }}</title>
+        <title>{{ $title ? $title.' · '.\App\Support\Brand::productName() : \App\Support\Brand::productName() }}</title>
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <style>[x-cloak]{display:none!important}</style>
     </head>

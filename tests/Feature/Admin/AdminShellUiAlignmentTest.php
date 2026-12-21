@@ -23,10 +23,10 @@ class AdminShellUiAlignmentTest extends TestCase
         $response = $this->actingAs($admin)
             ->get(route('admin.landing'))
             ->assertOk()
-            ->assertSee('Sellora System Administration', false)
+            ->assertSee('BizBot System Administration', false)
             ->assertSee('aria-label="Open navigation"', false)
             ->assertSee('aria-label="System administration navigation"', false)
-            ->assertSee('x-data="appShell()"', false)
+            ->assertSee("x-data=\"appShell('sellora.adminSidebarCollapsed')\"", false)
             ->assertSee('[x-cloak]{display:none!important}', false)
             ->assertSee('Billing plans', false)
             ->assertSee('Usage &amp; ledger', false)
@@ -54,7 +54,7 @@ class AdminShellUiAlignmentTest extends TestCase
             ->get(route('admin.billing.plans.index'))
             ->assertOk()
             ->assertSee('AI usage billing plans', false)
-            ->assertSee('Sellora System Administration', false);
+            ->assertSee('BizBot System Administration', false);
 
         $this->actingAs($admin)
             ->get(route('admin.billing.usage.index'))

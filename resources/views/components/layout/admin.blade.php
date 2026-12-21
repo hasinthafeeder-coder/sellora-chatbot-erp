@@ -8,13 +8,13 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="csrf-token" content="{{ csrf_token() }}">
-        <title>{{ $title ? $title.' · '.config('app.name', 'Sellora') : config('app.name', 'Sellora') }}</title>
+        <title>{{ $title ? $title.' · '.\App\Support\Brand::productName() : \App\Support\Brand::productName() }}</title>
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         <style>[x-cloak]{display:none!important}</style>
     </head>
     <body
         class="min-h-screen bg-background antialiased"
-        x-data="appShell()"
+        x-data="appShell('sellora.adminSidebarCollapsed')"
         x-on:keydown.window="onShellKeydown($event)"
     >
         <div class="flex min-h-screen bg-background">

@@ -4,21 +4,26 @@ namespace Tests\Feature\Chatbot;
 
 use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Data\AiProviderResponse;
+use App\Domain\AI\Enums\AiRequestOutcome;
+use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppOutboundDispatcher;
 use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
+use Illuminate\Http\Client\Request;
 use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Message;
 use App\Domain\Media\Contracts\AudioTranscriptionInterface;
 use App\Domain\Media\Services\InboundMediaStorageService;
+use App\Domain\Orders\Models\Order;
 use App\Domain\Products\Models\Product;
 use App\Domain\Products\Services\ProductImageService;
 use App\Models\User;
@@ -58,12 +63,19 @@ class InboundMediaMessagingTest extends TestCase
         Storage::fake('product_images');
     }
 
-    public function test_inbound_image_with_vision_produces_catalog_grounded_reply(): void
+    public function test_inbound_image_with_vision_feeds_conversation_manager_pipeline(): void
     {
         [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
         $connection = $this->connectWhatsApp($business, 'phone-media');
 
-        $this->mockVisionAi('This looks similar to our Demo Mug in the catalog. I cannot confirm stock from the photo alone.');
+        $visionCalls = 0;
+        $salesCalls = 0;
+        $this->mockVisionAndSalesAi(
+            interpretation: 'Looks similar to Demo Mug; stock cannot be confirmed from the photo.',
+            salesReply: 'This looks similar to our Demo Mug in the catalog. I cannot confirm stock from the photo alone.',
+            visionCalls: $visionCalls,
+            salesCalls: $salesCalls,
+        );
 
         Http::fake([
             'graph.facebook.com/*/media-img-1' => Http::response([
@@ -90,13 +102,137 @@ class InboundMediaMessagingTest extends TestCase
 
         $customer = Message::query()->where('role', 'customer')->first();
         $this->assertNotNull($customer);
-        $this->assertSame('What is this product?', $customer->content);
+        $this->assertSame('What is this product?', data_get($customer->metadata, 'original_caption'));
+        $this->assertMatchesRegularExpression(
+            '/^Customer sent a photo\.\nCaption: What is this product\?\nPhoto interpretation: .+/s',
+            (string) $customer->content,
+        );
+        $this->assertStringContainsString('Demo Mug', (string) data_get($customer->metadata, 'image_interpretation'));
         $this->assertTrue((bool) data_get($customer->metadata, 'vision_processed'));
+        $this->assertTrue((bool) data_get($customer->metadata, 'from_image_vision'));
 
         $assistant = Message::query()->where('role', 'assistant')->first();
         $this->assertNotNull($assistant);
         $this->assertStringContainsString('Demo Mug', $assistant->content);
+        $this->assertFalse((bool) data_get($assistant->metadata, 'media_reply'));
         $this->assertSame(MessageDeliveryStatus::Accepted, $assistant->delivery_status);
+        $this->assertSame(1, $visionCalls);
+        $this->assertGreaterThanOrEqual(1, $salesCalls);
+    }
+
+    public function test_inbound_image_does_not_queue_product_image_or_photo_request_handover(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $product = Product::query()->create([
+            'business_id' => $business->id,
+            'sku' => 'MUG-VISION',
+            'name' => 'Demo Mug',
+            'description' => 'Ceramic mug',
+            'is_active' => true,
+        ]);
+
+        $path = $business->id.'/products/'.$product->id.'/demo.jpg';
+        Storage::disk(ProductImageService::DISK)->put($path, $this->tinyJpegBytes());
+        $product->forceFill([
+            'image_path' => $path,
+            'image_mime' => 'image/jpeg',
+        ])->save();
+
+        // Second active product so a null name-match cannot fall through to single-product shortcut alone;
+        // interpretation still names Demo Mug (would false-trigger outbound without the guard).
+        Product::query()->create([
+            'business_id' => $business->id,
+            'sku' => 'OTHER-1',
+            'name' => 'Other Item',
+            'description' => 'Other',
+            'is_active' => true,
+        ]);
+
+        $visionCalls = 0;
+        $salesCalls = 0;
+        $this->mockVisionAndSalesAi(
+            interpretation: 'Looks similar to Demo Mug in the catalog.',
+            salesReply: 'That looks like our Demo Mug. I cannot confirm stock from the photo alone.',
+            visionCalls: $visionCalls,
+            salesCalls: $salesCalls,
+        );
+
+        Http::fake([
+            'graph.facebook.com/*/media-img-guard' => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/media-img-guard.bin',
+                'mime_type' => 'image/jpeg',
+            ], 200),
+            'scontent.xx.fbcdn.net/*' => Http::response($this->tinyJpegBytes(), 200),
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.IMG.GUARD']],
+            ], 200),
+            'graph.facebook.com/*/phone-media/media' => Http::response(['id' => 'should-not-upload'], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundImagePayload('wamid.IN.IMG.GUARD', 'media-img-guard', 'Is this Demo Mug?'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $customer = Message::query()->where('role', 'customer')->first();
+        $this->assertNotNull($customer);
+        $this->assertSame('Is this Demo Mug?', data_get($customer->metadata, 'original_caption'));
+        $this->assertStringContainsString("Caption: Is this Demo Mug?\n", (string) $customer->content);
+        $this->assertTrue((bool) data_get($customer->metadata, 'from_image_vision'));
+
+        $this->assertSame(0, Message::query()->where('metadata->outbound_media->kind', 'image')->count());
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+        $this->assertSame(
+            ConversationStatus::AiHandling,
+            Message::query()->where('role', 'assistant')->first()?->conversation?->fresh()->status,
+        );
+        Http::assertNotSent(fn ($request) => str_ends_with(rtrim($request->url(), '/'), '/media')
+            && str_contains($request->url(), 'phone-media'));
+    }
+
+    public function test_inbound_image_vision_does_not_bypass_order_proposal_safeguards(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $visionCalls = 0;
+        $salesCalls = 0;
+        $this->mockVisionAndSalesAi(
+            interpretation: 'Customer wants to confirm order for Demo Mug now.',
+            salesReply: 'Please confirm the itemized summary with your name, phone, and address before I can propose an order.',
+            visionCalls: $visionCalls,
+            salesCalls: $salesCalls,
+        );
+
+        Http::fake([
+            'graph.facebook.com/*/media-img-order' => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/media-img-order.bin',
+                'mime_type' => 'image/jpeg',
+            ], 200),
+            'scontent.xx.fbcdn.net/*' => Http::response($this->tinyJpegBytes(), 200),
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.IMG.ORDER']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundImagePayload('wamid.IN.IMG.ORDER', 'media-img-order', 'Confirm my order'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $assistant = Message::query()->where('role', 'assistant')->first();
+        $this->assertNotNull($assistant);
+        $this->assertFalse((bool) data_get($assistant->metadata, 'order_proposal.persisted'));
+        $this->assertSame(0, Order::query()->count());
+        $this->assertFalse((bool) data_get($assistant->metadata, 'media_reply'));
     }
 
     public function test_inbound_image_when_vision_disabled_explains_and_handsover(): void
@@ -261,6 +397,341 @@ class InboundMediaMessagingTest extends TestCase
         $this->assertTrue((bool) data_get($failed->metadata, 'inbound_media_failed'));
     }
 
+    public function test_parameterized_audio_mime_is_normalized_and_accepted(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $this->mockVisionAi('Yes, we can help with availability — please share the product name.');
+
+        Http::fake([
+            'graph.facebook.com/*/media-aud-opus' => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/media-aud-opus.bin',
+                'mime_type' => 'audio/ogg; codecs=opus',
+            ], 200),
+            'scontent.xx.fbcdn.net/*' => Http::response('OggS-fake-opus-bytes', 200),
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.AUD.OPUS']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundAudioPayload('wamid.IN.AUD.OPUS', 'media-aud-opus'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $customer = Message::query()->where('role', 'customer')->first();
+        $this->assertNotNull($customer);
+        $this->assertTrue((bool) data_get($customer->metadata, 'from_audio_transcription'));
+        $this->assertSame('audio/ogg', data_get($customer->metadata, 'inbound_media.mime_type'));
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+    }
+
+    public function test_parameterized_unsupported_audio_mime_is_still_rejected(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
+        $provider->shouldNotReceive('complete');
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        Http::fake([
+            'graph.facebook.com/*/media-aud-flac-param' => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/media-aud-flac-param.bin',
+                'mime_type' => 'audio/flac; rate=44100',
+            ], 200),
+            'scontent.xx.fbcdn.net/*' => Http::response('flac-bytes', 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundAudioPayload('wamid.IN.AUD.FLAC.PARAM', 'media-aud-flac-param'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(0, Message::query()->where('role', 'assistant')->count());
+        $failed = Message::query()->where('provider_message_id', 'wamid.IN.AUD.FLAC.PARAM')->first();
+        $this->assertNotNull($failed);
+        $this->assertTrue((bool) data_get($failed->metadata, 'inbound_media_failed'));
+    }
+
+    public function test_inbound_image_ai_recovery_reuses_persisted_vision_without_redownload(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $conversation = app(PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
+
+        $persistedContent = "Customer sent a photo.\nCaption: What is this?\nPhoto interpretation: Looks like Demo Mug.";
+
+        $conversation->messages()->create([
+            'role' => 'customer',
+            'visibility' => MessageVisibility::Customer,
+            'content' => $persistedContent,
+            'provider_message_id' => 'wamid.IN.IMG.RECOVER',
+            'delivery_status' => MessageDeliveryStatus::LocalOnly,
+            'metadata' => [
+                'source' => 'whatsapp_webhook',
+                'from_image_vision' => true,
+                'vision_processed' => true,
+                'original_caption' => 'What is this?',
+                'image_interpretation' => 'Looks like Demo Mug.',
+                'inbound_media' => [
+                    'kind' => 'image',
+                    'mime_type' => 'image/jpeg',
+                    'provider_media_id' => 'media-img-recover',
+                ],
+                'ai_error' => true,
+                'ai_outcome' => 'timeout',
+                'ai_retryable' => true,
+            ],
+        ]);
+
+        $salesCalls = 0;
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(true);
+        $provider->shouldReceive('complete')
+            ->andReturnUsing(function (string $systemPrompt, string $userMessage = '', array $options = []) use (&$salesCalls) {
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
+                }
+
+                if (str_contains($systemPrompt, 'vision interpreter')
+                    || (isset($options['attachments']) && is_array($options['attachments']) && $options['attachments'] !== [])) {
+                    $this->fail('Image recovery incorrectly re-invoked vision analysis.');
+                }
+
+                $salesCalls++;
+
+                return new AiProviderResponse(text: 'Recovered image reply about Demo Mug.', provider: 'gemini');
+            });
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        Http::fake([
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.IMG.RECOVER']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundImagePayload('wamid.IN.IMG.RECOVER', 'media-img-recover', 'What is this?'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $customer = Message::query()->where('role', 'customer')->first();
+        $this->assertNotNull($customer);
+        $this->assertSame($persistedContent, $customer->content);
+        $this->assertSame('What is this?', data_get($customer->metadata, 'original_caption'));
+        $this->assertSame(1, Message::query()->where('role', 'customer')->count());
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+        $this->assertSame('Recovered image reply about Demo Mug.', Message::query()->where('role', 'assistant')->value('content'));
+        $this->assertSame(0, Message::query()->where('metadata->outbound_media->kind', 'image')->count());
+        $this->assertSame(1, $salesCalls);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'media-img-recover'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'fbcdn.net'));
+    }
+
+    public function test_inbound_image_checkpoints_vision_before_conversation_manager_failure(): void
+    {
+        config([
+            'ai.gateway.max_retries' => 0,
+            'ai.gateway.sleep_enabled' => false,
+        ]);
+
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $visionCalls = 0;
+        $salesAttempts = 0;
+        $mediaMetaFetches = 0;
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(true);
+        $provider->shouldReceive('complete')
+            ->andReturnUsing(function (string $systemPrompt, string $userMessage = '', array $options = []) use (
+                &$visionCalls,
+                &$salesAttempts,
+            ) {
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
+                }
+
+                $hasAttachments = isset($options['attachments'])
+                    && is_array($options['attachments'])
+                    && $options['attachments'] !== [];
+
+                if ($hasAttachments || str_contains($systemPrompt, 'vision interpreter')) {
+                    $visionCalls++;
+
+                    return new AiProviderResponse(
+                        text: 'Looks similar to Demo Mug; stock unknown from photo.',
+                        provider: 'gemini',
+                    );
+                }
+
+                $salesAttempts++;
+                if ($salesAttempts === 1) {
+                    throw new AiGatewayException(
+                        message: 'Gemini API network/timeout error: timed out',
+                        outcome: AiRequestOutcome::Timeout,
+                        retryable: true,
+                        provider: 'gemini',
+                    );
+                }
+
+                return new AiProviderResponse(text: 'Recovered after vision checkpoint.', provider: 'gemini');
+            });
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        Http::fake(function (Request $request) use (&$mediaMetaFetches) {
+            $url = $request->url();
+            // Count only Graph media metadata GETs (not the CDN binary URL).
+            if (str_contains($url, 'graph.facebook.com') && str_contains($url, '/media-img-checkpoint')) {
+                $mediaMetaFetches++;
+
+                return Http::response([
+                    'url' => 'https://scontent.xx.fbcdn.net/v/checkpoint-bytes.bin',
+                    'mime_type' => 'image/jpeg',
+                ], 200);
+            }
+            if (str_contains($url, 'fbcdn.net')) {
+                return Http::response($this->tinyJpegBytes(), 200, ['Content-Type' => 'image/jpeg']);
+            }
+            if (str_contains($url, '/messages')) {
+                return Http::response(['messages' => [['id' => 'wamid.OUT.IMG.CHECKPOINT']]], 200);
+            }
+
+            return Http::response(['error' => 'unexpected'], 500);
+        });
+
+        $payload = $this->inboundImagePayload(
+            'wamid.IN.IMG.CHECKPOINT',
+            'media-img-checkpoint',
+            'Identify this please',
+        );
+        $event = $this->makeWebhookEvent($business->id, $connection->id, $payload);
+
+        try {
+            app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+            $this->fail('Expected WhatsAppInboundAiRetryableException after sales timeout');
+        } catch (WhatsAppInboundAiRetryableException $e) {
+            $this->assertSame(AiRequestOutcome::Timeout, $e->outcome);
+        }
+
+        $customer = Message::query()->where('provider_message_id', 'wamid.IN.IMG.CHECKPOINT')->first();
+        $this->assertNotNull($customer);
+        $this->assertTrue((bool) data_get($customer->metadata, 'from_image_vision'));
+        $this->assertSame('Identify this please', data_get($customer->metadata, 'original_caption'));
+        $this->assertStringContainsString('Caption: Identify this please', (string) $customer->content);
+        $this->assertSame(0, Message::query()->where('role', 'assistant')->count());
+        $this->assertSame(1, $visionCalls);
+        $this->assertSame(1, $salesAttempts);
+        $this->assertSame(1, $mediaMetaFetches);
+
+        $event->refresh()->forceFill(['status' => 'accepted', 'processed_at' => null, 'error_message' => null])->save();
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(1, Message::query()->where('role', 'customer')->count());
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+        $this->assertSame('Recovered after vision checkpoint.', Message::query()->where('role', 'assistant')->value('content'));
+        $this->assertSame(1, $visionCalls, 'Vision must not run again after durable checkpoint');
+        $this->assertSame(2, $salesAttempts);
+        $this->assertSame(1, $mediaMetaFetches, 'Media must not be redownloaded after durable checkpoint');
+        $this->assertSame(0, Message::query()->where('metadata->outbound_media->kind', 'image')->count());
+    }
+
+    public function test_inbound_audio_ai_recovery_reuses_persisted_transcription_without_redownload(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $conversation = app(PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
+
+        $conversation->messages()->create([
+            'role' => 'customer',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'Do you have this product available?',
+            'provider_message_id' => 'wamid.IN.AUD.RECOVER',
+            'delivery_status' => MessageDeliveryStatus::LocalOnly,
+            'metadata' => [
+                'source' => 'whatsapp_webhook',
+                'from_audio_transcription' => true,
+                'transcription' => [
+                    'provider' => 'mock',
+                    'language' => 'en',
+                    'confidence' => 0.92,
+                ],
+                'inbound_media' => [
+                    'kind' => 'audio',
+                    'mime_type' => 'audio/ogg',
+                    'provider_media_id' => 'media-aud-recover',
+                ],
+                'ai_error' => true,
+                'ai_outcome' => 'timeout',
+                'ai_retryable' => true,
+            ],
+        ]);
+
+        $salesCalls = 0;
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(true);
+        $provider->shouldReceive('complete')
+            ->andReturnUsing(function (string $systemPrompt, string $userMessage = '', array $options = []) use (&$salesCalls) {
+                if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
+                    return AiProviderTestResponses::notReadyExtraction();
+                }
+
+                // Recovery must not re-run vision (no attachments on sales turn).
+                if (isset($options['attachments']) && is_array($options['attachments']) && $options['attachments'] !== []) {
+                    $this->fail('Recovery incorrectly re-invoked vision analysis.');
+                }
+
+                $salesCalls++;
+
+                return new AiProviderResponse(text: 'Recovered media reply', provider: 'gemini');
+            });
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        Http::fake([
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.AUD.RECOVER']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundAudioPayload('wamid.IN.AUD.RECOVER', 'media-aud-recover'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(1, Message::query()->where('role', 'customer')->count());
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+        $this->assertSame('Recovered media reply', Message::query()->where('role', 'assistant')->value('content'));
+        $this->assertSame(1, $salesCalls);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'media-aud-recover'));
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'fbcdn.net'));
+    }
+
     public function test_customer_product_image_request_queues_outbound_image(): void
     {
         [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
@@ -370,20 +841,61 @@ class InboundMediaMessagingTest extends TestCase
         $this->assertTrue(Storage::disk(InboundMediaStorageService::DISK)->exists($asset->path));
     }
 
+    public function test_mime_normalization_strips_parameters_before_allow_list(): void
+    {
+        $storage = app(InboundMediaStorageService::class);
+
+        $this->assertSame('audio/ogg', $storage->normalizeMimeType(' audio/ogg; codecs=opus '));
+        $this->assertSame('image/jpeg', $storage->normalizeMimeType('IMAGE/JPEG; charset=binary'));
+        $this->assertSame('audio', $storage->kindForMime('audio/ogg; codecs=opus'));
+        $this->assertNull($storage->kindForMime('audio/flac; rate=44100'));
+    }
+
     private function mockVisionAi(string $reply): void
     {
+        $visionCalls = 0;
+        $salesCalls = 0;
+        $this->mockVisionAndSalesAi($reply, $reply, $visionCalls, $salesCalls);
+    }
+
+    /**
+     * @param-out int $visionCalls
+     * @param-out int $salesCalls
+     */
+    private function mockVisionAndSalesAi(
+        string $interpretation,
+        string $salesReply,
+        int &$visionCalls,
+        int &$salesCalls,
+    ): void {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
         $provider->shouldReceive('supportsVision')->andReturn(true);
         $provider->shouldReceive('complete')
-            ->andReturnUsing(function (string $systemPrompt) use ($reply) {
+            ->andReturnUsing(function (string $systemPrompt, string $userMessage = '', array $options = []) use (
+                $interpretation,
+                $salesReply,
+                &$visionCalls,
+                &$salesCalls,
+            ) {
                 if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
                     return AiProviderTestResponses::notReadyExtraction();
                 }
 
-                return new AiProviderResponse(text: $reply, provider: 'gemini');
+                $isVision = str_contains($systemPrompt, 'vision interpreter')
+                    || (isset($options['attachments']) && is_array($options['attachments']) && $options['attachments'] !== []);
+
+                if ($isVision) {
+                    $visionCalls++;
+
+                    return new AiProviderResponse(text: $interpretation, provider: 'gemini');
+                }
+
+                $salesCalls++;
+
+                return new AiProviderResponse(text: $salesReply, provider: 'gemini');
             });
-        $provider->shouldReceive('generate')->andReturn($reply);
+        $provider->shouldReceive('generate')->andReturn($salesReply);
         $this->app->instance(AIProviderInterface::class, $provider);
     }
 

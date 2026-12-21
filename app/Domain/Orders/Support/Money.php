@@ -46,6 +46,30 @@ final class Money
             ->toScale(self::SCALE, RoundingMode::HalfUp);
     }
 
+    /**
+     * Multiply a money amount by a decimal factor (e.g. FX rate or 2.2× credit multiplier).
+     *
+     * Rounding: half-up to DECIMAL(12,2) — platform billing convention.
+     */
+    public static function multiplyDecimal(string $amount, string $multiplier, string $label = 'Amount'): string
+    {
+        $normalized = self::of($amount, $label);
+
+        try {
+            $factor = BigDecimal::of((string) $multiplier);
+        } catch (MathException) {
+            throw new InvalidArgumentException("{$label} multiplier must be a valid decimal.");
+        }
+
+        if ($factor->isNegative()) {
+            throw new InvalidArgumentException("{$label} multiplier cannot be negative.");
+        }
+
+        return (string) BigDecimal::of($normalized)
+            ->multipliedBy($factor)
+            ->toScale(self::SCALE, RoundingMode::HalfUp);
+    }
+
     public static function add(string $left, string $right): string
     {
         return (string) BigDecimal::of($left)

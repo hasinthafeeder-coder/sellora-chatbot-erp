@@ -2,11 +2,13 @@
 
 namespace App\Domain\Orders\Services;
 
+use App\Domain\Attribution\Services\ConversationAttributionService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Services\HumanHandoverService;
 use App\Domain\Customers\Models\Customer;
+use App\Domain\FollowUps\Services\ConversationFollowUpService;
 use App\Domain\Orders\Data\OrderProposalValidationResult;
 use App\Domain\Orders\Enums\OrderLifecycleEventType;
 use App\Domain\Orders\Enums\OrderStatus;
@@ -53,6 +55,8 @@ class OrderService
         private readonly HumanHandoverService $handover,
         private readonly OrderPaymentService $payments,
         private readonly OrderLifecycleEventService $events,
+        private readonly ConversationAttributionService $attributions,
+        private readonly ConversationFollowUpService $followUps,
         private readonly NegotiatedPriceGuard $negotiation = new NegotiatedPriceGuard,
     ) {}
 
@@ -444,7 +448,7 @@ class OrderService
             : $subtotal;
 
         try {
-            return DB::transaction(function () use (
+            $persisted = DB::transaction(function () use (
                 $business,
                 $input,
                 $lines,
@@ -497,6 +501,10 @@ class OrderService
 
                 return $order->load(['items', 'customer']);
             });
+
+            $this->afterOrderPersisted($business, $persisted);
+
+            return $persisted;
         } catch (UniqueConstraintViolationException $exception) {
             // Re-query outside the rolled-back transaction so Postgres aborted-tx
             // state cannot block the idempotent lookup after a concurrent insert.
@@ -517,6 +525,28 @@ class OrderService
             $this->assertIdempotentReplayMatches($existing, $input, $status);
 
             return $existing;
+        }
+    }
+
+    private function afterOrderPersisted(Business $business, Order $order): void
+    {
+        try {
+            $this->attributions->linkOrder($business, $order);
+        } catch (\Throwable) {
+            // Attribution must not undo a persisted order.
+        }
+
+        if ($order->conversation_id === null) {
+            return;
+        }
+
+        $conversation = Conversation::query()->find($order->conversation_id);
+        if ($conversation !== null && (int) $conversation->business_id === (int) $business->id) {
+            try {
+                $this->followUps->cancelForOrder($conversation);
+            } catch (\Throwable) {
+                // Follow-up cancellation is best-effort after order persistence.
+            }
         }
     }
 

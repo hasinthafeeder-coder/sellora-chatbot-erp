@@ -1,6 +1,6 @@
 @extends('layouts.guest')
 
-@section('title', 'System Admin sign in · '.config('app.name', 'Sellora'))
+@section('title', 'System Admin sign in · '.\App\Support\Brand::productName())
 
 @section('content')
     <div class="relative min-h-screen overflow-hidden bg-background">
@@ -13,13 +13,13 @@
             <div class="auth-panel mx-auto max-w-md space-y-6">
                 <div class="space-y-3 text-center">
                     <div class="flex justify-center">
-                        <span class="shell-brand-mark h-10 w-10 text-base">S</span>
+                        <span class="shell-brand-mark h-10 w-10 text-base">{{ \App\Support\Brand::markLetter() }}</span>
                     </div>
                     <div class="space-y-1">
-                        <p class="text-xs font-semibold tracking-wider text-muted uppercase">FeederDigital</p>
+                        <p class="text-xs font-semibold tracking-wider text-muted uppercase">{{ \App\Support\Brand::operatorName() }}</p>
                         <h1 class="text-page-title">System Admin sign in</h1>
                         <p class="text-body text-muted">
-                            Platform administration for Sellora operators. This is not a business workspace login.
+                            Platform administration for {{ \App\Support\Brand::productName() }} operators. This is not a business workspace login.
                         </p>
                     </div>
                 </div>
@@ -79,6 +79,8 @@
                         Tenant Owner sign in
                     </a>
                 </p>
+
+                @include('pages.partials.legal-footer-links')
             </div>
         </x-layout.content-container>
     </div>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Workspace;
 
+use App\Domain\Billing\Services\BillingIntentService;
 use App\Domain\Businesses\Actions\CreateBusiness;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Security\Services\SecurityAuditLogger;
@@ -10,6 +11,7 @@ use App\Http\Requests\Workspace\StoreBusinessRequest;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\View\View;
 use InvalidArgumentException;
 
@@ -27,11 +29,14 @@ class BusinessController extends Controller
         private readonly CreateBusiness $createBusiness,
         private readonly BusinessContext $businessContext,
         private readonly SecurityAuditLogger $securityAudit,
+        private readonly BillingIntentService $billingIntent,
     ) {}
 
-    public function create(): View
+    public function create(Request $request): View
     {
-        return view('businesses.create');
+        return view('businesses.create', [
+            'billingIntent' => $this->billingIntent->current($request),
+        ]);
     }
 
     public function store(StoreBusinessRequest $request): RedirectResponse
@@ -59,10 +64,20 @@ class BusinessController extends Controller
 
         $this->securityAudit->record('business.created', $user, $business, [
             'membership_role_label' => self::CREATOR_ROLE,
+            'billing_intent' => $this->billingIntent->current($request),
         ], $request);
 
+        $route = $this->billingIntent->redirectRouteAfterBusinessCreated($request);
+
+        $message = 'Business created.';
+        if ($route === 'billing.usage') {
+            $message = 'Business created. Review AI credits and start the standard plan checkout when Stripe is configured.';
+        } elseif ($route === 'billing.top-up') {
+            $message = 'Business created. Continue to AI credit top-up when packs are configured.';
+        }
+
         return redirect()
-            ->route('dashboard')
-            ->with('success', 'Business created.');
+            ->route($route)
+            ->with('success', $message);
     }
 }

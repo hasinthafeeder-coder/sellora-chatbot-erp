@@ -24,6 +24,12 @@
     <div {{ $attributes->class(['inline-flex h-9 max-w-xs items-center gap-2 rounded-lg border border-border bg-secondary-50 px-2.5 text-sm']) }}>
         <span class="flex h-5 w-5 items-center justify-center rounded bg-primary-100 text-[0.625rem] font-bold text-primary-700" aria-hidden="true">B</span>
         <span class="truncate font-medium text-foreground">{{ $only->name }}</span>
+        <a
+            href="{{ route('businesses.create') }}"
+            class="shrink-0 font-medium text-primary-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
+        >
+            Add Business
+        </a>
     </div>
 @else
     <div x-data="dropdown()" class="relative" x-on:keydown.escape.window="close()">

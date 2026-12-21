@@ -6,6 +6,7 @@ use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Integrations\Meta\Providers\InstagramAccountSelectionRequiredException;
 use App\Domain\Chatbot\Integrations\Meta\Providers\MessengerPageSelectionRequiredException;
+use App\Domain\Chatbot\Integrations\Meta\Providers\WhatsAppPhoneSelectionRequiredException;
 use App\Domain\Chatbot\Integrations\Support\MessagingProviderRegistry;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Users\Models\BusinessMembership;
@@ -102,7 +103,11 @@ class PlatformOAuthService
 
         try {
             return $provider->completeOAuth($business, $user, $code, $query);
-        } catch (MessengerPageSelectionRequiredException|InstagramAccountSelectionRequiredException $e) {
+        } catch (
+            MessengerPageSelectionRequiredException|
+            InstagramAccountSelectionRequiredException|
+            WhatsAppPhoneSelectionRequiredException $e
+        ) {
             // Bubble to controller for selection UI — OAuth code already exchanged; do not mark Connected.
             throw $e;
         }

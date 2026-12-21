@@ -110,4 +110,34 @@ class PlatformOAuthPendingSelectionService
 
         return $out;
     }
+
+    /**
+     * Safe WhatsApp phone list for UI (no tokens).
+     *
+     * @return list<array{id: string, name: string, category: ?string, phone_number: ?string, waba_id: ?string}>
+     */
+    public function publicPhones(PlatformOAuthPendingSelection $pending): array
+    {
+        $phones = data_get($pending->assets, 'phones', []);
+        if (! is_array($phones)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($phones as $phone) {
+            if (! is_array($phone) || blank($phone['phone_number_id'] ?? null)) {
+                continue;
+            }
+
+            $out[] = [
+                'id' => (string) $phone['phone_number_id'],
+                'name' => (string) ($phone['display_name'] ?? 'WhatsApp number'),
+                'category' => isset($phone['waba_name']) ? (string) $phone['waba_name'] : null,
+                'phone_number' => isset($phone['phone_number']) ? (string) $phone['phone_number'] : null,
+                'waba_id' => isset($phone['waba_id']) ? (string) $phone['waba_id'] : null,
+            ];
+        }
+
+        return $out;
+    }
 }

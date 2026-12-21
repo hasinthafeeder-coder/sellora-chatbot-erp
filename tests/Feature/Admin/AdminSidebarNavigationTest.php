@@ -21,6 +21,40 @@ class AdminSidebarNavigationTest extends TestCase
     /**
      * @return list<string>
      */
+    private function expectedAdminHrefs(): array
+    {
+        return [
+            '/admin',
+            '/admin/analytics',
+            '/admin/businesses',
+            '/admin/billing/plans',
+            '/admin/billing/assignments/create',
+            '/admin/billing/usage',
+            '/admin/billing/profitability',
+            '/admin/billing/stripe',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function expectedAdminLabels(): array
+    {
+        return [
+            'Dashboard',
+            'Analytics',
+            'Businesses',
+            'Plans',
+            'Assign plan',
+            'Usage & ledger',
+            'Credits & profitability',
+            'Stripe health',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
     private function expectedAdminRouteNames(): array
     {
         return [
@@ -30,6 +64,8 @@ class AdminSidebarNavigationTest extends TestCase
             'admin.billing.plans.index',
             'admin.billing.assignments.create',
             'admin.billing.usage.index',
+            'admin.billing.profitability.index',
+            'admin.billing.stripe.health',
         ];
     }
 
@@ -41,12 +77,29 @@ class AdminSidebarNavigationTest extends TestCase
             ->get(route('admin.landing'))
             ->assertOk();
 
-        foreach ($this->expectedAdminRouteNames() as $routeName) {
-            // Admin sidebar renders absolute route() URLs (unlike tenant relative hrefs).
-            $response->assertSee('href="'.route($routeName).'"', false);
+        foreach ($this->expectedAdminHrefs() as $href) {
+            $response->assertSee('href="'.$href.'"', false);
         }
 
+        foreach ($this->expectedAdminLabels() as $label) {
+            // Default escaping matches Blade {{ }} output (& → &amp;).
+            $response->assertSee($label);
+        }
+
+        $response->assertSee('data-testid="admin-nav-landing"', false);
+        $response->assertSee('data-testid="admin-nav-analytics"', false);
+        $response->assertSee('data-testid="admin-nav-businesses"', false);
+        $response->assertSee('data-testid="admin-nav-plans"', false);
+        $response->assertSee('data-testid="admin-nav-assignments"', false);
+        $response->assertSee('data-testid="admin-nav-usage"', false);
+        $response->assertSee('data-testid="admin-nav-profitability"', false);
+        $response->assertSee('data-testid="admin-nav-stripe-health"', false);
+        $response->assertSee('data-testid="admin-nav-group-overview"', false);
+        $response->assertSee('data-testid="admin-nav-group-billing"', false);
+
         $response->assertSee('System administration navigation', false);
+        $response->assertSee('Overview', false);
+        $response->assertSee('Billing', false);
         $response->assertDontSee('Workspace navigation', false);
         $response->assertDontSee(route('products.index'), false);
         $response->assertDontSee(route('orders.index'), false);

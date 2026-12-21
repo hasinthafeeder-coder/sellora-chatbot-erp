@@ -1,6 +1,6 @@
 @extends('layouts.guest')
 
-@section('title', 'Create account · '.config('app.name', 'Sellora'))
+@section('title', 'Create account · '.\App\Support\Brand::productName())
 
 @section('content')
     <div class="relative min-h-screen overflow-hidden bg-background">
@@ -13,13 +13,18 @@
             <div class="auth-panel mx-auto max-w-md space-y-6">
                 <div class="space-y-3 text-center">
                     <div class="flex justify-center">
-                        <span class="shell-brand-mark h-10 w-10 text-base">S</span>
+                        <span class="shell-brand-mark h-10 w-10 text-base">{{ \App\Support\Brand::markLetter() }}</span>
                     </div>
                     <div class="space-y-1">
-                        <h1 class="text-page-title">Create your Sellora account</h1>
+                        <h1 class="text-page-title">Create your {{ \App\Support\Brand::productName() }} account</h1>
                         <p class="text-body text-muted">
-                            Sign up for a tenant workspace account. After signup you will create or join a business — Sellora never invents a tenant for you.
+                            Sign up for a tenant workspace account. After signup you will create or join a business — {{ \App\Support\Brand::productName() }} never invents a tenant for you.
                         </p>
+                        @if (! empty($billingIntent))
+                            <p class="text-helper">
+                                Selected intent: <span class="font-medium text-foreground">{{ $billingIntent }}</span> (prices are never taken from the browser).
+                            </p>
+                        @endif
                     </div>
                 </div>
 
@@ -31,6 +36,9 @@
 
                 <form method="POST" action="{{ route('register.store') }}" class="space-y-4" novalidate>
                     @csrf
+                    @if (! empty($billingIntent))
+                        <input type="hidden" name="intent" value="{{ $billingIntent }}">
+                    @endif
 
                     <x-forms.form-field
                         label="Full name"
@@ -111,6 +119,13 @@
                     <a href="{{ route('sign-in') }}" class="font-medium text-primary-700 hover:underline">
                         Tenant Owner sign in
                     </a>
+                </p>
+
+                <p class="text-center text-helper">
+                    By creating an account you agree to the
+                    <a href="{{ route('terms-of-service') }}" class="font-medium text-primary-700 hover:underline">Terms of Service</a>
+                    and
+                    <a href="{{ route('privacy-policy') }}" class="font-medium text-primary-700 hover:underline">Privacy Policy</a>.
                 </p>
             </div>
         </x-layout.content-container>

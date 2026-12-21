@@ -39,7 +39,11 @@ class WorkspaceNavigationTest extends TestCase
         $this->assertContains('/customers', $hrefs);
         $this->assertContains('/reports', $hrefs);
         $this->assertContains('/settings', $hrefs);
+        $this->assertContains('/delivery-fees', $hrefs);
+        $this->assertContains('/chatbot/follow-ups', $hrefs);
         $this->assertContains('/integrations/feeder', $hrefs);
+        $this->assertContains('/integrations/commerce', $hrefs);
+        $this->assertContains('/integrations/meta-ads', $hrefs);
     }
 
     #[Test]

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Businesses\Models;
 
+use App\Domain\Billing\Models\BillingOwner;
 use App\Domain\Billing\Models\BusinessBillingPlanAssignment;
 use App\Domain\Chatbot\Models\BusinessKnowledge;
 use App\Domain\Chatbot\Models\ChatbotSetting;
@@ -14,6 +15,7 @@ use App\Domain\Products\Models\Product;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -26,6 +28,7 @@ class Business extends Model
         'currency',
         'timezone',
         'is_active',
+        'billing_owner_id',
     ];
 
     protected function casts(): array
@@ -33,6 +36,11 @@ class Business extends Model
         return [
             'is_active' => 'boolean',
         ];
+    }
+
+    public function billingOwner(): BelongsTo
+    {
+        return $this->belongsTo(BillingOwner::class, 'billing_owner_id');
     }
 
     public function memberships(): HasMany

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Customers\Models\Customer;
+use App\Domain\Customers\Services\CustomerInsightService;
 use App\Domain\Customers\Services\CustomerService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Customers\StoreCustomerRequest;
@@ -21,6 +22,7 @@ class CustomerController extends Controller
     public function __construct(
         private readonly BusinessContext $businessContext,
         private readonly CustomerService $customers,
+        private readonly CustomerInsightService $insights,
     ) {}
 
     public function index(Request $request): View
@@ -28,13 +30,30 @@ class CustomerController extends Controller
         $this->authorize('viewAny', Customer::class);
 
         $business = $this->businessContext->business();
+        $customers = $this->customers->paginateForBusiness(
+            $business,
+            $request->string('q')->toString() ?: null,
+        );
 
         return view('customers.index', [
-            'customers' => $this->customers->paginateForBusiness(
-                $business,
-                $request->string('q')->toString() ?: null,
-            ),
+            'customers' => $customers,
+            'spendIndex' => $this->insights->spendIndex($business, $customers->getCollection()),
             'search' => $request->string('q')->toString(),
+            'currency' => $business->currency ?: 'LKR',
+        ]);
+    }
+
+    public function show(Customer $customer): View
+    {
+        $this->authorize('view', $customer);
+
+        $business = $this->businessContext->business();
+
+        return view('customers.show', [
+            'customer' => $customer,
+            'insight' => $this->insights->summarize($business, $customer),
+            'orders' => $this->insights->paginateOrders($business, $customer),
+            'currency' => $business->currency ?: 'LKR',
         ]);
     }
 

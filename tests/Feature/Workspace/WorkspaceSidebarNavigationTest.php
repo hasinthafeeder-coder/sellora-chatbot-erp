@@ -39,9 +39,13 @@ class WorkspaceSidebarNavigationTest extends TestCase
             '/expenses',
             '/reports',
             '/chatbot',
+            '/chatbot/follow-ups',
             '/conversations',
             '/settings',
+            '/delivery-fees',
             '/integrations/feeder',
+            '/integrations/commerce',
+            '/integrations/meta-ads',
         ];
     }
 

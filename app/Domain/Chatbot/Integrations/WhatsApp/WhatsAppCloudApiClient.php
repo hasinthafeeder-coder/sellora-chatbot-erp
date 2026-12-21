@@ -219,7 +219,9 @@ class WhatsAppCloudApiClient implements ProviderMediaDownloaderInterface
             throw MediaException::unavailable('Provider media metadata unavailable.');
         }
 
-        $mime = strtolower((string) data_get($metaResponse->json(), 'mime_type', ''));
+        $mime = $this->inboundMediaStorage->normalizeMimeType(
+            (string) data_get($metaResponse->json(), 'mime_type', ''),
+        );
         $url = (string) data_get($metaResponse->json(), 'url', '');
 
         if ($url === '' || ! str_starts_with($url, 'https://')) {

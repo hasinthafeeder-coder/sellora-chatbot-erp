@@ -20,11 +20,11 @@ class RegistrationTest extends TestCase
     {
         $this->get(route('register'))
             ->assertOk()
-            ->assertSee('Create your Sellora account', false)
+            ->assertSee('Create your BizBot account', false)
             ->assertSee(route('sign-in'), false);
     }
 
-    public function test_guest_can_register_and_lands_on_dashboard_without_business(): void
+    public function test_guest_can_register_and_is_guided_to_create_business(): void
     {
         $this->post(route('register.store'), [
             'name' => 'Hasintha Tenant',
@@ -32,7 +32,7 @@ class RegistrationTest extends TestCase
             'password' => 'password-secret-1',
             'password_confirmation' => 'password-secret-1',
         ])
-            ->assertRedirect(route('dashboard'));
+            ->assertRedirect(route('businesses.create'));
 
         $this->assertAuthenticated();
 
@@ -65,7 +65,7 @@ class RegistrationTest extends TestCase
             'email' => 'onboarding@example.com',
             'password' => 'password-secret-1',
             'password_confirmation' => 'password-secret-1',
-        ])->assertRedirect(route('dashboard'));
+        ])->assertRedirect(route('businesses.create'));
 
         $user = User::query()->where('email', 'onboarding@example.com')->firstOrFail();
 

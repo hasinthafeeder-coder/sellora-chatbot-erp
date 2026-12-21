@@ -23,14 +23,17 @@ class PrivacyPolicyPageTest extends TestCase
             ->assertOk()
             ->assertSee('Privacy Policy', false)
             ->assertSee('Information we collect', false)
-            ->assertSee('Customer messages, WhatsApp, and AI processing', false)
+            ->assertSee('Customer messages, WhatsApp media, and AI processing', false)
+            ->assertSee('Inbound messaging media', false)
             ->assertSee('Sharing and third-party service providers', false)
             ->assertSee('Retention and security', false)
             ->assertSee('Your privacy rights', false)
             ->assertSee('Data deletion request procedure', false)
             ->assertSee('Contact for privacy inquiries', false)
             ->assertSee('Policy updates', false)
-            ->assertSee('Effective date', false);
+            ->assertSee('Effective date', false)
+            ->assertSee('Terms of Service', false)
+            ->assertSee('<meta name="description"', false);
 
         $this->assertGuest();
     }
@@ -39,8 +42,8 @@ class PrivacyPolicyPageTest extends TestCase
     {
         $this->get(route('privacy-policy'))
             ->assertOk()
-            ->assertSee('Sellora', false)
-            ->assertSee('FeederDigital', false)
+            ->assertSee('BizBot', false)
+            ->assertSee('FeederGlobal', false)
             ->assertDontSee('Dashboard', false)
             ->assertDontSee('No business membership', false);
     }

@@ -294,7 +294,15 @@ final class IntegrationSetupPresenter
         }
 
         return match ($state) {
-            self::CONNECTED => ['label' => 'Manage connection', 'variant' => 'secondary', 'anchor' => 'connection'],
+            self::CONNECTED => [
+                'label' => $platform === PlatformIdentifier::WhatsappBusiness
+                    ? 'Connect another number'
+                    : ($platform === PlatformIdentifier::FacebookMessenger
+                        ? 'Connect another Page'
+                        : 'Connect another account'),
+                'variant' => 'secondary',
+                'anchor' => 'authorize',
+            ],
             self::CONNECTING => ['label' => 'Continue setup', 'variant' => 'primary', 'anchor' => 'authorize'],
             self::VERIFICATION_REQUIRED => ['label' => 'Verify connection', 'variant' => 'primary', 'anchor' => 'verify'],
             self::REAUTHORIZATION_REQUIRED => ['label' => 'Reauthorize', 'variant' => 'primary', 'anchor' => 'authorize'],

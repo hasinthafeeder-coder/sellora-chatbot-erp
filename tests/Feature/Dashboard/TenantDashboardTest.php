@@ -45,6 +45,7 @@ class TenantDashboardTest extends TestCase
             ->assertSee('Dashboard', false)
             ->assertSee($business->name, false)
             ->assertSee('AI messaging activity', false)
+            ->assertSee('AI credit balance', false)
             ->assertSee('AI usage allowance', false)
             ->assertSee('Draft orders', false)
             ->assertSee('Proposed orders', false)
