@@ -9,6 +9,7 @@ use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Support\Money;
+use App\Domain\Reports\Support\BusinessDateRange;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -118,14 +119,10 @@ class ConversationAttributionService
      */
     public function revenueBySource(Business $business, array $filters = [], ?CarbonImmutable $now = null): array
     {
-        $timezone = $business->timezone ?: 'Asia/Colombo';
-        $now ??= CarbonImmutable::now($timezone);
-        $from = filled($filters['from'] ?? null)
-            ? CarbonImmutable::createFromFormat('Y-m-d', (string) $filters['from'], $timezone)->startOfDay()
-            : $now->startOfMonth();
-        $to = filled($filters['to'] ?? null)
-            ? CarbonImmutable::createFromFormat('Y-m-d', (string) $filters['to'], $timezone)->endOfDay()
-            : $now->endOfDay();
+        $range = BusinessDateRange::resolve($business, $filters, $now);
+        $timezone = $range['timezone'];
+        $from = $range['starts_at'];
+        $to = $range['ends_at'];
 
         $rows = DB::table('order_attributions')
             ->join('orders', 'orders.id', '=', 'order_attributions.order_id')
@@ -170,8 +167,8 @@ class ConversationAttributionService
 
         return [
             'range' => [
-                'from_date' => $from->toDateString(),
-                'to_date' => $to->toDateString(),
+                'from_date' => $range['from_date'],
+                'to_date' => $range['to_date'],
                 'timezone' => $timezone,
             ],
             'items' => $items,

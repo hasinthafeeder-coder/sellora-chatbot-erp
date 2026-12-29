@@ -115,6 +115,63 @@ class StaffInboxService
     }
 
     /**
+     * Feeder delivery report that needs staff review (unmatched order, reported
+     * cancellation, or an outcome that failed validation). Deduplicated per event.
+     * Never changes order, stock or delivery state.
+     */
+    public function recordFeederDeliveryReview(
+        Business $business,
+        int $feederWebhookEventId,
+        string $reason,
+        string $summary,
+        array $context = [],
+        ?Order $order = null,
+    ): StaffInboxItem {
+        return $this->openOrReuse(
+            business: $business,
+            type: StaffInboxItemType::DeliveryReview,
+            subjectType: 'feeder_webhook_event',
+            subjectId: $feederWebhookEventId,
+            reason: mb_substr($reason, 0, 64),
+            summary: $summary,
+            context: $context + ['feeder_webhook_event_id' => $feederWebhookEventId],
+            order: $order,
+            conversationId: $order?->conversation_id !== null ? (int) $order->conversation_id : null,
+            actor: null,
+        );
+    }
+
+    /**
+     * A delivery correction that staff must review (for example one that changes
+     * the basis of an already-sent conversion). Deduplicated per outcome and reason.
+     * Never changes order, stock, delivery or conversion state.
+     *
+     * @param  array<string, mixed>  $context
+     */
+    public function recordDeliveryCorrectionReview(
+        Business $business,
+        Order $order,
+        int $outcomeId,
+        string $reason,
+        string $summary,
+        array $context = [],
+        ?User $actor = null,
+    ): StaffInboxItem {
+        return $this->openOrReuse(
+            business: $business,
+            type: StaffInboxItemType::DeliveryReview,
+            subjectType: 'order_delivery_outcome',
+            subjectId: $outcomeId,
+            reason: mb_substr($reason, 0, 64),
+            summary: $summary,
+            context: $context + ['order_delivery_outcome_id' => $outcomeId],
+            order: $order,
+            conversationId: $order->conversation_id !== null ? (int) $order->conversation_id : null,
+            actor: $actor,
+        );
+    }
+
+    /**
      * Resolve any open inbox item for a subject (tenant-scoped). Idempotent.
      */
     public function resolveForSubject(

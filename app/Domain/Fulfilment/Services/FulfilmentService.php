@@ -102,7 +102,7 @@ class FulfilmentService
                         throw new FulfilmentException("Order line #{$itemId} does not belong to this order.");
                     }
 
-                    $outstanding = $item->outstandingQuantity();
+                    $outstanding = $item->fulfillableQuantity();
 
                     if ($quantity > $outstanding) {
                         throw new FulfilmentException(sprintf(

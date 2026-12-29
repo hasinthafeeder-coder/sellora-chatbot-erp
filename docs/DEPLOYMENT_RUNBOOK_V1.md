@@ -196,7 +196,38 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now sellora-queue.service
 ```
 
-No Laravel `Schedule::` jobs are registered in-repo (`routes/console.php` has no schedule). Do **not** invent `schedule:run` cron on Webmin/Virtualmin until an approved command exists. Queue workers **are** required for Meta webhooks / inbound AI jobs. Laravel’s `/up` health route and `/api/health` are used for post-deploy checks; run `scripts/deploy/post-deploy-smoke.sh` after each update.
+Queue workers **are** required for Meta webhooks / inbound AI jobs. Laravel’s `/up` health route and `/api/health` are used for post-deploy checks; run `scripts/deploy/post-deploy-smoke.sh` after each update.
+
+### 2.5A Laravel scheduler (required)
+
+`routes/console.php` registers scheduled work, so production **must** run the Laravel scheduler once per minute. Without it, stale credit reservations are never released, billing renewal reminders and notification retries never run, and Meta ads spend / conversation follow-ups stop.
+
+| Schedule | Entry | Notes |
+| --- | --- | --- |
+| every 5 min | `ProcessDueConversationFollowUps` (queued job) | Only businesses with follow-ups enabled; outbound stays gated by `SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED` |
+| hourly | `SyncMetaAdsSpend` (queued job) | Only `connected` Meta marketing connections |
+| every 5 min | `sellora:expire-stale-credit-reservations` | `withoutOverlapping` |
+| daily 09:00 Asia/Colombo | `sellora:billing-renewal-reminders` | `withoutOverlapping` |
+| every 15 min | `sellora:billing-notifications:retry` | `withoutOverlapping` |
+| every 5 min | `sellora:meta-conversions:dispatch-due` | `withoutOverlapping`; nothing is sent while `META_CAPI_ENABLED=false` (see `SELLORA_META_CAPI_OPERATIONS_V1.md`) |
+| every 10 min | `sellora:feeder-webhooks:process-pending` | `withoutOverlapping`; processes only `accepted` Feeder events older than 5 min and prunes expired webhook nonces (see `SELLORA_STAGE_4_2_DELIVERY_LIFECYCLE_V1.md`) |
+
+`sellora:retry-failed-platform-webhooks` and `sellora:meta-conversions:requeue` are intentionally **not** scheduled; they are operator recovery commands. Retrying held or failed Feeder events (`sellora:feeder-webhooks:process-pending --include-held` / `--include-failed`) is likewise manual only and is recorded in the security audit log.
+
+Install exactly **one** cron entry for the `sellora` user (Webmin → System → Scheduled Cron Jobs, or `crontab -e` as `sellora`). Never run it as root, and never add a second entry on the same host:
+
+```cron
+* * * * * cd /home/sellora/app && php artisan schedule:run >> /dev/null 2>&1
+```
+
+Requirements and checks:
+
+- Use the same PHP CLI binary as deploys (`php -v` = 8.3). If Virtualmin installs several PHP versions, use the full path (e.g. `/usr/bin/php8.3`).
+- `CACHE_STORE=redis` — `withoutOverlapping()` uses cache locks.
+- The supervised queue worker (§2.5) must be running — `Schedule::job(...)` entries only enqueue work.
+- Verify: `php artisan schedule:list` shows the six entries; `crontab -l -u sellora` shows one `schedule:run` line; `post-deploy-smoke.sh` warns if the cron entry is missing.
+- Single VPS only. If more than one app server ever runs cron, the schedule needs `onOneServer()` first (not configured today).
+- `php artisan schedule:work` is for local/Docker development only (`docker compose` `scheduler` service); do not use it as a production substitute for cron.
 
 ### 2.6 Ready flag
 
@@ -373,7 +404,7 @@ ssh sellora@YOUR_VPS_HOST 'cd /home/sellora/app && bash scripts/deploy/post-depl
 
 - Does not enable outbound lifecycle notifications, payment providers, prepaid packs, or role matrices
 - Does not run `composer update`, `migrate:fresh`, `db:wipe`, or `git reset --hard` on dirty trees
-- Does not invent `schedule:run` cron — **no in-repo Laravel scheduler jobs** are registered today
+- Does not install or modify the `schedule:run` cron entry — that is a one-time server setup step (§2.5A); deploy leaves the existing crontab untouched
 - Does not restart Redis/PostgreSQL
 
 ### Webmin / Virtualmin gotchas
@@ -384,7 +415,7 @@ ssh sellora@YOUR_VPS_HOST 'cd /home/sellora/app && bash scripts/deploy/post-depl
 | PHP CLI vs FPM | `php -v` for `sellora` CLI must match the Virtualmin PHP-FPM version (8.3). Mismatched CLI breaks `artisan` while the site “looks fine” |
 | Permissions | `storage/` and `bootstrap/cache` must be writable by the FPM/pool user (`sellora`). Deploy runs `chmod -R ug+rwX` on those trees only |
 | Queue worker | Use systemd `sellora-queue.service` (`queue:work redis`). Webmin “Custom Commands” alone are not durable supervision |
-| Scheduler | Do **not** add `* * * * * php artisan schedule:run` until an approved scheduled command exists in-repo |
+| Scheduler | **Required.** One `* * * * * cd /home/sellora/app && php artisan schedule:run` cron entry for user `sellora` (§2.5A). Webmin “Scheduled Cron Jobs” is fine for this; use the PHP 8.3 CLI path |
 | Redis | Production: `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`, `SESSION_DRIVER=redis`, `REDIS_CLIENT=phpredis` with PHP `redis` ext preferred |
 | Secrets | Keep Gemini/Meta/DB credentials only in VPS `.env`. Never paste into Webmin notes or GitHub deploy secrets |
 | Asset builds | Prefer CI/`manual-deploy.sh` Vite build; server Node is optional via `SELLORA_BUILD_ASSETS_ON_SERVER=1` |

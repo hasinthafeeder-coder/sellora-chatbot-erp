@@ -193,8 +193,24 @@ fi
 # --- HTTP health ---
 sellora_health_check 0
 
-# --- Ops hints (informational; do not invent schedule entries) ---
-sellora_log "INFO No in-repo Schedule:: definitions — do not add schedule:run cron unless a future approved command requires it"
+# --- Scheduler (read-only: never edits crontab) ---
+if php artisan schedule:list --no-interaction >/tmp/sellora-schedule-list.$$ 2>/dev/null; then
+  scheduled_count="$(grep -cE '^\s*[0-9*/,-]+\s' /tmp/sellora-schedule-list.$$ || true)"
+  pass "schedule:list readable (${scheduled_count} scheduled entr(y/ies))"
+else
+  fail "php artisan schedule:list failed"
+fi
+rm -f /tmp/sellora-schedule-list.$$
+
+cron_entries="$(crontab -l 2>/dev/null | grep -v '^\s*#' | grep -c 'artisan schedule:run' || true)"
+if [[ "${cron_entries}" == "1" ]]; then
+  pass "crontab has one schedule:run entry for $(id -un)"
+elif [[ "${cron_entries}" == "0" ]]; then
+  warn "No schedule:run cron entry for $(id -un) — scheduled billing/credit jobs will not run (see DEPLOYMENT_RUNBOOK_V1.md §2.5A)"
+else
+  warn "${cron_entries} schedule:run cron entries for $(id -un) — keep exactly one"
+fi
+
 if systemctl is-active --quiet sellora-queue.service 2>/dev/null; then
   pass "systemd sellora-queue.service is active"
 elif systemctl list-units --type=service --all 2>/dev/null | grep -qi sellora-queue; then

@@ -34,7 +34,7 @@ php artisan queue:work --sleep=1 --tries=5 --timeout=120
 
 ## 3. Scheduler
 
-No chatbot-specific scheduled commands are registered. Do not invent cron entries without a concrete purpose.
+The Laravel scheduler is required in production (one `schedule:run` cron entry — see `docs/DEPLOYMENT_RUNBOOK_V1.md` §2.5A). Chatbot-related entries: `ProcessDueConversationFollowUps` every 5 minutes (only businesses with follow-ups enabled). Failed/stuck Meta webhook events are **not** auto-retried by the scheduler; recover them with `php artisan sellora:retry-failed-platform-webhooks --dry-run`, then without `--dry-run`.
 
 Billing reconciliation is **manual / on-demand**:
 

@@ -12,6 +12,9 @@ enum OrderLifecycleEventType: string
     case FulfilmentBatchCreated = 'order.fulfilment_batch_created';
     case PaymentStatusChanged = 'order.payment_status_changed';
     case InsufficientStockBlocked = 'order.insufficient_stock_blocked';
+    case DeliveryRecorded = 'order.delivery_recorded';
+    case DeliveryCorrected = 'order.delivery_corrected';
+    case QuantityResolved = 'order.quantity_resolved';
 
     /**
      * @return list<string>

@@ -191,12 +191,57 @@
                         extra-unit rates. When eligibility enforcement is enabled for a deployment, AI generation
                         may be withheld if a business has no active plan or has exhausted a hard-capped allowance.
                     </p>
+                    @php
+                        $termsPaymentMode = app(\App\Domain\Marketing\Services\MarketingFeatureCatalog::class)->paymentMode();
+                    @endphp
+                    <p class="text-body" data-testid="terms-payment-methods">
+                        @if ($termsPaymentMode === 'stripe')
+                            Subscriptions are paid through Stripe-hosted Checkout. Card details are handled by Stripe
+                            and are not stored by BizBot.
+                        @elseif ($termsPaymentMode === 'payhere')
+                            Subscriptions can be paid monthly by card through PayHere, a third-party payment gateway,
+                            or by bank transfer. Card details are entered on PayHere’s hosted page and are not stored
+                            by BizBot.
+                        @else
+                            Subscriptions are paid by bank transfer following an enquiry. FeederGlobal activates a
+                            subscription only after manually verifying that the exact quoted amount was received.
+                        @endif
+                    </p>
+                    @if ($termsPaymentMode === 'payhere')
+                        <ul class="list-disc space-y-1 pl-5 text-body">
+                            <li>
+                                <strong>Recurring authorization.</strong> By starting a card subscription you authorize
+                                PayHere to charge the displayed monthly amount to your card once every month until you
+                                cancel automatic renewal.
+                            </li>
+                            <li>
+                                <strong>Renewal.</strong> Each successful, verified payment extends your subscription by
+                                one month from the end of your current paid period.
+                            </li>
+                            <li>
+                                <strong>Failed payments.</strong> A failed charge does not extend your subscription.
+                                PayHere may retry failed charges. Paid access ends at the end of the last paid period;
+                                automated AI replies pause until a payment succeeds.
+                            </li>
+                            <li>
+                                <strong>Cancellation.</strong> You can cancel automatic renewal from your billing page.
+                                Cancellation stops future charges; access continues until the end of the period already
+                                paid for.
+                            </li>
+                        </ul>
+                    @endif
+                    @if ($termsPaymentMode !== 'stripe')
+                        <p class="text-body">
+                            <strong>Bank transfer.</strong> Bank-transfer subscriptions are activated only after
+                            FeederGlobal verifies that the exact quoted amount was received in its bank account, and
+                            they do not renew automatically. Underpayments and overpayments are not activated until
+                            resolved with you.
+                        </p>
+                    @endif
                     <p class="text-body">
-                        BizBot may offer Stripe-hosted Checkout for subscriptions and prepaid
-                        credit-pack purchase flow in the application codebase. Commercial subscription pricing,
-                        invoicing, payment methods, refunds, and tax treatment—where applicable—are handled under
-                        the commercial arrangement FeederGlobal provides for your account. Those commercial terms
-                        are not invented by this page; ask FeederGlobal for the agreement that applies to you.
+                        Refunds, chargebacks, invoicing, and tax treatment—where applicable—are handled under the
+                        commercial arrangement FeederGlobal provides for your account. Those commercial terms are not
+                        invented by this page; ask FeederGlobal for the agreement that applies to you.
                     </p>
                 </section>
 

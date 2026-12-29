@@ -69,7 +69,7 @@ class RegisteredUserController extends Controller
 
         $message = 'Account created. Create a business to enter your workspace.';
         if ($this->billingIntent->current($request) === BillingIntentService::INTENT_SUBSCRIBE) {
-            $message = 'Account created. Create your business, then continue to the standard plan checkout when Stripe is configured.';
+            $message = 'Account created. Create your business, then send a plan enquiry from AI credits & usage — our team activates subscriptions after verifying your bank transfer.';
         }
 
         return redirect()->route('businesses.create')

@@ -4,7 +4,9 @@ namespace App\Domain\Workspace\Services;
 
 use App\Domain\Billing\Services\AiUsageEligibilityService;
 use App\Domain\Billing\Services\BillingPlanService;
+use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Enums\ChatbotStatus;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Services\BusinessKnowledgeGateService;
@@ -21,6 +23,7 @@ class TenantOnboardingChecklistService
         private readonly BusinessKnowledgeGateService $knowledgeGate,
         private readonly BillingPlanService $plans,
         private readonly AiUsageEligibilityService $eligibility,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     /**
@@ -95,13 +98,19 @@ class TenantOnboardingChecklistService
             ],
         ];
 
+        // AI readiness steps only apply while the Chatbot module is enabled.
+        $chatbotModuleEnabled = $this->entitlements->isEnabled($business, BusinessModule::Chatbot);
+        if (! $chatbotModuleEnabled) {
+            $items = array_values(array_filter($items, fn (array $item): bool => $item['id'] === 'catalog'));
+        }
+
         $completed = count(array_filter($items, fn (array $item): bool => $item['done']));
 
         return [
             'complete' => $completed === count($items),
             'completed_count' => $completed,
             'total_count' => count($items),
-            'eligibility' => $eligibility,
+            'eligibility' => $chatbotModuleEnabled ? $eligibility : null,
             'items' => $items,
         ];
     }

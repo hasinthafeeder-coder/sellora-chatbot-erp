@@ -8,6 +8,7 @@ use App\Domain\Businesses\Models\Business;
 use App\Domain\Orders\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
 
 class TenantCreditDashboardService
 {
@@ -17,6 +18,7 @@ class TenantCreditDashboardService
         private readonly AiUsageBillingService $hybridUsage,
         private readonly StripeCatalogService $stripeCatalog,
         private readonly BillingOwnerService $billingOwners,
+        private readonly SubscriptionPlanCatalog $plans,
     ) {}
 
     /**
@@ -67,7 +69,7 @@ class TenantCreditDashboardService
             && Money::compare($balance['total_available'], Money::zero()) <= 0;
 
         $topUpAvailable = $this->stripeCatalog->creditTopUpAvailable();
-        $subscriptionCheckout = $this->stripeCatalog->subscriptionCheckoutAvailable();
+        $subscriptionCheckout = $this->plans->gatewayCheckoutAvailable();
         $plan = $this->stripeCatalog->subscriptionPlan();
 
         return [
@@ -79,6 +81,8 @@ class TenantCreditDashboardService
                 'reason' => $eligibility['reason'],
                 'access_through' => $eligibility['access_through'],
                 'checkout_available' => $subscriptionCheckout,
+                'enquiry_available' => $this->plans->enquiryModeEnabled(),
+                'payhere_available' => $this->plans->payHereRecurringAvailable(),
                 'plan' => $plan,
             ],
             'usage' => [
@@ -136,7 +140,7 @@ class TenantCreditDashboardService
     }
 
     /**
-     * @param  \Illuminate\Database\Eloquent\Collection<int, Business>  $businesses
+     * @param  Collection<int, Business>  $businesses
      * @return list<array{business_id: int, business_name: string, month_credit_debit: string, month_request_count: int}>
      */
     private function perBusinessUsageBreakdown($businesses, CarbonImmutable $monthStart): array

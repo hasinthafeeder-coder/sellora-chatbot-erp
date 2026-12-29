@@ -8,6 +8,7 @@ enum StaffInboxItemType: string
     case CustomerChangeRequest = 'customer_change_request';
     case PaymentReview = 'payment_review';
     case OrderLifecycle = 'order_lifecycle';
+    case DeliveryReview = 'delivery_review';
 
     /**
      * @return list<string>

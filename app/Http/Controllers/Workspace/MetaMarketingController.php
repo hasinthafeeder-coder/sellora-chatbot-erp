@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Attribution\Jobs\SyncMetaAdsSpend;
 use App\Domain\Attribution\Services\MetaAdsSpendSyncService;
+use App\Domain\Attribution\Services\MetaConversionsSettingsService;
 use App\Domain\Attribution\Services\MetaMarketingConnectionService;
 use App\Domain\Attribution\Services\RoasReportingService;
 use App\Domain\Businesses\Services\BusinessContext;
@@ -24,6 +25,7 @@ class MetaMarketingController extends Controller
         private readonly MetaMarketingConnectionService $connections,
         private readonly MetaAdsSpendSyncService $sync,
         private readonly RoasReportingService $roas,
+        private readonly MetaConversionsSettingsService $conversions,
     ) {}
 
     public function show(Request $request): View
@@ -38,6 +40,7 @@ class MetaMarketingController extends Controller
 
         return view('integrations.meta-ads.show', [
             'connection' => $this->connections->forBusiness($business),
+            'conversions' => $this->conversions->diagnostics($business),
             'roasReport' => $this->roas->report($business, $filters),
             'filters' => $filters,
             'currency' => $business->currency ?: 'LKR',

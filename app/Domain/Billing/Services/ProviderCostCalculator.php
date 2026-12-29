@@ -7,6 +7,7 @@ use App\Domain\Billing\Models\AiModelRateCard;
 use App\Domain\Billing\Models\BillingFxRateRule;
 use App\Domain\Orders\Support\Money;
 use Brick\Math\BigDecimal;
+use Brick\Math\Exception\MathException;
 use Brick\Math\RoundingMode;
 use DateTimeInterface;
 use InvalidArgumentException;
@@ -15,7 +16,8 @@ use InvalidArgumentException;
  * Estimates provider cost and customer credit debit from measured usage.
  *
  * Never invents missing rate cards or FX rules. Incomplete when configuration is absent.
- * Rounding: half-up to DECIMAL(12,2) via Money helpers.
+ * Rounding: exact intermediates; each returned amount is rounded half-up to
+ * DECIMAL(12,2) once, at the output/persistence boundary.
  */
 class ProviderCostCalculator
 {
@@ -99,7 +101,7 @@ class ProviderCostCalculator
         }
 
         $base['rate_card'] = $rateCard;
-        $base['estimated_provider_cost'] = $providerCost;
+        $base['estimated_provider_cost'] = $this->roundMoney($providerCost);
         $base['provider_cost_currency'] = strtoupper((string) $rateCard->currency);
 
         if ($base['provider_cost_currency'] === 'LKR') {
@@ -113,19 +115,19 @@ class ProviderCostCalculator
                 return $base;
             }
 
-            $lkr = Money::multiplyDecimal($providerCost, (string) $fx->rate, 'Provider cost FX');
+            $lkr = $providerCost->multipliedBy($this->nonNegativeDecimal((string) $fx->rate, 'Provider cost FX'));
         }
 
-        $debit = Money::multiplyDecimal($lkr, $multiplier, 'Customer credit debit');
+        $debit = $lkr->multipliedBy($this->nonNegativeDecimal($multiplier, 'Customer credit debit'));
 
         return [
             'provider_cost_status' => ProviderCostStatus::Estimated,
             'rate_card' => $rateCard,
             'fx_rule' => $fx,
-            'estimated_provider_cost' => $providerCost,
+            'estimated_provider_cost' => $this->roundMoney($providerCost),
             'provider_cost_currency' => $base['provider_cost_currency'],
-            'estimated_provider_cost_lkr' => $lkr,
-            'customer_credit_debit_lkr' => $debit,
+            'estimated_provider_cost_lkr' => $this->roundMoney($lkr),
+            'customer_credit_debit_lkr' => $this->roundMoney($debit),
             'credit_conversion_multiplier' => $multiplier,
             'credit_conversion_version' => $conversionVersion,
             'incomplete_reason' => null,
@@ -222,9 +224,11 @@ class ProviderCostCalculator
     }
 
     /**
+     * Exact (unrounded) provider cost in the rate card currency.
+     *
      * @param  array<string, mixed>  $usage
      */
-    private function sumProviderCost(AiModelRateCard $rateCard, array $usage): string
+    private function sumProviderCost(AiModelRateCard $rateCard, array $usage): BigDecimal
     {
         $total = BigDecimal::zero();
 
@@ -252,6 +256,26 @@ class ProviderCostCalculator
             );
         }
 
-        return (string) $total->toScale(Money::SCALE, RoundingMode::HalfUp);
+        return $total;
+    }
+
+    private function nonNegativeDecimal(string $value, string $label): BigDecimal
+    {
+        try {
+            $decimal = BigDecimal::of($value);
+        } catch (MathException) {
+            throw new InvalidArgumentException("{$label} multiplier must be a valid decimal.");
+        }
+
+        if ($decimal->isNegative()) {
+            throw new InvalidArgumentException("{$label} multiplier cannot be negative.");
+        }
+
+        return $decimal;
+    }
+
+    private function roundMoney(BigDecimal $value): string
+    {
+        return (string) $value->toScale(Money::SCALE, RoundingMode::HalfUp);
     }
 }

@@ -2,6 +2,8 @@
 
 namespace App\Domain\Chatbot\Integrations\Meta\PageMessaging;
 
+use App\Domain\Businesses\Enums\BusinessModule;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Jobs\DispatchMetaPageOutboundMessage;
 use App\Domain\Chatbot\Models\PlatformConnection;
@@ -24,6 +26,7 @@ class MetaPageMessagingOutboundDispatcher
     public function __construct(
         private readonly MetaPageMessagingApiClient $client,
         private readonly MetaPageMessagingWindow $window,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     public function queueIfApplicable(Message $message, bool $async = true): Message
@@ -150,6 +153,18 @@ class MetaPageMessagingOutboundDispatcher
             $conversation = $message->conversation;
             $connection = $conversation?->platformConnection;
 
+            if ($conversation !== null
+                && (bool) $message->auto_reply
+                && ! $this->entitlements->isEnabled((int) $conversation->business_id, BusinessModule::Chatbot)) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markCancelled(
+                        $message,
+                        'Automatic reply cancelled — the Chatbot module is disabled for this business.'
+                    ),
+                ];
+            }
+
             if ($conversation === null || $connection === null || ! $connection->allowsOutboundDispatch()) {
                 return [
                     'skip' => true,
@@ -250,6 +265,19 @@ class MetaPageMessagingOutboundDispatcher
 
             return $locked->refresh();
         });
+    }
+
+    private function markCancelled(Message $message, string $reason): Message
+    {
+        $message->delivery_status = MessageDeliveryStatus::Cancelled;
+        $message->delivery_error = $reason;
+        $message->metadata = array_merge($message->metadata ?? [], [
+            'delivery' => MessageDeliveryStatus::Cancelled->value,
+            'delivery_note' => $reason,
+        ]);
+        $message->save();
+
+        return $message->refresh();
     }
 
     private function markLocalOnly(Message $message, string $reason): Message

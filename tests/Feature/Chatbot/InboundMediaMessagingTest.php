@@ -274,6 +274,187 @@ class InboundMediaMessagingTest extends TestCase
         $conversation = $assistant->conversation;
         $this->assertNotNull($conversation);
         $this->assertSame(ConversationStatus::NeedsHuman, $conversation->fresh()->status);
+
+        $this->assertHandoverNoticeAccepted($assistant, 'wamid.OUT.IMG2');
+    }
+
+    public function test_inbound_image_vision_failure_handover_notice_is_sent(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(true);
+        $provider->shouldReceive('complete')->andReturn(new AiProviderResponse(text: '   ', provider: 'gemini'));
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        Http::fake([
+            'graph.facebook.com/*/media-img-vfail' => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/media-img-vfail.bin',
+                'mime_type' => 'image/jpeg',
+            ], 200),
+            'scontent.xx.fbcdn.net/*' => Http::response($this->tinyJpegBytes(), 200),
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.VFAIL']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundImagePayload('wamid.IN.VFAIL', 'media-img-vfail'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $assistant = Message::query()->where('role', 'assistant')->sole();
+        $this->assertStringContainsString('could not analyse', strtolower($assistant->content));
+        $this->assertSame(ConversationStatus::NeedsHuman, $assistant->conversation->fresh()->status);
+        $this->assertHandoverNoticeAccepted($assistant, 'wamid.OUT.VFAIL');
+    }
+
+    public function test_media_handover_notice_reaches_sent_after_provider_status(): void
+    {
+        config(['ai.vision_enabled' => false]);
+
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        Http::fake([
+            'graph.facebook.com/*/media-img-sent' => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/media-img-sent.bin',
+                'mime_type' => 'image/jpeg',
+            ], 200),
+            'scontent.xx.fbcdn.net/*' => Http::response($this->tinyJpegBytes(), 200),
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.SENT']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundImagePayload('wamid.IN.SENT', 'media-img-sent'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus('wamid.OUT.SENT', 'sent');
+
+        $assistant = Message::query()->where('role', 'assistant')->sole();
+        $this->assertSame(MessageDeliveryStatus::Sent, $assistant->delivery_status);
+    }
+
+    public function test_media_from_conversation_already_under_human_control_sends_no_automatic_reply(): void
+    {
+        config(['ai.vision_enabled' => false]);
+
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $conversation = app(PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill([
+            'status' => ConversationStatus::NeedsHuman,
+            'needs_human' => true,
+            'last_customer_inbound_at' => now(),
+        ])->save();
+
+        $provider = Mockery::mock(AIProviderInterface::class);
+        $provider->shouldReceive('name')->andReturn('gemini');
+        $provider->shouldReceive('supportsVision')->andReturn(false);
+        $this->app->instance(AIProviderInterface::class, $provider);
+
+        Http::fake([
+            'graph.facebook.com/*/media-img-human' => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/media-img-human.bin',
+                'mime_type' => 'image/jpeg',
+            ], 200),
+            'scontent.xx.fbcdn.net/*' => Http::response($this->tinyJpegBytes(), 200),
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.HUMAN']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundImagePayload('wamid.IN.HUMAN', 'media-img-human'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/phone-media/messages'));
+        $this->assertSame(0, Message::query()
+            ->where('role', 'assistant')
+            ->whereNotNull('provider_message_id')
+            ->count());
+        $this->assertSame(ConversationStatus::NeedsHuman, $conversation->fresh()->status);
+    }
+
+    public function test_queued_handover_notice_is_cancelled_when_staff_assign_or_resolve_before_dispatch(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $conversation = app(PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill([
+            'status' => ConversationStatus::Assigned,
+            'needs_human' => true,
+            'assigned_to_user_id' => $user->id,
+            'last_customer_inbound_at' => now(),
+        ])->save();
+
+        $notice = $conversation->messages()->create([
+            'role' => 'assistant',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'A teammate will follow up shortly.',
+            'auto_reply' => true,
+            'delivery_status' => MessageDeliveryStatus::Queued,
+            'metadata' => ['media_reply' => true, 'handover_notice' => true],
+        ]);
+
+        Http::fake();
+
+        $result = app(WhatsAppOutboundDispatcher::class)->dispatchNow($notice->id);
+
+        Http::assertNothingSent();
+        $this->assertSame(MessageDeliveryStatus::Cancelled, $result->delivery_status);
+    }
+
+    public function test_handover_notice_flag_does_not_let_ordinary_auto_replies_bypass_human_control(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        $conversation = app(PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill([
+            'status' => ConversationStatus::NeedsHuman,
+            'needs_human' => true,
+            'last_customer_inbound_at' => now(),
+        ])->save();
+
+        $ordinary = $conversation->messages()->create([
+            'role' => 'assistant',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'AI reply generated before handover.',
+            'auto_reply' => true,
+            'delivery_status' => MessageDeliveryStatus::Queued,
+            'metadata' => [],
+        ]);
+
+        Http::fake();
+
+        $result = app(WhatsAppOutboundDispatcher::class)->dispatchNow($ordinary->id);
+
+        Http::assertNothingSent();
+        $this->assertSame(MessageDeliveryStatus::Cancelled, $result->delivery_status);
     }
 
     public function test_inbound_image_download_failure_is_graceful_and_idempotent_on_retry(): void
@@ -362,6 +543,8 @@ class InboundMediaMessagingTest extends TestCase
         $this->assertNotNull($assistant);
         $this->assertStringContainsString('transcription', strtolower($assistant->content));
         $this->assertSame(ConversationStatus::NeedsHuman, $assistant->conversation->fresh()->status);
+
+        $this->assertHandoverNoticeAccepted($assistant, 'wamid.OUT.AUD2');
     }
 
     public function test_unsupported_audio_mime_does_not_store_or_call_ai(): void
@@ -897,6 +1080,17 @@ class InboundMediaMessagingTest extends TestCase
             });
         $provider->shouldReceive('generate')->andReturn($salesReply);
         $this->app->instance(AIProviderInterface::class, $provider);
+    }
+
+    private function assertHandoverNoticeAccepted(Message $assistant, string $expectedProviderId): void
+    {
+        $assistant->refresh();
+        $this->assertTrue((bool) data_get($assistant->metadata, 'handover_notice'));
+        $this->assertSame(MessageDeliveryStatus::Accepted, $assistant->delivery_status);
+        $this->assertSame($expectedProviderId, $assistant->provider_message_id);
+        $this->assertNotNull($assistant->provider_accepted_at);
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/phone-media/messages')
+            && data_get($request->data(), 'text.body') === $assistant->content);
     }
 
     private function connectWhatsApp(Business $business, string $phoneNumberId)

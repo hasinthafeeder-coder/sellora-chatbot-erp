@@ -16,7 +16,7 @@
             title="AI credits & usage"
             description="{{ $credit['labels']['estimate_note'] ?? $overview['estimate_label'] }}"
             :breadcrumbs="[
-                ['label' => 'Chatbot', 'href' => route('chatbot.index')],
+                ['label' => 'Chatbot', 'href' => \App\Support\Workspace\Navigation::routeAvailable('chatbot.index') ? route('chatbot.index') : null],
                 ['label' => 'AI usage'],
             ]"
         />
@@ -130,6 +130,11 @@
                                 </x-ui.button>
                             @endif
 
+                            @php
+                                $subState = $subscriptionStatus['state'] ?? 'none';
+                                $needsSubscription = in_array($subState, ['none', 'expired', 'cancelled'], true)
+                                    && ! ($subscriptionStatus['auto_renews'] ?? false);
+                            @endphp
                             @if ($canManageBilling && ($credit['subscription']['checkout_available'] ?? false))
                                 <form method="POST" action="{{ route('billing.checkout.subscription') }}">
                                     @csrf
@@ -137,9 +142,92 @@
                                         Subscribe with Stripe
                                     </x-ui.button>
                                 </form>
+                            @else
+                                @if ($canManageBilling && ($credit['subscription']['payhere_available'] ?? false) && $needsSubscription)
+                                    <x-ui.button :href="route('billing.payhere.create')" size="sm" data-testid="payhere-subscribe-cta">
+                                        Subscribe with card (PayHere, renews monthly)
+                                    </x-ui.button>
+                                @endif
+                                @if (($credit['subscription']['enquiry_available'] ?? false) && ! ($subscriptionStatus['auto_renews'] ?? false) && $subState !== 'pending')
+                                    <x-ui.button
+                                        :href="route('subscription-enquiries.create', ['plan' => $credit['subscription']['plan']['plan_code'] ?? null])"
+                                        size="sm"
+                                        variant="secondary"
+                                        data-testid="subscription-enquiry-cta"
+                                    >
+                                        {{ ($credit['subscription']['eligible'] ?? false) ? 'Renew by bank transfer' : 'Pay by bank transfer (enquiry)' }}
+                                    </x-ui.button>
+                                @endif
                             @endif
                         </div>
                     </div>
+
+                    @if (! empty($subscriptionStatus))
+                        <div class="mt-4 space-y-3" data-testid="subscription-status" data-state="{{ $subscriptionStatus['state'] }}">
+                            <h3 class="text-sm font-medium text-foreground">Subscription status</h3>
+                            <x-feedback.alert :tone="$subscriptionStatus['tone'] === 'neutral' ? 'neutral' : $subscriptionStatus['tone']" :title="$subscriptionStatus['label']">
+                                {{ $subscriptionStatus['description'] }}
+                            </x-feedback.alert>
+                            <dl class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+                                <div>
+                                    <dt class="text-helper">Payment method</dt>
+                                    <dd class="font-medium text-foreground" data-testid="subscription-method">
+                                        @if ($subscriptionStatus['agreement'] && $subscriptionStatus['auto_renews'])
+                                            Card via PayHere (automatic monthly renewal)
+                                        @elseif (($subscriptionStatus['method'] ?? null) === 'payhere_recurring')
+                                            Card via PayHere
+                                        @elseif (($subscriptionStatus['method'] ?? null) === 'manual_bank_transfer')
+                                            Bank transfer (manual renewal)
+                                        @elseif ($subscriptionStatus['method'] ?? null)
+                                            {{ str_replace('_', ' ', $subscriptionStatus['method']) }}
+                                        @else
+                                            —
+                                        @endif
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-helper">Paid through</dt>
+                                    <dd class="font-medium text-foreground" data-testid="subscription-paid-through">
+                                        {{ $subscriptionStatus['paid_through']?->timezone('Asia/Colombo')->format('Y-m-d H:i') ?? '—' }}
+                                    </dd>
+                                </div>
+                                @if ($subscriptionStatus['auto_renews'] && $subscriptionStatus['next_charge_date'])
+                                    <div>
+                                        <dt class="text-helper">Next PayHere charge (reported)</dt>
+                                        <dd class="font-medium text-foreground">{{ $subscriptionStatus['next_charge_date'] }}</dd>
+                                    </div>
+                                @endif
+                            </dl>
+                            @if ($canManageBilling && $subscriptionStatus['can_cancel_auto_renewal'])
+                                <form method="POST" action="{{ route('billing.payhere.cancel-auto-renewal') }}" class="flex flex-wrap items-center gap-3" data-testid="payhere-cancel-form">
+                                    @csrf
+                                    <x-forms.checkbox
+                                        id="confirm_cancel_auto_renewal"
+                                        name="confirm_cancel_auto_renewal"
+                                        value="1"
+                                        label="Stop automatic renewal (access continues until the paid period ends; no refund is issued automatically)"
+                                    />
+                                    <x-ui.button type="submit" size="sm" variant="secondary">Cancel automatic renewal</x-ui.button>
+                                </form>
+                            @endif
+                        </div>
+                    @endif
+
+                    @if (! empty($subscriptionEnquiries) && count($subscriptionEnquiries) > 0)
+                        <div class="mt-4" data-testid="subscription-enquiry-status">
+                            <h3 class="text-sm font-medium text-foreground">Subscription enquiries</h3>
+                            <ul class="mt-2 space-y-1 text-sm text-muted-foreground">
+                                @foreach ($subscriptionEnquiries as $enquiry)
+                                    <li>
+                                        {{ $enquiry->reference }} — {{ $enquiry->plan_name }}:
+                                        {{ $enquiry->status->customerLabel() }}
+                                        ({{ $enquiry->created_at?->timezone('Asia/Colombo')->format('Y-m-d') }})
+                                    </li>
+                                @endforeach
+                            </ul>
+                            <p class="text-helper mt-2">Subscriptions activate only after our team manually verifies your bank transfer.</p>
+                        </div>
+                    @endif
                 </x-forms.form-section>
             </x-ui.card>
 

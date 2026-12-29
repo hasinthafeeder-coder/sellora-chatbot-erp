@@ -2,7 +2,9 @@
 
 namespace App\Domain\Workspace\Services;
 
+use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Customers\Models\Customer;
 use App\Domain\Orders\Models\Order;
@@ -72,7 +74,8 @@ class WorkspaceSearchService
             $groups[] = ['key' => 'orders', 'label' => 'Orders', 'items' => $this->orders($business, $query, $term)];
         }
 
-        if ($gate->allows('viewAny', Conversation::class)) {
+        if ($gate->allows('viewAny', Conversation::class)
+            && app(ModuleEntitlementService::class)->isEnabled($business, BusinessModule::Chatbot)) {
             $groups[] = ['key' => 'conversations', 'label' => 'Conversations', 'items' => $this->conversations($business, $term)];
         }
 

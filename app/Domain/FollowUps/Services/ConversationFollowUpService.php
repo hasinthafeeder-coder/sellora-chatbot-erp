@@ -2,7 +2,9 @@
 
 namespace App\Domain\FollowUps\Services;
 
+use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Services\PlatformOutboundRouter;
 use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
@@ -35,6 +37,7 @@ class ConversationFollowUpService
     public function __construct(
         private readonly FollowUpSettingsService $settings,
         private readonly PlatformOutboundRouter $outbound,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     public function markCustomerActivity(Conversation $conversation): void
@@ -95,7 +98,7 @@ class ConversationFollowUpService
         }
 
         $setting = $this->settings->forBusiness($business);
-        if (! $setting->is_enabled) {
+        if (! $setting->is_enabled || ! $this->entitlements->isEnabled($business, BusinessModule::Chatbot)) {
             return null;
         }
 
@@ -173,7 +176,7 @@ class ConversationFollowUpService
     public function scanBusiness(Business $business, ?CarbonImmutable $now = null): int
     {
         $setting = $this->settings->forBusiness($business);
-        if (! $setting->is_enabled) {
+        if (! $setting->is_enabled || ! $this->entitlements->isEnabled($business, BusinessModule::Chatbot)) {
             return 0;
         }
 
@@ -231,6 +234,10 @@ class ConversationFollowUpService
 
             if ($setting === null || ! $setting->is_enabled) {
                 return $this->skip($locked, 'follow_ups_disabled');
+            }
+
+            if (! $this->entitlements->isEnabled($business, BusinessModule::Chatbot)) {
+                return $this->skip($locked, 'chatbot_module_disabled');
             }
 
             if ($conversation->follow_up_opt_out) {

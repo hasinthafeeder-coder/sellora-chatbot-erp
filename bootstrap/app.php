@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\EnsureModuleEnabled;
 use App\Http\Middleware\EnsurePlatformAdmin;
 use App\Http\Middleware\ResolveBusinessContext;
 use App\Models\User;
@@ -19,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'business.context' => ResolveBusinessContext::class,
             'platform.admin' => EnsurePlatformAdmin::class,
+            'module' => EnsureModuleEnabled::class,
         ]);
 
         $middleware->validateCsrfTokens(except: [
@@ -26,6 +28,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'integrations/commerce/shopify/*',
             'integrations/commerce/woocommerce/*',
             'integrations/stripe/webhook',
+            'integrations/payhere/notify',
+            'integrations/feeder/webhook',
         ]);
 
         $middleware->redirectGuestsTo(function (Request $request) {

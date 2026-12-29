@@ -41,5 +41,12 @@ return [
 
     'contact_email' => env('BRAND_CONTACT_EMAIL'),
 
+    /*
+    | Privacy request contact published in the Privacy Policy. Falls back to
+    | BRAND_CONTACT_EMAIL; when neither is set the policy states that no
+    | dedicated contact has been published (no address is invented).
+    */
+    'privacy_contact_email' => env('BRAND_PRIVACY_CONTACT_EMAIL'),
+
     'support_url' => env('BRAND_SUPPORT_URL'),
 ];

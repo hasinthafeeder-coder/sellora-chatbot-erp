@@ -7,7 +7,7 @@
     use App\Support\Workspace\Navigation;
 
     $eligibleCount = ($workspaceEligibleBusinesses ?? collect())->count();
-    $groups = Navigation::groups($eligibleCount > 0);
+    $groups = Navigation::groups($eligibleCount > 0, $workspaceModules ?? null);
 @endphp
 
 <aside

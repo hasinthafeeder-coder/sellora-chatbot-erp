@@ -60,6 +60,7 @@ class LandingPageTest extends TestCase
 
         $this->get(route('home'))
             ->assertOk()
-            ->assertSee('No prepaid credit packs are configured', false);
+            ->assertSee('Self-serve prepaid credit packs are not offered on this deployment yet', false)
+            ->assertDontSee('Stripe Price IDs', false);
     }
 }

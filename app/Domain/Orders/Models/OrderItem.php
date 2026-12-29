@@ -18,6 +18,9 @@ class OrderItem extends Model
         'sku',
         'quantity',
         'fulfilled_quantity',
+        'delivered_quantity',
+        'failed_delivery_quantity',
+        'resolved_unfulfilled_quantity',
         'unit_price',
         'is_negotiated',
         'list_unit_price',
@@ -29,6 +32,9 @@ class OrderItem extends Model
         return [
             'quantity' => 'integer',
             'fulfilled_quantity' => 'integer',
+            'delivered_quantity' => 'integer',
+            'failed_delivery_quantity' => 'integer',
+            'resolved_unfulfilled_quantity' => 'integer',
             'unit_price' => 'decimal:2',
             'is_negotiated' => 'boolean',
             'list_unit_price' => 'decimal:2',
@@ -42,6 +48,34 @@ class OrderItem extends Model
     public function outstandingQuantity(): int
     {
         return max(0, (int) $this->quantity - (int) $this->fulfilled_quantity);
+    }
+
+    /**
+     * Never-issued quantity that may still be fulfilled or resolved (LD-5).
+     * Resolved units stay "outstanding" for the fulfilment dimension and the
+     * completed-sales view; they only stop further issue and count as
+     * delivery-terminal.
+     */
+    public function fulfillableQuantity(): int
+    {
+        return max(0, (int) $this->quantity - (int) $this->fulfilled_quantity - (int) $this->resolved_unfulfilled_quantity);
+    }
+
+    /**
+     * Issued (fulfilled) quantity with no delivery outcome yet.
+     */
+    public function awaitingDeliveryOutcomeQuantity(): int
+    {
+        return max(0, (int) $this->fulfilled_quantity - (int) $this->delivered_quantity - (int) $this->failed_delivery_quantity);
+    }
+
+    /**
+     * Every ordered unit is delivered, failed, or resolved as never issued.
+     */
+    public function hasTerminalDeliveryOutcome(): bool
+    {
+        return (int) $this->quantity > 0
+            && (int) $this->delivered_quantity + (int) $this->failed_delivery_quantity + (int) $this->resolved_unfulfilled_quantity === (int) $this->quantity;
     }
 
     public function order(): BelongsTo

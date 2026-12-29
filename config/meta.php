@@ -18,6 +18,13 @@ return [
     'webhook_verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
 
     /*
+    | Per-client-IP cap on /integrations/meta/webhook. Meta delivers from a shared
+    | pool of IPs and retries on 429, so keep this well above peak traffic. Keyed by
+    | client IP — behind a proxy/CDN, TrustProxies must be configured.
+    */
+    'webhook_rate_limit_per_minute' => (int) env('META_WEBHOOK_RATE_LIMIT_PER_MINUTE', 600),
+
+    /*
     | Absolute HTTPS callback used for Facebook Login / OAuth code exchange.
     | Must match an allowed redirect URI in the Meta App Dashboard.
     */
@@ -109,6 +116,27 @@ return [
     */
     'page_messaging' => [
         'customer_service_window_hours' => (int) env('META_PAGE_MESSAGING_SERVICE_WINDOW_HOURS', 24),
+    ],
+
+    /*
+    | Conversions API for Business Messaging (delivered-order Purchase events).
+    | `enabled` is the platform kill switch: while false, events are recorded for
+    | opted-in businesses but held as `blocked` and nothing is sent to Meta.
+    | Meta does not deduplicate business-messaging events, so an ambiguous send
+    | (timeout after the request left, crashed worker) is never auto-retried.
+    */
+    'capi' => [
+        'enabled' => filter_var(env('META_CAPI_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'max_attempts' => max(1, min(10, (int) env('META_CAPI_MAX_ATTEMPTS', 5))),
+        'backoff_seconds' => array_values(array_filter(array_map(
+            static fn ($v) => max(0, (int) trim((string) $v)),
+            explode(',', (string) env('META_CAPI_BACKOFF', '60,300,900,3600'))
+        ), static fn (int $v) => $v > 0)),
+        'lease_seconds' => max(30, (int) env('META_CAPI_LEASE_SECONDS', 300)),
+        'max_event_age_hours' => max(1, min(168, (int) env('META_CAPI_MAX_EVENT_AGE_HOURS', 168))),
+        'http_timeout' => max(1, (int) env('META_CAPI_HTTP_TIMEOUT', 15)),
+        'connect_timeout' => max(1, (int) env('META_CAPI_CONNECT_TIMEOUT', 5)),
+        'test_event_code' => env('META_CAPI_TEST_EVENT_CODE'),
     ],
 
 ];

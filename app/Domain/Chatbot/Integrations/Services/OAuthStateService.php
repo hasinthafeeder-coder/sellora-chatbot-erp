@@ -47,11 +47,18 @@ class OAuthStateService
     }
 
     /**
-     * Consume a state exactly once. Rejects expired, foreign-platform, or replayed states.
+     * Consume a state exactly once. Rejects expired, foreign-platform, or replayed states,
+     * and — when expectations are given — states issued to a different user or business.
+     * Binding mismatches are rejected without consuming, so a foreign callback cannot burn
+     * the legitimate user's state.
      */
-    public function consume(string $state, PlatformIdentifier $expectedPlatform): PlatformOAuthState
-    {
-        return DB::transaction(function () use ($state, $expectedPlatform): PlatformOAuthState {
+    public function consume(
+        string $state,
+        PlatformIdentifier $expectedPlatform,
+        ?int $expectedUserId = null,
+        ?int $expectedBusinessId = null,
+    ): PlatformOAuthState {
+        return DB::transaction(function () use ($state, $expectedPlatform, $expectedUserId, $expectedBusinessId): PlatformOAuthState {
             /** @var PlatformOAuthState|null $row */
             $row = PlatformOAuthState::query()
                 ->where('state', $state)
@@ -60,6 +67,14 @@ class OAuthStateService
 
             if ($row === null) {
                 throw new InvalidArgumentException('OAuth state is invalid.');
+            }
+
+            if ($expectedUserId !== null && (int) $row->user_id !== $expectedUserId) {
+                throw new InvalidArgumentException('OAuth state was issued to a different user. Restart authorization.');
+            }
+
+            if ($expectedBusinessId !== null && (int) $row->business_id !== $expectedBusinessId) {
+                throw new InvalidArgumentException('OAuth state was issued for a different business. Switch back to that business or restart authorization.');
             }
 
             if ($row->consumed_at !== null) {

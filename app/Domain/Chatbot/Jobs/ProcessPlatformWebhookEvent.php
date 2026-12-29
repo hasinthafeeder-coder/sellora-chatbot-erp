@@ -85,6 +85,22 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
                 'final_attempt' => $finalAttempt,
             ]);
 
+            if (($payload['object'] ?? null) !== $platform->metaWebhookObject()) {
+                $event->status = 'ignored';
+                $event->error_message = 'Payload object does not match the event platform.';
+                $event->processed_at = now();
+                $event->save();
+
+                Log::warning('platform_webhook_ignored', [
+                    'webhook_event_id' => $this->webhookEventId,
+                    'reason' => 'object_platform_mismatch',
+                    'platform' => $platform->value,
+                    'object' => is_string($payload['object'] ?? null) ? mb_substr($payload['object'], 0, 64) : null,
+                ]);
+
+                return;
+            }
+
             if ($platform === PlatformIdentifier::WhatsappBusiness) {
                 $this->processWhatsApp($event, $connection, $whatsApp, $payload, $finalAttempt);
             } elseif (in_array($platform, [
@@ -131,13 +147,22 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
         } catch (Throwable $e) {
             Log::warning('platform_webhook_process_failed', [
                 'webhook_event_id' => $this->webhookEventId,
+                'attempt' => $this->attempts(),
+                'max_tries' => $this->tries(),
+                'final_attempt' => $finalAttempt,
+                'error_class' => class_basename($e),
                 'error' => $this->redact($e->getMessage()),
             ]);
 
             $event->status = 'failed';
             $event->error_message = $this->redact($e->getMessage());
-            $event->processed_at = now();
+            // processed_at stays null while queue retries remain; set once terminal.
+            $event->processed_at = $finalAttempt ? now() : null;
             $event->save();
+
+            if (! $finalAttempt) {
+                throw $e;
+            }
         }
     }
 

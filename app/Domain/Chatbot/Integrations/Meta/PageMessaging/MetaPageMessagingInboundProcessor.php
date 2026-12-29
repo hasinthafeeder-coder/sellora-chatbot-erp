@@ -4,6 +4,8 @@ namespace App\Domain\Chatbot\Integrations\Meta\PageMessaging;
 
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\Businesses\Enums\BusinessModule;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
@@ -31,6 +33,7 @@ class MetaPageMessagingInboundProcessor
         private readonly ConversationManager $conversationManager,
         private readonly MetaPageMessagingOutboundDispatcher $outbound,
         private readonly HumanHandoverService $handover,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     public function processInboundMessages(
@@ -153,7 +156,9 @@ class MetaPageMessagingInboundProcessor
             'last_message_at' => now(),
         ])->save();
 
-        $canAutoReply = $conversation->allowsAutomaticAiReplies()
+        $chatbotModuleEnabled = $this->entitlements->isEnabled((int) $connection->business_id, BusinessModule::Chatbot);
+        $canAutoReply = $chatbotModuleEnabled
+            && $conversation->allowsAutomaticAiReplies()
             && $connection->allowsOutboundDispatch();
 
         if (! $canAutoReply) {
@@ -164,6 +169,7 @@ class MetaPageMessagingInboundProcessor
                 $event->id,
                 extraMeta: [
                     'ai_suppressed' => true,
+                    'chatbot_module_disabled' => ! $chatbotModuleEnabled,
                     'conversation_status' => $conversation->status?->value,
                     'outbound_enabled' => $connection->allowsOutboundDispatch(),
                     'ai_processing_complete' => true,

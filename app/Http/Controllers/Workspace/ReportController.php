@@ -7,6 +7,7 @@ use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Orders\Models\Order;
 use App\Domain\Reports\Services\BusinessReportService;
 use App\Http\Controllers\Controller;
+use App\Support\CsvCellSanitizer;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -99,7 +100,7 @@ class ReportController extends Controller
                 'payment_status',
             ]);
             foreach ($rows as $row) {
-                fputcsv($out, $row);
+                fputcsv($out, CsvCellSanitizer::row($row));
             }
             fclose($out);
         }, $filename, [

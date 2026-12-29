@@ -5,6 +5,7 @@ namespace App\Http\View\Composers;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Models\User;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Collection;
@@ -20,6 +21,7 @@ class WorkspaceComposer
     public function __construct(
         private BusinessContext $businessContext,
         private BusinessService $businesses,
+        private ModuleEntitlementService $entitlements,
     ) {}
 
     public function compose(View $view): void
@@ -33,7 +35,16 @@ class WorkspaceComposer
             'workspaceBusiness' => $business,
             'workspaceBusinessId' => $business?->getKey(),
             'workspaceEligibleBusinesses' => $eligible,
+            'workspaceModules' => $business !== null ? $this->enabledModules($business) : null,
         ]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function enabledModules(Business $business): array
+    {
+        return array_keys(array_filter($this->entitlements->forBusiness($business)));
     }
 
     private function resolveDisplayBusiness(?Authenticatable $user): ?Business

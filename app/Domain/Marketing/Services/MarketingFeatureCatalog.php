@@ -3,17 +3,35 @@
 namespace App\Domain\Marketing\Services;
 
 use App\Domain\Billing\Services\StripeCatalogService;
+use App\Domain\Billing\Services\SubscriptionPlanCatalog;
 
 /**
  * Verified customer-facing capability inventory for the public marketing site.
  *
  * Status values: available | beta | configurable | framework | planned
+ *
+ * Payment copy follows the configured acquisition mode: Stripe is only
+ * mentioned when Stripe checkout is actually offered, PayHere only when
+ * PayHere recurring billing is fully configured and selected.
  */
 class MarketingFeatureCatalog
 {
     public function __construct(
         private readonly StripeCatalogService $stripeCatalog,
+        private readonly SubscriptionPlanCatalog $plans,
     ) {}
+
+    /**
+     * @return 'stripe'|'payhere'|'bank_transfer'
+     */
+    public function paymentMode(): string
+    {
+        if ($this->plans->gatewayCheckoutAvailable()) {
+            return 'stripe';
+        }
+
+        return $this->plans->payHereRecurringAvailable() ? 'payhere' : 'bank_transfer';
+    }
 
     /**
      * @return list<array{id: string, title: string, summary: string, status: string, status_label: string}>
@@ -115,9 +133,13 @@ class MarketingFeatureCatalog
             [
                 'id' => 'credits',
                 'title' => 'AI credit metering and billing',
-                'summary' => 'Usage metering, credit ledger, and subscription eligibility are implemented. Self-serve Stripe checkout requires Stripe credentials.',
-                'status' => $this->stripeCatalog->stripeConfigured() ? 'available' : 'configurable',
-                'status_label' => $this->stripeCatalog->stripeConfigured() ? 'Available' : 'Configurable',
+                'summary' => match ($this->paymentMode()) {
+                    'stripe' => 'Usage metering, credit ledger, and subscription eligibility are implemented, with self-serve Stripe checkout.',
+                    'payhere' => 'Usage metering, credit ledger, and subscription eligibility are implemented. Subscriptions renew monthly by card through PayHere, or by manually verified bank transfer.',
+                    default => 'Usage metering, credit ledger, and subscription eligibility are implemented. Subscriptions are activated after manually verified bank transfer.',
+                },
+                'status' => 'available',
+                'status_label' => 'Available',
             ],
         ];
     }
@@ -158,12 +180,7 @@ class MarketingFeatureCatalog
                 'status_label' => 'Implemented',
                 'note' => 'Catalog sync via secure connection and verified webhooks.',
             ],
-            [
-                'name' => 'Stripe Checkout',
-                'status' => $this->stripeCatalog->stripeConfigured() ? 'available' : 'configurable',
-                'status_label' => $this->stripeCatalog->stripeConfigured() ? 'Configured' : 'Requires credentials',
-                'note' => 'Subscriptions and AI credit top-ups after Stripe test/live keys and Price IDs are set.',
-            ],
+            ...$this->paymentIntegrations(),
             [
                 'name' => 'Courier providers',
                 'status' => 'framework',
@@ -174,12 +191,43 @@ class MarketingFeatureCatalog
     }
 
     /**
+     * @return list<array{name: string, status: string, status_label: string, note: string}>
+     */
+    private function paymentIntegrations(): array
+    {
+        return match ($this->paymentMode()) {
+            'stripe' => [[
+                'name' => 'Stripe Checkout',
+                'status' => 'available',
+                'status_label' => 'Configured',
+                'note' => 'Subscription checkout and AI credit top-ups through Stripe-hosted pages.',
+            ]],
+            'payhere' => [[
+                'name' => 'PayHere recurring payments',
+                'status' => 'available',
+                'status_label' => 'Available',
+                'note' => 'Monthly card subscriptions through PayHere-hosted checkout. Bank transfer remains available.',
+            ]],
+            default => [[
+                'name' => 'Bank transfer subscriptions',
+                'status' => 'available',
+                'status_label' => 'Available',
+                'note' => 'Request a subscription; our team verifies the bank transfer manually before activation.',
+            ]],
+        };
+    }
+
+    /**
      * @return list<array{question: string, answer: string}>
      */
     public function faqs(): array
     {
         $plan = $this->stripeCatalog->subscriptionPlan();
         $topUp = $this->stripeCatalog->creditTopUpAvailable();
+        $mode = $this->paymentMode();
+        $price = $plan['display_amount'] !== ''
+            ? $plan['display_amount'].' '.$plan['currency'].' per '.$plan['interval_label']
+            : 'the price shown on the pricing page';
 
         return [
             [
@@ -196,19 +244,30 @@ class MarketingFeatureCatalog
             ],
             [
                 'question' => 'What does the standard plan include?',
-                'answer' => 'The launch baseline is one standard subscription at '
-                    .$plan['display_amount'].' '.$plan['currency'].' per '.$plan['interval_label']
-                    .'. Platform feature access does not imply unlimited AI usage without sufficient credits. Self-serve Stripe checkout is available only when Stripe Price IDs are configured.',
+                'answer' => 'The launch baseline is one standard subscription at '.$price
+                    .'. Platform feature access does not imply unlimited AI usage without sufficient credits.',
+            ],
+            [
+                'question' => 'How do I pay for my subscription?',
+                'answer' => match ($mode) {
+                    'stripe' => 'Subscribe from your workspace through Stripe-hosted Checkout.',
+                    'payhere' => 'Choose a monthly card subscription through PayHere, which renews automatically each month until you cancel, or request a bank-transfer subscription. Bank-transfer subscriptions are activated after our team manually verifies the transfer and do not renew automatically.',
+                    default => 'Submit a subscription enquiry. Our team sends bank transfer details and activates your subscription after manually verifying that the payment was received. Bank-transfer subscriptions do not renew automatically.',
+                },
             ],
             [
                 'question' => 'Can I buy extra AI credits?',
                 'answer' => $topUp
                     ? 'Yes. Authenticated business members can purchase configured prepaid credit packs through Stripe Checkout. Credits are granted only after a verified Stripe payment webhook — never from a browser redirect alone.'
-                    : 'Credit top-up packages appear in the workspace when Stripe and pack Price IDs are configured for this deployment. Until then, verified prepaid credits can still be allocated by FeederGlobal operators.',
+                    : 'Self-serve credit top-ups are not available on this deployment yet. Verified prepaid credits can be allocated by FeederGlobal operators.',
             ],
             [
                 'question' => 'Are payments secure?',
-                'answer' => 'Card details are collected by Stripe-hosted Checkout. BizBot does not store raw card numbers. Paid entitlements activate only after signature-verified Stripe webhooks confirm payment.',
+                'answer' => match ($mode) {
+                    'stripe' => 'Card details are collected by Stripe-hosted Checkout. BizBot does not store card numbers. Paid entitlements activate only after signature-verified Stripe webhooks confirm payment.',
+                    'payhere' => 'Card details are entered on PayHere\'s hosted checkout page and never reach BizBot. Subscriptions activate and renew only after signature-verified payment notifications from PayHere — never from a browser redirect alone. Bank transfers are verified manually against the bank account.',
+                    default => 'BizBot does not take card payments on this deployment. Bank transfers are verified manually against the bank account before any subscription is activated.',
+                },
             ],
             [
                 'question' => 'How is my business data isolated?',
@@ -216,7 +275,10 @@ class MarketingFeatureCatalog
             ],
             [
                 'question' => 'What about cancellation and refunds?',
-                'answer' => 'Cancellation preserves subscription access through the already-paid period. Detailed refund and chargeback commercial terms follow the agreement FeederGlobal provides for your account; disputed or refunded prepaid packs can restrict related credits without deleting ledger history.',
+                'answer' => ($mode === 'payhere'
+                    ? 'You can cancel automatic PayHere renewal from your billing page at any time. '
+                    : '')
+                    .'Cancellation preserves subscription access through the already-paid period. Detailed refund and chargeback commercial terms follow the agreement FeederGlobal provides for your account; disputed or refunded prepaid packs can restrict related credits without deleting ledger history.',
             ],
         ];
     }

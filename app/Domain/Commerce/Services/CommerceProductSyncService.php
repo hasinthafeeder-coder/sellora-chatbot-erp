@@ -9,6 +9,7 @@ use App\Domain\Commerce\Models\CommerceSyncEvent;
 use App\Domain\Orders\Support\Money;
 use App\Domain\Products\Models\Product;
 use App\Domain\Products\Models\ProductVariant;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -50,17 +51,27 @@ class CommerceProductSyncService
             ->first();
 
         if ($existing !== null) {
-            return $existing;
+            // Provider redelivery of a failed event is the recovery path; terminal events are replay no-ops.
+            return $existing->status === 'failed'
+                ? $this->processEvent($existing)
+                : $existing;
         }
 
-        $event = CommerceSyncEvent::query()->create([
-            'business_id' => $business->id,
-            'commerce_connection_id' => $connection->id,
-            'external_event_id' => $externalEventId,
-            'event_type' => $eventType,
-            'status' => 'accepted',
-            'payload' => $payload,
-        ]);
+        try {
+            $event = CommerceSyncEvent::query()->create([
+                'business_id' => $business->id,
+                'commerce_connection_id' => $connection->id,
+                'external_event_id' => $externalEventId,
+                'event_type' => $eventType,
+                'status' => 'accepted',
+                'payload' => $payload,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            return CommerceSyncEvent::query()
+                ->where('commerce_connection_id', $connection->id)
+                ->where('external_event_id', $externalEventId)
+                ->firstOrFail();
+        }
 
         return $this->processEvent($event);
     }
@@ -92,7 +103,8 @@ class CommerceProductSyncService
                 $payload = is_array($locked->payload) ? $locked->payload : [];
 
                 if (str_contains($locked->event_type, 'product')) {
-                    $this->upsertProductFromPayload($connection, $provider, $payload);
+                    // Savepoint: a failure mid-upsert must not leave a partial product/variant behind.
+                    DB::transaction(fn () => $this->upsertProductFromPayload($connection, $provider, $payload));
                 } else {
                     $locked->status = 'ignored';
                     $locked->processed_at = now();
@@ -113,18 +125,21 @@ class CommerceProductSyncService
 
                 return $locked->refresh();
             } catch (Throwable $exception) {
+                $error = mb_substr($exception->getMessage(), 0, 500);
+
                 Log::warning('commerce_sync_event_failed', [
                     'event_id' => $locked->id,
                     'business_id' => $locked->business_id,
-                    'error' => $exception->getMessage(),
+                    'error_class' => class_basename($exception),
+                    'error' => $error,
                 ]);
 
                 $locked->status = 'failed';
-                $locked->last_error = $exception->getMessage();
+                $locked->last_error = $error;
                 $locked->save();
 
-                $connection->status = 'error';
-                $connection->last_error = $exception->getMessage();
+                // One bad event is not a connection failure; keep the connection accepting other events.
+                $connection->last_error = $error;
                 $connection->save();
 
                 return $locked->refresh();

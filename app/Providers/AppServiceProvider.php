@@ -10,14 +10,15 @@ use App\Domain\Billing\Models\BillingPlan;
 use App\Domain\Billing\Services\StripeClientFactory;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppCloudApiClient;
 use App\Domain\Chatbot\Models\BusinessFaq;
-use App\Domain\Couriers\Services\CourierProviderRegistry;
 use App\Domain\Chatbot\Models\BusinessFaqPendingQuestion;
 use App\Domain\Chatbot\Models\BusinessKnowledge;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Conversations\Models\Conversation;
+use App\Domain\Couriers\Services\CourierProviderRegistry;
 use App\Domain\Customers\Models\Customer;
 use App\Domain\Expenses\Models\Expense;
 use App\Domain\Integrations\Feeder\Models\FeederConnection;
@@ -51,6 +52,7 @@ use App\Policies\StaffInboxItemPolicy;
 use App\Policies\StockMovementPolicy;
 use App\Policies\SupplierPolicy;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Gate;
@@ -67,6 +69,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->scoped(BusinessContext::class);
+        $this->app->scoped(ModuleEntitlementService::class);
         $this->app->singleton(StripeClientFactory::class);
 
         $this->app->singleton(AIProviderInterface::class, function (): AIProviderInterface {
@@ -138,7 +141,21 @@ class AppServiceProvider extends ServiceProvider
             'dashboard.index',
         ], WorkspaceComposer::class);
 
+        $this->configureTrustedProxies();
         $this->configureRateLimiting();
+    }
+
+    /**
+     * Opt-in only (config/trustedproxy.php). With no proxies configured the
+     * framework default is unchanged.
+     */
+    private function configureTrustedProxies(): void
+    {
+        $proxies = array_values(array_filter(array_map('trim', explode(',', (string) config('trustedproxy.proxies')))));
+
+        if ($proxies !== []) {
+            TrustProxies::at($proxies === ['*'] ? '*' : $proxies);
+        }
     }
 
     /**
@@ -175,6 +192,33 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by(
                 'meta-oauth:'.($request->user()?->getAuthIdentifier() ?? $request->ip())
             );
+        });
+
+        // Public subscription enquiry form: unauthenticated write surface, so IP-scoped burst + hourly caps.
+        RateLimiter::for('subscription-enquiry', function (Request $request) {
+            return [
+                Limit::perMinute(5)->by('subscription-enquiry:min:'.$request->ip()),
+                Limit::perHour(20)->by('subscription-enquiry:hour:'.$request->ip()),
+            ];
+        });
+
+        // Meta webhook: throttled before signature verification to bound unsigned floods.
+        RateLimiter::for('meta-webhook', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('meta.webhook_rate_limit_per_minute', 600)))
+                ->by('meta-webhook:'.$request->ip());
+        });
+
+        // PayHere notify_url: server-to-server, signature verified. Keyed by client IP, so
+        // behind a proxy/CDN TrustProxies must be configured or all traffic shares one bucket.
+        RateLimiter::for('payhere-notify', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('payhere.notify_rate_limit_per_minute', 120)))
+                ->by('payhere-notify:'.$request->ip());
+        });
+
+        // Feeder delivery webhook: server-to-server, HMAC verified. Keyed by client IP (see above).
+        RateLimiter::for('feeder-webhook', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('feeder.webhook_rate_limit_per_minute', 120)))
+                ->by('feeder-webhook:'.$request->ip());
         });
     }
 }

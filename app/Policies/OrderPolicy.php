@@ -59,6 +59,32 @@ class OrderPolicy
     }
 
     /**
+     * Record a delivery outcome (LD-12). Same boundary as fulfilment; no new role.
+     */
+    public function recordDelivery(User $user, Order $order): bool
+    {
+        return $this->belongsToCurrentBusiness($user, $order);
+    }
+
+    /**
+     * Void or re-deliver an earlier delivery outcome. Same boundary as
+     * recording delivery; no new role.
+     */
+    public function correctDelivery(User $user, Order $order): bool
+    {
+        return $this->belongsToCurrentBusiness($user, $order);
+    }
+
+    /**
+     * Resolve never-issued quantity as terminal for delivery (LD-5). Same
+     * boundary as fulfilment; no new role.
+     */
+    public function resolveQuantity(User $user, Order $order): bool
+    {
+        return $this->belongsToCurrentBusiness($user, $order);
+    }
+
+    /**
      * Staff decision on bank-transfer evidence (paid / rejected / insufficient)
      * and viewing private evidence.
      */

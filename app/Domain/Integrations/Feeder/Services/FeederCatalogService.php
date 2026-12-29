@@ -2,7 +2,9 @@
 
 namespace App\Domain\Integrations\Feeder\Services;
 
+use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Integrations\Feeder\Client\FeederApiException;
 use App\Domain\Integrations\Feeder\Client\FeederIntegrationClient;
 use App\Domain\Integrations\Feeder\Models\FeederConnection;
@@ -31,6 +33,7 @@ class FeederCatalogService
     public function __construct(
         private readonly FeederIntegrationClient $client,
         private readonly FeederConnectionService $connections,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     /**
@@ -51,6 +54,14 @@ class FeederCatalogService
      */
     public function listForBusiness(Business $business, array $query = []): array
     {
+        // Module off: no Feeder call and no cached catalog; the connection is kept.
+        if (! $this->entitlements->isEnabled($business, BusinessModule::FeederIntegration)) {
+            return $this->unavailable(
+                self::CACHE_STATUS_DISCONNECTED,
+                'Feeder integration is not enabled for this business.',
+            );
+        }
+
         $connection = $this->connections->findActiveForBusiness($business);
         if ($connection === null) {
             return $this->unavailable(

@@ -15,11 +15,13 @@
                 ['label' => 'Conversations'],
             ]"
         >
-            <x-slot:primaryAction>
-                <x-ui.button variant="secondary" href="{{ route('conversations.proof') }}">
-                    Open AI test chat
-                </x-ui.button>
-            </x-slot:primaryAction>
+            @if ($chatbotEnabled ?? true)
+                <x-slot:primaryAction>
+                    <x-ui.button variant="secondary" href="{{ route('conversations.proof') }}">
+                        Open AI test chat
+                    </x-ui.button>
+                </x-slot:primaryAction>
+            @endif
         </x-layout.page-header>
 
         <div class="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -92,11 +94,11 @@
             :empty-title="$isSearch ? 'No conversations found' : 'No conversations yet'"
             :empty-description="$isSearch ? 'No conversations match this search or filter.' : 'Start an internal AI test chat, or wait for customer conversations once channels are connected.'"
         >
-            @unless ($isSearch)
+            @if (! $isSearch && ($chatbotEnabled ?? true))
                 <x-slot:emptyAction>
                     <x-ui.button href="{{ route('conversations.proof') }}">Open AI test chat</x-ui.button>
                 </x-slot:emptyAction>
-            @endunless
+            @endif
 
             <x-tables.table>
                 <x-tables.table-header>

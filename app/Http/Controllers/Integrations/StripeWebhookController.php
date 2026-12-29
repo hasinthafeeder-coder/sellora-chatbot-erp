@@ -34,6 +34,11 @@ class StripeWebhookController extends Controller
             return response($e->getMessage(), 400);
         }
 
+        if ($result['status'] === 'in_progress') {
+            // Non-2xx so Stripe redelivers if the in-flight attempt does not complete.
+            return response('in progress', 409)->header('Content-Type', 'text/plain');
+        }
+
         return response('ok', 200)->header('Content-Type', 'text/plain');
     }
 }

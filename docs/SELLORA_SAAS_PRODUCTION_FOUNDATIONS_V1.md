@@ -117,7 +117,7 @@ Complete these outside the app code before taking paying customers:
 - [ ] Follow `docs/DEPLOYMENT_RUNBOOK_V1.md` §6A for updating an existing Webmin/Virtualmin build
 - [ ] Backups / restore drill (still operator-owned)
 - [ ] Do **not** enable live Meta outbound or lifecycle notifications without separate approval
-- [ ] Do **not** add `schedule:run` cron until an in-repo scheduled command is approved (none today)
+- [ ] Install one `* * * * * cd /home/sellora/app && php artisan schedule:run` cron entry for the `sellora` user (scheduled commands are registered in `routes/console.php`; see `DEPLOYMENT_RUNBOOK_V1.md` §2.5A)
 
 ### Verification commands (local / CI)
 

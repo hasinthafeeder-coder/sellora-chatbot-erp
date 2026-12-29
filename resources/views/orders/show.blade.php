@@ -127,9 +127,13 @@
                         @if ($order->conversation_id)
                             <p class="mt-1 text-helper">
                                 Conversation
-                                <a href="{{ route('conversations.show', $order->conversation_id) }}" class="text-primary-700 hover:underline">
+                                @if (\App\Support\Workspace\Navigation::routeAvailable('conversations.show'))
+                                    <a href="{{ route('conversations.show', $order->conversation_id) }}" class="text-primary-700 hover:underline">
+                                        #{{ $order->conversation_id }}
+                                    </a>
+                                @else
                                     #{{ $order->conversation_id }}
-                                </a>
+                                @endif
                             </p>
                         @endif
                     </div>
@@ -279,7 +283,8 @@
         @if ($order->status === \App\Domain\Orders\Enums\OrderStatus::Confirmed)
             @php
                 $fulfilmentState = $order->fulfilmentState();
-                $outstandingTotal = $order->outstandingQuantity();
+                $outstandingTotal = $order->totalFulfillableQuantity();
+                $resolvedTotal = $order->totalResolvedUnfulfilledQuantity();
             @endphp
 
             <x-layout.section title="Fulfilment" class="mb-6">
@@ -287,7 +292,9 @@
                     <x-ui.badge :tone="$fulfilmentState->tone()">{{ $fulfilmentState->label() }}</x-ui.badge>
                     <span class="text-helper">
                         {{ $order->totalFulfilledQuantity() }} of {{ $order->totalOrderedQuantity() }} units fulfilled
-                        · {{ $outstandingTotal }} remaining. Fulfilment is tracked separately from order status.
+                        · {{ $outstandingTotal }} remaining
+                        @if ($resolvedTotal > 0) · {{ $resolvedTotal }} resolved as not issued @endif
+                        · Fulfilment is tracked separately from order status.
                     </span>
                 </div>
 
@@ -316,7 +323,7 @@
                             </x-tables.table-header>
                             <tbody>
                                 @foreach ($order->items as $index => $item)
-                                    @php $remaining = $item->outstandingQuantity(); @endphp
+                                    @php $remaining = $item->fulfillableQuantity(); @endphp
                                     <x-tables.table-row>
                                         <x-tables.table-cell>
                                             <div class="font-medium text-foreground">{{ $item->product_name }}</div>
@@ -365,6 +372,69 @@
                     @endif
                 </form>
 
+                @php
+                    $resolutionError = collect(['quantity_resolution', 'reason', 'notes', ...\App\Domain\Delivery\Services\OrderQuantityResolutionService::UNSUPPORTED_KEYS])->map(fn ($key) => $errors->first($key))->filter()->first();
+                @endphp
+                @if (($canResolveQuantity ?? false) && $outstandingTotal > 0)
+                    <details class="mt-6 rounded-lg border border-border px-3 py-2.5" @if ($errors->has('quantity_resolution')) open @endif>
+                        <summary class="cursor-pointer text-sm font-medium text-foreground">Resolve quantity that will not be issued</summary>
+                        @if ($errors->has('quantity_resolution') && $resolutionError)
+                            <x-feedback.alert tone="danger" class="mt-3" role="alert">{{ $resolutionError }}</x-feedback.alert>
+                        @endif
+                        <form method="post" action="{{ route('orders.quantity-resolutions.store', $order) }}" class="mt-3 space-y-3">
+                            @csrf
+                            <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
+                            @foreach ($order->items as $index => $item)
+                                @php $unissued = $item->fulfillableQuantity(); @endphp
+                                @if ($unissued > 0)
+                                    <div class="flex items-center justify-between gap-3">
+                                        <label for="resolve-qty-{{ $item->id }}" class="text-sm text-foreground">{{ $item->product_name }} <span class="text-helper">({{ $unissued }} not issued)</span></label>
+                                        <input type="hidden" name="lines[{{ $index }}][order_item_id]" value="{{ $item->id }}">
+                                        <x-forms.input type="number" min="0" max="{{ $unissued }}" step="1" class="max-w-24 text-right" name="lines[{{ $index }}][quantity]" id="resolve-qty-{{ $item->id }}" value="0" />
+                                    </div>
+                                @endif
+                            @endforeach
+                            <div class="flex flex-col gap-1.5">
+                                <label for="resolve-reason" class="text-label">Reason</label>
+                                <x-forms.input type="text" name="reason" id="resolve-reason" maxlength="120" required />
+                            </div>
+                            <div class="flex flex-col gap-1.5">
+                                <label for="resolve-notes" class="text-label">Note (optional)</label>
+                                <x-forms.textarea name="notes" id="resolve-notes" maxlength="500" rows="2"></x-forms.textarea>
+                            </div>
+                            <div class="flex flex-col items-end gap-1">
+                                <x-ui.button type="submit" variant="secondary">Resolve as not issued</x-ui.button>
+                                <p class="text-helper">Only closes these units for delivery tracking. Order total, amount due, payment, stock and order status are not changed, and the units are not counted as delivered.</p>
+                            </div>
+                        </form>
+                    </details>
+                @endif
+
+                @if ($order->quantityResolutions->isNotEmpty())
+                    <ul class="mt-4 space-y-2 text-sm">
+                        @foreach ($order->quantityResolutions as $resolution)
+                            <li class="rounded-lg border border-border bg-secondary-50/30 px-3 py-2.5">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <x-ui.badge tone="neutral">Resolved as not issued</x-ui.badge>
+                                    <span class="text-helper">
+                                        {{ $resolution->occurred_at?->timezone(config('app.timezone'))->format('Y-m-d H:i') }}
+                                        @if ($resolution->resolvedByUser) · {{ $resolution->resolvedByUser->name }} @endif
+                                    </span>
+                                </div>
+                                <p class="mt-1 text-helper">
+                                    @foreach ($resolution->lines as $resolutionLine)
+                                        {{ $resolutionLine->orderItem?->product_name }} × {{ $resolutionLine->quantity }}@unless ($loop->last), @endunless
+                                    @endforeach
+                                </p>
+                                <p class="mt-1 text-helper">Reason: {{ $resolution->reason }}</p>
+                                @if ($resolution->notes)
+                                    <p class="mt-1 text-helper">Note: {{ $resolution->notes }}</p>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+
                 @if ($order->fulfilmentBatches->isNotEmpty())
                     <x-layout.section title="Fulfilment batches" class="mt-6">
                         <ul class="space-y-2 text-sm">
@@ -391,6 +461,231 @@
                             @endforeach
                         </ul>
                     </x-layout.section>
+                @endif
+            </x-layout.section>
+
+            @php
+                $deliveredUnits = $order->totalDeliveredQuantity();
+                $failedUnits = (int) $order->items->sum('failed_delivery_quantity');
+                $awaitingOutcome = $order->totalAwaitingDeliveryOutcomeQuantity();
+                $deliveryTimezone = $order->business?->timezone ?: config('app.timezone');
+                $deliveryNow = now()->timezone($deliveryTimezone);
+            @endphp
+
+            <x-layout.section title="Delivery" class="mb-6" id="delivery">
+                <div class="mb-4 flex flex-wrap items-center gap-3">
+                    @if ($order->isDeliveryComplete())
+                        <x-ui.badge tone="success">Delivery complete</x-ui.badge>
+                    @elseif ($deliveredUnits + $failedUnits > 0)
+                        <x-ui.badge tone="warning">Partially recorded</x-ui.badge>
+                    @else
+                        <x-ui.badge tone="neutral">No outcome recorded</x-ui.badge>
+                    @endif
+                    <span class="text-helper">
+                        {{ $deliveredUnits }} delivered · {{ $failedUnits }} failed · {{ $awaitingOutcome }} issued and awaiting an outcome.
+                        Delivery does not change stock, order status, or payment.
+                    </span>
+                </div>
+
+                @php
+                    $deliveryError = collect(['delivery', 'outcome', 'occurred_at', 'reason', 'notes'])->map(fn ($key) => $errors->first($key))->filter()->first();
+                @endphp
+                @if ($deliveryError)
+                    <x-feedback.alert tone="danger" class="mb-4" role="alert">{{ $deliveryError }}</x-feedback.alert>
+                @endif
+
+                @if (($canRecordDelivery ?? false) && $awaitingOutcome > 0)
+                    <form method="post" action="{{ route('orders.deliveries.store', $order) }}" class="space-y-4">
+                        @csrf
+                        <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
+
+                        <x-tables.data-table :empty="false">
+                            <x-tables.table>
+                                <x-tables.table-header>
+                                    <x-tables.table-row>
+                                        <x-tables.table-cell header>Product</x-tables.table-cell>
+                                        <x-tables.table-cell header class="text-right">Issued</x-tables.table-cell>
+                                        <x-tables.table-cell header class="text-right">Delivered</x-tables.table-cell>
+                                        <x-tables.table-cell header class="text-right">Failed</x-tables.table-cell>
+                                        <x-tables.table-cell header class="text-right">Record now</x-tables.table-cell>
+                                    </x-tables.table-row>
+                                </x-tables.table-header>
+                                <tbody>
+                                    @foreach ($order->items as $index => $item)
+                                        @php $itemAwaiting = $item->awaitingDeliveryOutcomeQuantity(); @endphp
+                                        <x-tables.table-row>
+                                            <x-tables.table-cell>
+                                                <div class="font-medium text-foreground">{{ $item->product_name }}</div>
+                                                @if ($item->variant_name)
+                                                    <div class="text-helper">{{ $item->variant_name }}</div>
+                                                @endif
+                                            </x-tables.table-cell>
+                                            <x-tables.table-cell class="text-right font-financial">{{ $item->fulfilled_quantity }}</x-tables.table-cell>
+                                            <x-tables.table-cell class="text-right font-financial">{{ $item->delivered_quantity }}</x-tables.table-cell>
+                                            <x-tables.table-cell class="text-right font-financial">{{ $item->failed_delivery_quantity }}</x-tables.table-cell>
+                                            <x-tables.table-cell class="text-right">
+                                                @if ($itemAwaiting > 0)
+                                                    <input type="hidden" name="lines[{{ $index }}][order_item_id]" value="{{ $item->id }}">
+                                                    <x-forms.input
+                                                        type="number"
+                                                        min="0"
+                                                        max="{{ $itemAwaiting }}"
+                                                        step="1"
+                                                        class="ml-auto max-w-24 text-right"
+                                                        name="lines[{{ $index }}][quantity]"
+                                                        id="delivery-qty-{{ $item->id }}"
+                                                        aria-label="Delivery quantity for {{ $item->product_name }}"
+                                                        value="{{ $itemAwaiting }}"
+                                                    />
+                                                @else
+                                                    <span class="text-helper">—</span>
+                                                @endif
+                                            </x-tables.table-cell>
+                                        </x-tables.table-row>
+                                    @endforeach
+                                </tbody>
+                            </x-tables.table>
+                        </x-tables.data-table>
+
+                        <div class="grid gap-4 md:grid-cols-3">
+                            <div class="flex flex-col gap-1.5">
+                                <label for="delivery-outcome" class="text-label">Outcome</label>
+                                <x-forms.select
+                                    name="outcome"
+                                    id="delivery-outcome"
+                                    :value="old('outcome', 'delivered')"
+                                    :options="[
+                                        ['value' => 'delivered', 'label' => 'Delivered'],
+                                        ['value' => 'failed', 'label' => 'Delivery failed'],
+                                    ]"
+                                />
+                            </div>
+                            <div class="flex flex-col gap-1.5">
+                                <label for="delivery-occurred-at" class="text-label">Date and time ({{ $deliveryTimezone }})</label>
+                                <x-forms.input
+                                    type="datetime-local"
+                                    name="occurred_at"
+                                    id="delivery-occurred-at"
+                                    min="{{ $deliveryNow->copy()->subDays(\App\Domain\Delivery\Services\OrderDeliveryService::MAX_BACKDATE_DAYS)->format('Y-m-d\TH:i') }}"
+                                    max="{{ $deliveryNow->format('Y-m-d\TH:i') }}"
+                                    value="{{ old('occurred_at', $deliveryNow->format('Y-m-d\TH:i')) }}"
+                                />
+                            </div>
+                            <div class="flex flex-col gap-1.5">
+                                <label for="delivery-reason" class="text-label">Reason (required if failed)</label>
+                                <x-forms.input type="text" name="reason" id="delivery-reason" maxlength="120" value="{{ old('reason') }}" />
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-1.5">
+                            <label for="delivery-notes" class="text-label">Note (optional)</label>
+                            <x-forms.textarea name="notes" id="delivery-notes" maxlength="500" rows="2">{{ old('notes') }}</x-forms.textarea>
+                        </div>
+                        <div class="flex flex-col items-end gap-1">
+                            <x-ui.button type="submit">Record delivery outcome</x-ui.button>
+                            <p class="text-helper">Recorded outcomes cannot be edited. Failed deliveries do not restore stock. Up to {{ \App\Domain\Delivery\Services\OrderDeliveryService::MAX_BACKDATE_DAYS }} days back.</p>
+                        </div>
+                    </form>
+                @elseif ($awaitingOutcome === 0 && $order->outstandingQuantity() > 0 && ! $order->isDeliveryComplete())
+                    <p class="text-helper">Fulfil items before recording delivery outcomes.</p>
+                @endif
+
+                @if ($errors->has('delivery_correction'))
+                    <x-feedback.alert tone="danger" class="mt-4" role="alert">{{ $errors->first('delivery_correction') }}</x-feedback.alert>
+                @endif
+
+                @if ($order->deliveryOutcomes->isNotEmpty())
+                    @php
+                        $voidedOutcomeIds = $order->deliveryOutcomes
+                            ->where('outcome', \App\Domain\Delivery\Enums\DeliveryOutcome::Voided)
+                            ->pluck('corrects_outcome_id')
+                            ->map(fn ($id) => (int) $id)
+                            ->all();
+                    @endphp
+                    <ul class="mt-6 space-y-2 text-sm">
+                        @foreach ($order->deliveryOutcomes as $deliveryOutcome)
+                            @php
+                                $isVoided = in_array((int) $deliveryOutcome->id, $voidedOutcomeIds, true);
+                                $isVoid = $deliveryOutcome->outcome === \App\Domain\Delivery\Enums\DeliveryOutcome::Voided;
+                                $activeRedeliveries = $order->deliveryOutcomes->filter(fn ($other) => $other->outcome === \App\Domain\Delivery\Enums\DeliveryOutcome::Redelivered
+                                    && (int) $other->corrects_outcome_id === (int) $deliveryOutcome->id
+                                    && ! in_array((int) $other->id, $voidedOutcomeIds, true));
+                                $redeliverable = [];
+                                if ($deliveryOutcome->outcome === \App\Domain\Delivery\Enums\DeliveryOutcome::Failed && ! $isVoided) {
+                                    foreach ($deliveryOutcome->lines as $failedLine) {
+                                        $done = $activeRedeliveries->flatMap->lines->where('order_item_id', $failedLine->order_item_id)->sum('quantity');
+                                        $left = min((int) $failedLine->quantity - (int) $done, (int) ($failedLine->orderItem?->failed_delivery_quantity ?? 0));
+                                        if ($left > 0) {
+                                            $redeliverable[] = ['line' => $failedLine, 'left' => $left];
+                                        }
+                                    }
+                                }
+                                $canVoid = ! $isVoid && ! $isVoided && $activeRedeliveries->isEmpty();
+                            @endphp
+                            <li class="rounded-lg border border-border bg-secondary-50/30 px-3 py-2.5" id="delivery-outcome-{{ $deliveryOutcome->id }}">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <x-ui.badge :tone="$deliveryOutcome->outcome->tone()">{{ $deliveryOutcome->outcome->label() }}</x-ui.badge>
+                                    @if ($isVoided)
+                                        <x-ui.badge tone="neutral">Voided</x-ui.badge>
+                                    @endif
+                                    <span class="text-helper">
+                                        #{{ $deliveryOutcome->id }}
+                                        · {{ $deliveryOutcome->occurred_at?->timezone($deliveryTimezone)->format('Y-m-d H:i') }}
+                                        · {{ $deliveryOutcome->source->label() }}
+                                        @if ($deliveryOutcome->recordedByUser) · {{ $deliveryOutcome->recordedByUser->name }} @endif
+                                        @if ($deliveryOutcome->corrects_outcome_id) · corrects #{{ $deliveryOutcome->corrects_outcome_id }} @endif
+                                    </span>
+                                </div>
+                                <p class="mt-1 text-helper">
+                                    @foreach ($deliveryOutcome->lines as $deliveryLine)
+                                        {{ $deliveryLine->orderItem?->product_name }} × {{ $deliveryLine->quantity }}@unless ($loop->last), @endunless
+                                    @endforeach
+                                </p>
+                                @if ($deliveryOutcome->reason)
+                                    <p class="mt-1 text-helper">Reason: {{ $deliveryOutcome->reason }}</p>
+                                @endif
+                                @if ($deliveryOutcome->notes)
+                                    <p class="mt-1 text-helper">Note: {{ $deliveryOutcome->notes }}</p>
+                                @endif
+
+                                @if (($canCorrectDelivery ?? false) && ($canVoid || $redeliverable !== []))
+                                    <details class="mt-2">
+                                        <summary class="cursor-pointer text-helper">Correct this outcome</summary>
+                                        <div class="mt-2 space-y-3">
+                                            @if ($redeliverable !== [])
+                                                <form method="post" action="{{ route('orders.deliveries.redeliver', [$order, $deliveryOutcome->id]) }}" class="space-y-2">
+                                                    @csrf
+                                                    <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
+                                                    @foreach ($redeliverable as $index => $entry)
+                                                        <div class="flex items-center justify-between gap-3">
+                                                            <label for="redeliver-{{ $deliveryOutcome->id }}-{{ $entry['line']->order_item_id }}" class="text-sm">{{ $entry['line']->orderItem?->product_name }} <span class="text-helper">({{ $entry['left'] }} failed)</span></label>
+                                                            <input type="hidden" name="lines[{{ $index }}][order_item_id]" value="{{ $entry['line']->order_item_id }}">
+                                                            <x-forms.input type="number" min="0" max="{{ $entry['left'] }}" step="1" class="max-w-24 text-right" name="lines[{{ $index }}][quantity]" id="redeliver-{{ $deliveryOutcome->id }}-{{ $entry['line']->order_item_id }}" value="{{ $entry['left'] }}" />
+                                                        </div>
+                                                    @endforeach
+                                                    <x-forms.input type="datetime-local" name="occurred_at" aria-label="Re-delivery date and time" min="{{ $deliveryNow->copy()->subDays(\App\Domain\Delivery\Services\OrderDeliveryService::MAX_BACKDATE_DAYS)->format('Y-m-d\TH:i') }}" max="{{ $deliveryNow->format('Y-m-d\TH:i') }}" value="{{ $deliveryNow->format('Y-m-d\TH:i') }}" />
+                                                    <x-forms.input type="text" name="reason" maxlength="120" required placeholder="Reason for re-delivery" aria-label="Reason for re-delivery" />
+                                                    <div class="flex justify-end">
+                                                        <x-ui.button type="submit" variant="secondary">Record re-delivery</x-ui.button>
+                                                    </div>
+                                                </form>
+                                            @endif
+                                            @if ($canVoid)
+                                                <form method="post" action="{{ route('orders.deliveries.void', [$order, $deliveryOutcome->id]) }}" class="space-y-2">
+                                                    @csrf
+                                                    <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
+                                                    <x-forms.input type="text" name="reason" maxlength="120" required placeholder="Reason for voiding" aria-label="Reason for voiding" />
+                                                    <div class="flex justify-end">
+                                                        <x-ui.button type="submit" variant="secondary">Void outcome</x-ui.button>
+                                                    </div>
+                                                </form>
+                                            @endif
+                                            <p class="text-helper">Corrections are added as new records; this outcome stays in the history. Stock is not changed and returns are not received.</p>
+                                        </div>
+                                    </details>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
                 @endif
             </x-layout.section>
 

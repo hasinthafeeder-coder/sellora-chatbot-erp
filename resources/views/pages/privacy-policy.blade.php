@@ -125,6 +125,28 @@
                             AI request telemetry, and AI usage/billing ledger entries needed to operate and
                             meter the service.
                         </li>
+                        <li data-testid="privacy-enquiry-data">
+                            <span class="font-medium text-foreground">Subscription enquiry data:</span>
+                            when you request a subscription from the pricing page we collect your full name,
+                            business name, email address, WhatsApp/contact number, the selected plan and quoted
+                            price, and any requirements or message you choose to include. Our team uses these
+                            details to contact you about the subscription and bank transfer.
+                        </li>
+                        <li>
+                            <span class="font-medium text-foreground">Billing verification records:</span>
+                            for bank transfers, the bank transaction reference, the amount and currency received,
+                            verification timestamps, and the administrator who verified the payment. For card
+                            subscriptions through PayHere, PayHere order, payment and subscription identifiers,
+                            payment status, amounts, the card type reported by PayHere, and renewal dates.
+                            BizBot does not receive or store card numbers, card expiry dates, or card security
+                            codes. The name, phone, and address you enter for a PayHere card subscription are
+                            forwarded to PayHere and are not stored by BizBot.
+                        </li>
+                        <li>
+                            <span class="font-medium text-foreground">Billing notifications:</span>
+                            records of billing emails we send or attempt to send to you (recipient, subject,
+                            delivery status).
+                        </li>
                         <li>
                             <span class="font-medium text-foreground">Optional Feeder integration data:</span>
                             connection tokens and company identifiers when a business connects an optional
@@ -185,6 +207,7 @@
                         <li>connect and operate messaging channels requested by a business;</li>
                         <li>process inbound media safely and generate AI-assisted replies or order proposals for the relevant business only;</li>
                         <li>meter AI usage, support billing administration, and maintain service reliability;</li>
+                        <li>respond to subscription enquiries, verify bank transfers and card payments, activate and renew subscriptions, and send billing notices such as renewal reminders and failed-payment alerts;</li>
                         <li>secure the platform, prevent abuse, diagnose faults, and comply with legal obligations;</li>
                         <li>respond to privacy, support, and deletion requests.</li>
                     </ul>
@@ -206,6 +229,16 @@
                             <span class="font-medium text-foreground">Google (Gemini)</span>
                             for AI-assisted reply generation, vision interpretation when enabled, and related
                             structured extraction.
+                        </li>
+                        <li>
+                            <span class="font-medium text-foreground">PayHere (PayHere (Private) Limited)</span>
+                            when you choose a card subscription. PayHere processes your card payment and the
+                            billing details you enter on its checkout page under its own privacy policy, and
+                            sends BizBot payment status notifications.
+                        </li>
+                        <li>
+                            <span class="font-medium text-foreground">Email delivery providers</span>
+                            used to send billing notifications, when billing email is enabled for the deployment.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Infrastructure providers</span>
@@ -237,6 +270,13 @@
                         meet billing/audit needs, and handle disputes or legal requirements. A single fixed
                         retention period for all record types is not published in this policy because retention
                         depends on the record type, business relationship, and legal or operational needs.
+                    </p>
+                    <p class="text-body">
+                        Subscription enquiries, payment verification records, and billing notification records are
+                        retained as billing and audit records. A specific retention period for these records has
+                        not yet been set by FeederGlobal; until it is published here, they are kept for as long as
+                        needed for billing, accounting, dispute handling, and legal obligations, and you may request
+                        deletion of enquiry details that are not required for those purposes.
                     </p>
                     <p class="text-body">
                         Temporary inbound chat media files are stored on a private disk and are intended for
@@ -320,13 +360,24 @@
                         Privacy inquiries and requests to access, correct, or delete information should be
                         directed to FeederGlobal, the operator of BizBot.
                     </p>
-                    <p class="text-body">
-                        A dedicated privacy contact email address and registered office address have not yet been
-                        published in application configuration or product documentation. Until FeederGlobal
-                        publishes those details for BizBot, submit privacy or deletion requests through your
-                        FeederGlobal account representative or the commercial support channel provided with your
-                        BizBot subscription, and clearly mark the message as a privacy request.
-                    </p>
+                    @php
+                        $privacyEmail = \App\Support\Brand::privacyContactEmail();
+                    @endphp
+                    @if ($privacyEmail)
+                        <p class="text-body" data-testid="privacy-contact-email">
+                            Email privacy requests to
+                            <a class="font-medium text-primary-700 hover:underline" href="mailto:{{ $privacyEmail }}">{{ $privacyEmail }}</a>
+                            and clearly mark the message as a privacy request.
+                        </p>
+                    @else
+                        <p class="text-body" data-testid="privacy-contact-missing">
+                            A dedicated privacy contact email address has not yet been published in application
+                            configuration. Until FeederGlobal publishes it for BizBot, submit privacy or deletion
+                            requests through your FeederGlobal account representative or the commercial support
+                            channel provided with your BizBot subscription, and clearly mark the message as a
+                            privacy request.
+                        </p>
+                    @endif
                 </section>
 
                 <section id="updates" class="space-y-3" aria-labelledby="updates-heading">

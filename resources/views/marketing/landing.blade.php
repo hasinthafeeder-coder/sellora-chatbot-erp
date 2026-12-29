@@ -7,7 +7,14 @@
 
 @php
     $primaryCta = auth()->check() ? route('dashboard') : route('register', ['intent' => 'subscribe']);
-    $pricingCta = auth()->check() ? route('billing.usage') : route('register', ['intent' => 'subscribe']);
+    $paymentMode = $paymentMode ?? 'bank_transfer';
+    $enquiryCta = route('subscription-enquiries.create', ['plan' => $subscription['plan_code']]);
+    $pricingCta = match (true) {
+        $paymentMode === 'payhere', $paymentMode === 'stripe' => auth()->check() ? route('billing.usage') : route('register', ['intent' => 'subscribe']),
+        $subscriptionEnquiryMode => $enquiryCta,
+        default => auth()->check() ? route('billing.usage') : route('register', ['intent' => 'subscribe']),
+    };
+    $priceAvailable = ($subscription['display_amount'] ?? '') !== '';
     $topUpCta = auth()->check()
         ? ($creditTopUpAvailable ? route('billing.top-up') : route('billing.usage'))
         : route('register', ['intent' => $creditTopUpAvailable ? 'top_up' : 'subscribe']);
@@ -538,8 +545,12 @@
                             <span class="mkt-chip mkt-chip-soft">Most straightforward start</span>
                         </div>
                         <div class="mt-6 flex flex-wrap items-end gap-2">
-                            <span class="text-5xl font-bold tracking-tight text-[color:var(--mkt-ink)]">{{ $subscription['display_amount'] }}</span>
-                            <span class="pb-1.5 text-base text-[color:var(--mkt-muted)]">{{ $subscription['currency'] }} / {{ $subscription['interval_label'] }}</span>
+                            @if ($priceAvailable)
+                                <span class="text-5xl font-bold tracking-tight text-[color:var(--mkt-ink)]">{{ $subscription['display_amount'] }}</span>
+                                <span class="pb-1.5 text-base text-[color:var(--mkt-muted)]">{{ $subscription['currency'] }} / {{ $subscription['interval_label'] }}</span>
+                            @else
+                                <span class="text-2xl font-bold tracking-tight text-[color:var(--mkt-ink)]">Pricing available on request</span>
+                            @endif
                         </div>
                         <ul class="mt-8 space-y-3.5 text-[0.975rem] text-[color:var(--mkt-muted)]">
                             <li class="flex gap-3">
@@ -557,15 +568,29 @@
                             <li class="flex gap-3">
                                 <x-ui.icon name="info" class="mt-0.5 h-5 w-5 shrink-0 text-[color:var(--mkt-accent)]" />
                                 <span>
-                                    Self-serve Stripe Checkout
-                                    {{ $subscriptionCheckoutAvailable ? 'is configured for this deployment' : 'requires Stripe Price ID configuration before live checkout' }}
+                                    @if ($paymentMode === 'stripe')
+                                        Subscribe from your workspace through Stripe-hosted Checkout.
+                                    @elseif ($paymentMode === 'payhere')
+                                        Pay monthly by card through PayHere (renews automatically until you cancel), or pay by bank transfer — bank-transfer subscriptions are activated after we manually verify the payment and do not renew automatically.
+                                    @else
+                                        Send an enquiry and our team will contact you with bank transfer details. Your subscription is activated after we manually verify the payment.
+                                    @endif
                                 </span>
                             </li>
                         </ul>
                         <div class="mt-9 flex flex-wrap gap-3">
                             <a href="{{ $pricingCta }}" class="mkt-btn mkt-btn-primary">
-                                {{ auth()->check() ? 'Go to billing' : 'Start with this plan' }}
+                                @if ($paymentMode === 'payhere')
+                                    {{ auth()->check() ? 'Subscribe from billing' : 'Create account to subscribe' }}
+                                @elseif ($paymentMode === 'stripe')
+                                    {{ auth()->check() ? 'Go to billing' : 'Start with this plan' }}
+                                @else
+                                    Enquire about this plan
+                                @endif
                             </a>
+                            @if ($paymentMode === 'payhere' && $subscriptionEnquiryMode)
+                                <a href="{{ $enquiryCta }}" class="mkt-btn mkt-btn-secondary">Pay by bank transfer</a>
+                            @endif
                             @guest
                                 <a href="{{ route('sign-in') }}" class="mkt-btn mkt-btn-secondary">Log in</a>
                             @endguest
@@ -609,7 +634,7 @@
                             </a>
                         @else
                             <p class="mt-6 rounded-xl border border-dashed border-[color:var(--mkt-line)] bg-white/70 px-4 py-5 text-sm leading-6 text-[color:var(--mkt-muted)]">
-                                No prepaid credit packs are configured for this deployment yet. Pack quantities and selling prices must be set via Stripe Price IDs and environment configuration before self-serve top-up is offered.
+                                Self-serve prepaid credit packs are not offered on this deployment yet. Additional verified credits can be arranged with our team.
                             </p>
                             <a href="{{ auth()->check() ? route('billing.usage') : route('register') }}" class="mt-5 inline-flex text-sm font-semibold text-[color:var(--mkt-accent)] hover:underline">
                                 {{ auth()->check() ? 'View AI credits in workspace' : 'Create an account anyway' }}

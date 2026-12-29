@@ -4,7 +4,7 @@
             title="Shopify & WooCommerce"
             description="Connect stores securely. Catalog price/availability can sync into BizBot; inventory remains owned by the inventory domain."
             :breadcrumbs="[
-                ['label' => 'Integrations', 'href' => route('integrations.feeder.show')],
+                ['label' => 'Integrations', 'href' => \App\Support\Workspace\Navigation::routeAvailable('integrations.feeder.show') ? route('integrations.feeder.show') : null],
                 ['label' => 'Commerce sync'],
             ]"
         />

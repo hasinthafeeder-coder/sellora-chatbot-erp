@@ -169,12 +169,14 @@ class TenantBusinessDirectoryTest extends TestCase
             'No generic business update route should exist for mass assignment.'
         );
 
-        $this->actingAs($member)
+        // GET /admin/businesses/{business} exists (detail page), so PUT is 405 — still no update endpoint.
+        $status = $this->actingAs($member)
             ->put('/admin/businesses/'.$business->id, [
                 'is_active' => false,
                 'name' => 'Hijacked',
             ])
-            ->assertNotFound();
+            ->getStatusCode();
+        $this->assertContains($status, [404, 405]);
 
         $this->actingAs($admin)
             ->post(route('admin.businesses.deactivate', $business), [

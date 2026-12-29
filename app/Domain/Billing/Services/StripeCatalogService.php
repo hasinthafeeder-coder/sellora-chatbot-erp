@@ -12,6 +12,10 @@ use InvalidArgumentException;
  */
 class StripeCatalogService
 {
+    public function __construct(
+        private readonly SubscriptionPricing $pricing,
+    ) {}
+
     public function stripeConfigured(): bool
     {
         if (! (bool) config('stripe.enabled', false)) {
@@ -35,12 +39,16 @@ class StripeCatalogService
 
         $priceId = trim((string) config('stripe.subscription.stripe_price_id', ''));
 
-        return $priceId !== '';
+        return $priceId !== '' && $this->pricing->isConsistent();
     }
 
     /**
+     * Plan presentation. Amount, currency and plan code come from the single
+     * authoritative SubscriptionPricing source (never Stripe-only settings).
+     *
      * @return array{
      *     available: bool,
+     *     pricing_available: bool,
      *     plan_code: string,
      *     product_name: string,
      *     display_amount: string,
@@ -53,17 +61,15 @@ class StripeCatalogService
     public function subscriptionPlan(): array
     {
         $priceId = trim((string) config('stripe.subscription.stripe_price_id', ''));
-        $amount = Money::of(
-            (string) config('stripe.subscription.display_amount', config('sellora.billing.subscription_price_lkr', '2990.00')),
-            'Subscription display amount'
-        );
+        $amount = $this->pricing->displayAmount();
 
         return [
             'available' => $this->subscriptionCheckoutAvailable(),
-            'plan_code' => (string) config('stripe.subscription.plan_code', 'sellora_standard'),
+            'pricing_available' => $amount !== null,
+            'plan_code' => $this->pricing->planCode(),
             'product_name' => (string) config('stripe.subscription.product_name', 'BizBot Standard'),
-            'display_amount' => $amount,
-            'currency' => strtoupper((string) config('stripe.currency', 'LKR')),
+            'display_amount' => $amount ?? '',
+            'currency' => $this->pricing->currency(),
             'interval_label' => (string) config('stripe.subscription.interval_label', 'month'),
             'welcome_credits' => Money::of(
                 (string) config('stripe.subscription.welcome_credits', config('sellora.billing.welcome_credit_amount', '2000.00')),

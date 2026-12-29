@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Workspace;
 
+use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageVisibility;
@@ -26,6 +28,7 @@ class ConversationInboxController extends Controller
         private readonly ConversationInboxService $inbox,
         private readonly HumanHandoverService $handover,
         private readonly ConversationAgentService $agents,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     public function index(Request $request): View
@@ -48,6 +51,7 @@ class ConversationInboxController extends Controller
             'counts' => $this->inbox->countsForBusiness($business),
             'filters' => $filters,
             'statuses' => ConversationStatus::cases(),
+            'chatbotEnabled' => $this->entitlements->isEnabled($business, BusinessModule::Chatbot),
         ]);
     }
 
@@ -75,6 +79,7 @@ class ConversationInboxController extends Controller
                 ->values(),
             'handoverReasons' => HandoverReason::cases(),
             'whatsappTransportReady' => $this->agents->whatsappTransportReady($conversation),
+            'chatbotEnabled' => $this->entitlements->isEnabled((int) $conversation->business_id, BusinessModule::Chatbot),
         ]);
     }
 

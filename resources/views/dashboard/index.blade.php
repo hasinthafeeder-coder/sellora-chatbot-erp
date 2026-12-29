@@ -14,6 +14,9 @@
     $range = $dashboard['range'] ?? null;
     $billingSummary = is_array($billing) ? ($billing['summary'] ?? null) : null;
     $billingConfigured = (bool) ($billing['configured'] ?? false);
+    $moduleEnabled = fn (string $module): bool => ($workspaceModules ?? null) === null || in_array($module, $workspaceModules, true);
+    $chatbotEnabled = $moduleEnabled('chatbot');
+    $erpEnabled = $moduleEnabled('erp');
 @endphp
 
 <x-layout.app title="Dashboard">
@@ -137,6 +140,7 @@
                         />
                     </x-ui.card>
 
+                    @if ($chatbotEnabled)
                     <section aria-label="AI messaging activity">
                         <div class="mb-3">
                             <h2 class="text-lg font-semibold tracking-tight text-foreground">AI messaging activity</h2>
@@ -182,6 +186,7 @@
                             </x-ui.stat-card>
                         </div>
                     </section>
+                    @endif
 
                     <section aria-label="AI credits">
                         <x-ui.card>
@@ -291,19 +296,21 @@
                                 </x-slot:icon>
                                 {{ number_format($orders['proposed_created']) }}
                             </x-ui.stat-card>
-                            <x-ui.stat-card title="Recorded expenses" supporting-text="Active expenses in period">
-                                <x-slot:icon>
-                                    <x-ui.icon name="wallet" class="h-4 w-4" />
-                                </x-slot:icon>
-                                @if ($expenses['empty'])
-                                    <span class="text-muted text-base font-medium">No expenses in period</span>
-                                @else
-                                    {{ MoneyFormatter::format($expenses['total_amount'], $expenses['currency']) }}
-                                @endif
-                            </x-ui.stat-card>
-                            <x-ui.stat-card title="Expense count" supporting-text="Active rows in period">
-                                {{ number_format($expenses['active_count']) }}
-                            </x-ui.stat-card>
+                            @if ($erpEnabled)
+                                <x-ui.stat-card title="Recorded expenses" supporting-text="Active expenses in period">
+                                    <x-slot:icon>
+                                        <x-ui.icon name="wallet" class="h-4 w-4" />
+                                    </x-slot:icon>
+                                    @if ($expenses['empty'])
+                                        <span class="text-muted text-base font-medium">No expenses in period</span>
+                                    @else
+                                        {{ MoneyFormatter::format($expenses['total_amount'], $expenses['currency']) }}
+                                    @endif
+                                </x-ui.stat-card>
+                                <x-ui.stat-card title="Expense count" supporting-text="Active rows in period">
+                                    {{ number_format($expenses['active_count']) }}
+                                </x-ui.stat-card>
+                            @endif
                         </div>
                         <p class="text-helper mt-3">{{ $orders['note'] }}</p>
                     </section>
@@ -417,15 +424,17 @@
                                 <span class="text-helper mt-0.5 block">Browse and edit the catalog</span>
                             </span>
                         </a>
-                        <a href="{{ route('inventory.index') }}" class="workspace-shortcut">
-                            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-700">
-                                <x-ui.icon name="boxes" class="h-5 w-5" />
-                            </span>
-                            <span class="min-w-0">
-                                <span class="text-card-heading block">Inventory</span>
-                                <span class="text-helper mt-0.5 block">Review stock and movements</span>
-                            </span>
-                        </a>
+                        @if ($erpEnabled)
+                            <a href="{{ route('inventory.index') }}" class="workspace-shortcut">
+                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-700">
+                                    <x-ui.icon name="boxes" class="h-5 w-5" />
+                                </span>
+                                <span class="min-w-0">
+                                    <span class="text-card-heading block">Inventory</span>
+                                    <span class="text-helper mt-0.5 block">Review stock and movements</span>
+                                </span>
+                            </a>
+                        @endif
                         <a href="{{ route('orders.index') }}" class="workspace-shortcut">
                             <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-700">
                                 <x-ui.icon name="clipboard-list" class="h-5 w-5" />
@@ -435,24 +444,26 @@
                                 <span class="text-helper mt-0.5 block">Draft and review sales orders</span>
                             </span>
                         </a>
-                        <a href="{{ route('conversations') }}" class="workspace-shortcut">
-                            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ai-bg text-ai">
-                                <x-ui.icon name="message-square" class="h-5 w-5" />
-                            </span>
-                            <span class="min-w-0">
-                                <span class="text-card-heading block">Conversations</span>
-                                <span class="text-helper mt-0.5 block">Sales Proof chat surface</span>
-                            </span>
-                        </a>
-                        <a href="{{ route('chatbot.analytics') }}" class="workspace-shortcut">
-                            <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ai-bg text-ai">
-                                <x-ui.icon name="bar-chart-3" class="h-5 w-5" />
-                            </span>
-                            <span class="min-w-0">
-                                <span class="text-card-heading block">Chatbot analytics</span>
-                                <span class="text-helper mt-0.5 block">Detailed AI operations metrics</span>
-                            </span>
-                        </a>
+                        @if ($chatbotEnabled)
+                            <a href="{{ route('conversations') }}" class="workspace-shortcut">
+                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ai-bg text-ai">
+                                    <x-ui.icon name="message-square" class="h-5 w-5" />
+                                </span>
+                                <span class="min-w-0">
+                                    <span class="text-card-heading block">Conversations</span>
+                                    <span class="text-helper mt-0.5 block">Sales Proof chat surface</span>
+                                </span>
+                            </a>
+                            <a href="{{ route('chatbot.analytics') }}" class="workspace-shortcut">
+                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ai-bg text-ai">
+                                    <x-ui.icon name="bar-chart-3" class="h-5 w-5" />
+                                </span>
+                                <span class="min-w-0">
+                                    <span class="text-card-heading block">Chatbot analytics</span>
+                                    <span class="text-helper mt-0.5 block">Detailed AI operations metrics</span>
+                                </span>
+                            </a>
+                        @endif
                     </div>
                 </x-layout.section>
             </div>

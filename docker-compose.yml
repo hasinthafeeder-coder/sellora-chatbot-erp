@@ -56,6 +56,35 @@ services:
     networks:
       - sellora
 
+  # Local development only. Production uses one cron `schedule:run` entry
+  # (docs/DEPLOYMENT_RUNBOOK_V1.md §2.5A).
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sellora_scheduler
+    restart: unless-stopped
+    working_dir: /var/www/html
+    command: php artisan schedule:work
+    volumes:
+      - ./:/var/www/html
+    environment:
+      APP_ENV: local
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-sellora}
+      DB_USERNAME: ${DB_USERNAME:-sellora}
+      DB_PASSWORD: ${DB_PASSWORD:-secret}
+      REDIS_HOST: redis
+      QUEUE_CONNECTION: redis
+      CACHE_STORE: redis
+    depends_on:
+      - app
+      - redis
+    networks:
+      - sellora
+
   nginx:
     image: nginx:1.27-alpine
     container_name: sellora_nginx

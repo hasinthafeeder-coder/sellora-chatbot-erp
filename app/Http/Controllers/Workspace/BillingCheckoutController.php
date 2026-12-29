@@ -8,6 +8,7 @@ use App\Domain\Billing\Models\BillingPaymentPurchase;
 use App\Domain\Billing\Services\BillingOwnerService;
 use App\Domain\Billing\Services\StripeCatalogService;
 use App\Domain\Billing\Services\StripeCheckoutService;
+use App\Domain\Billing\Services\SubscriptionPlanCatalog;
 use App\Domain\Billing\Services\TenantCreditDashboardService;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Chatbot\Models\ChatbotSetting;
@@ -33,6 +34,7 @@ class BillingCheckoutController extends Controller
         private readonly StripeCheckoutService $checkout,
         private readonly TenantCreditDashboardService $credits,
         private readonly BillingOwnerService $billingOwners,
+        private readonly SubscriptionPlanCatalog $plans,
     ) {}
 
     public function topUp(Request $request): View|RedirectResponse
@@ -64,6 +66,12 @@ class BillingCheckoutController extends Controller
         $this->authorize('viewAny', ChatbotSetting::class);
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
+
+        if (! $this->plans->gatewayCheckoutAvailable()) {
+            return redirect()->route('subscription-enquiries.create', [
+                'plan' => $this->catalog->subscriptionPlan()['plan_code'],
+            ]);
+        }
 
         /** @var User $user */
         $user = $request->user();

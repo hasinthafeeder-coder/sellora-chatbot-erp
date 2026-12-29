@@ -5,7 +5,9 @@ namespace App\Domain\Attribution\Services;
 use App\Domain\Attribution\Models\MetaAdEntity;
 use App\Domain\Attribution\Models\MetaAdInsightDay;
 use App\Domain\Attribution\Models\MetaMarketingConnection;
+use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Orders\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
@@ -23,6 +25,7 @@ class MetaAdsSpendSyncService
 {
     public function __construct(
         private readonly MetaMarketingConnectionService $connections,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     /**
@@ -30,6 +33,8 @@ class MetaAdsSpendSyncService
      */
     public function syncBusiness(Business $business, ?CarbonImmutable $since = null, ?CarbonImmutable $until = null): array
     {
+        $this->entitlements->assertEnabled($business, BusinessModule::MetaAdsManager);
+
         $connection = $this->connections->forBusiness($business);
         if ($connection === null || $connection->status !== 'connected') {
             throw new InvalidArgumentException('Meta Marketing is not connected for this business.');

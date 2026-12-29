@@ -41,6 +41,7 @@
                                 \App\Domain\StaffInbox\Enums\StaffInboxItemType::PaymentReview => 'Payment review',
                                 \App\Domain\StaffInbox\Enums\StaffInboxItemType::CustomerChangeRequest => 'Customer change',
                                 \App\Domain\StaffInbox\Enums\StaffInboxItemType::OrderLifecycle => 'Order lifecycle',
+                                \App\Domain\StaffInbox\Enums\StaffInboxItemType::DeliveryReview => 'Delivery review',
                             };
                             $typeTone = match ($item->type) {
                                 \App\Domain\StaffInbox\Enums\StaffInboxItemType::InsufficientStockConfirm => 'warning',

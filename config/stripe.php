@@ -56,6 +56,12 @@ return [
 
     'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
 
+    /*
+    | A "received" webhook claim older than this is treated as an interrupted
+    | attempt and may be reclaimed by a Stripe redelivery.
+    */
+    'webhook_stale_claim_seconds' => (int) env('STRIPE_WEBHOOK_STALE_CLAIM_SECONDS', 600),
+
     'api_version' => env('STRIPE_API_VERSION', '2024-11-20.acacia'),
 
     /*
@@ -66,9 +72,14 @@ return [
 
     'subscription' => [
         'enabled' => (bool) env('STRIPE_SUBSCRIPTION_ENABLED', false),
-        'plan_code' => env('STRIPE_SUBSCRIPTION_PLAN_CODE', env('SELLORA_SUBSCRIPTION_PLAN_CODE', 'sellora_standard')),
+        /*
+        | Legacy overrides only. The authoritative amount / plan code are
+        | sellora.billing.subscription_price_lkr / subscription_plan_code. When
+        | these are set they must match, otherwise subscriptions are refused.
+        */
+        'plan_code' => env('STRIPE_SUBSCRIPTION_PLAN_CODE'),
         'stripe_price_id' => env('STRIPE_SUBSCRIPTION_PRICE_ID'),
-        'display_amount' => env('STRIPE_SUBSCRIPTION_DISPLAY_AMOUNT', env('SELLORA_SUBSCRIPTION_PRICE_LKR', '2990.00')),
+        'display_amount' => env('STRIPE_SUBSCRIPTION_DISPLAY_AMOUNT'),
         'interval_label' => env('STRIPE_SUBSCRIPTION_INTERVAL_LABEL', 'month'),
         'product_name' => env('STRIPE_SUBSCRIPTION_PRODUCT_NAME', 'BizBot Standard'),
         'welcome_credits' => env('SELLORA_WELCOME_CREDIT_AMOUNT', '2000.00'),

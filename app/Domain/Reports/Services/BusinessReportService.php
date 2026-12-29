@@ -9,11 +9,11 @@ use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Support\Money;
 use App\Domain\Products\Models\Product;
 use App\Domain\Products\Models\ProductVariant;
+use App\Domain\Reports\Support\BusinessDateRange;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
-use InvalidArgumentException;
 
 /**
  * Tenant-scoped business reports (Task 35 foundation).
@@ -91,28 +91,15 @@ class BusinessReportService
      */
     public function resolveRange(Business $business, array $filters = [], ?CarbonImmutable $now = null): array
     {
-        $timezone = $business->timezone ?: 'Asia/Colombo';
-        $now ??= CarbonImmutable::now($timezone);
-
-        $from = filled($filters['from'] ?? null)
-            ? CarbonImmutable::createFromFormat('Y-m-d', (string) $filters['from'], $timezone)->startOfDay()
-            : $now->startOfMonth();
-
-        $to = filled($filters['to'] ?? null)
-            ? CarbonImmutable::createFromFormat('Y-m-d', (string) $filters['to'], $timezone)->endOfDay()
-            : $now->endOfDay();
-
-        if ($from->greaterThan($to)) {
-            throw new InvalidArgumentException('Report "from" date must be on or before "to" date.');
-        }
+        $range = BusinessDateRange::resolve($business, $filters, $now);
 
         return [
-            'timezone' => $timezone,
-            'from_date' => $from->toDateString(),
-            'to_date' => $to->toDateString(),
-            'starts_at' => $from,
-            'ends_at' => $to,
-            'label' => $from->toDateString().' → '.$to->toDateString(),
+            'timezone' => $range['timezone'],
+            'from_date' => $range['from_date'],
+            'to_date' => $range['to_date'],
+            'starts_at' => $range['starts_at'],
+            'ends_at' => $range['ends_at'],
+            'label' => $range['from_date'].' → '.$range['to_date'],
         ];
     }
 

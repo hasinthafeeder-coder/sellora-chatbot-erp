@@ -115,6 +115,12 @@ class OrderController extends Controller
             'payments' => fn ($query) => $query->orderByDesc('id'),
             'payments.recordedByUser',
             'payments.decidedByUser',
+            'deliveryOutcomes' => fn ($query) => $query->orderByDesc('id'),
+            'deliveryOutcomes.lines.orderItem',
+            'deliveryOutcomes.recordedByUser',
+            'quantityResolutions' => fn ($query) => $query->orderByDesc('id'),
+            'quantityResolutions.lines.orderItem',
+            'quantityResolutions.resolvedByUser',
         ]);
 
         $user = request()->user();
@@ -125,6 +131,9 @@ class OrderController extends Controller
             'currency' => $order->currency ?: $business->currency,
             'canConfirm' => $user?->can('confirm', $order) ?? false,
             'canFulfil' => $user?->can('fulfil', $order) ?? false,
+            'canRecordDelivery' => $isConfirmed && ($user?->can('recordDelivery', $order) ?? false),
+            'canCorrectDelivery' => $isConfirmed && ($user?->can('correctDelivery', $order) ?? false),
+            'canResolveQuantity' => $isConfirmed && ($user?->can('resolveQuantity', $order) ?? false),
             'canRecordPayment' => $isConfirmed && ($user?->can('recordPayment', $order) ?? false),
             'canReviewPayment' => $isConfirmed && ($user?->can('reviewPayment', $order) ?? false),
             'paidAmount' => $this->payments->paidAmount($order),

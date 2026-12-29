@@ -15,6 +15,13 @@ class MetaMarketingConnection extends Model
         'status',
         'ad_account_id',
         'ad_account_name',
+        'capi_dataset_id',
+        'capi_waba_id',
+        'capi_dataset_verified_at',
+        'capi_enabled',
+        'capi_enabled_at',
+        'capi_enabled_by_user_id',
+        'capi_last_error',
         'credentials_encrypted',
         'token_expires_at',
         'last_sync_at',
@@ -33,7 +40,16 @@ class MetaMarketingConnection extends Model
             'token_expires_at' => 'datetime',
             'last_sync_at' => 'datetime',
             'metadata' => 'array',
+            'capi_dataset_verified_at' => 'datetime',
+            'capi_enabled' => 'boolean',
+            'capi_enabled_at' => 'datetime',
         ];
+    }
+
+    public function hasUsableToken(): bool
+    {
+        return $this->status !== 'disconnected'
+            && (string) ($this->credentials()['access_token'] ?? '') !== '';
     }
 
     public function business(): BelongsTo

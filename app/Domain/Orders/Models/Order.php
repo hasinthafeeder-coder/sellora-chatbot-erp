@@ -5,6 +5,7 @@ namespace App\Domain\Orders\Models;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Customers\Models\Customer;
+use App\Domain\Delivery\Models\OrderDeliveryOutcome;
 use App\Domain\Fulfilment\Enums\OrderFulfilmentState;
 use App\Domain\Fulfilment\Models\FulfilmentBatch;
 use App\Domain\Orders\Enums\OrderStatus;
@@ -94,6 +95,57 @@ class Order extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(OrderPayment::class);
+    }
+
+    public function deliveryOutcomes(): HasMany
+    {
+        return $this->hasMany(OrderDeliveryOutcome::class);
+    }
+
+    public function quantityResolutions(): HasMany
+    {
+        return $this->hasMany(OrderQuantityResolution::class);
+    }
+
+    public function totalResolvedUnfulfilledQuantity(): int
+    {
+        $this->loadMissing('items');
+
+        return (int) $this->items->sum(fn (OrderItem $item): int => (int) $item->resolved_unfulfilled_quantity);
+    }
+
+    public function totalFulfillableQuantity(): int
+    {
+        $this->loadMissing('items');
+
+        return (int) $this->items->sum(fn (OrderItem $item): int => $item->fulfillableQuantity());
+    }
+
+    public function totalDeliveredQuantity(): int
+    {
+        $this->loadMissing('items');
+
+        return (int) $this->items->sum(fn (OrderItem $item): int => (int) $item->delivered_quantity);
+    }
+
+    public function totalAwaitingDeliveryOutcomeQuantity(): int
+    {
+        $this->loadMissing('items');
+
+        return (int) $this->items->sum(fn (OrderItem $item): int => $item->awaitingDeliveryOutcomeQuantity());
+    }
+
+    /**
+     * Every line is delivered, failed or resolved as never issued, and at least
+     * one unit was delivered.
+     */
+    public function isDeliveryComplete(): bool
+    {
+        $this->loadMissing('items');
+
+        return $this->items->isNotEmpty()
+            && $this->items->every(fn (OrderItem $item): bool => $item->hasTerminalDeliveryOutcome())
+            && $this->totalDeliveredQuantity() > 0;
     }
 
     /**

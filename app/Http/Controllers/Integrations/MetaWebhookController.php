@@ -106,6 +106,18 @@ class MetaWebhookController extends Controller
         }
 
         $platform = $this->detectPlatform($payload);
+        if ($platform === null) {
+            // Signed by Meta but not a messaging object we handle (e.g. permissions, user).
+            // Acknowledge so Meta does not retry or disable the subscription; never persist
+            // or route it to a messaging processor.
+            Log::info('meta_webhook_unsupported_object_ignored', [
+                'correlation_id' => $correlationId,
+                'object' => mb_substr((string) (is_scalar($payload['object'] ?? null) ? $payload['object'] : ''), 0, 64),
+            ]);
+
+            return response('EVENT_IGNORED', 200);
+        }
+
         $phoneNumberId = $this->extractPhoneNumberId($payload);
         $hasMessages = $this->payloadHasWhatsAppMessages($payload);
         $hasStatuses = $this->payloadHasWhatsAppStatuses($payload);
@@ -157,16 +169,11 @@ class MetaWebhookController extends Controller
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function detectPlatform(array $payload): PlatformIdentifier
+    private function detectPlatform(array $payload): ?PlatformIdentifier
     {
-        $object = (string) ($payload['object'] ?? '');
+        $object = $payload['object'] ?? null;
 
-        return match ($object) {
-            'whatsapp_business_account' => PlatformIdentifier::WhatsappBusiness,
-            'page' => PlatformIdentifier::FacebookMessenger,
-            'instagram' => PlatformIdentifier::Instagram,
-            default => PlatformIdentifier::WhatsappBusiness,
-        };
+        return is_string($object) ? PlatformIdentifier::fromMetaWebhookObject($object) : null;
     }
 
     /**

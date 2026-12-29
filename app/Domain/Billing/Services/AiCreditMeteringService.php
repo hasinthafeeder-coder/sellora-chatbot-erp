@@ -6,6 +6,7 @@ use App\Domain\AI\Data\AiGatewayResult;
 use App\Domain\AI\Data\AiTokenUsage;
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\Billing\Enums\AiUsageModality;
+use App\Domain\Billing\Enums\CreditReservationStatus;
 use App\Domain\Billing\Enums\ProviderCostStatus;
 use App\Domain\Billing\Exceptions\BillingException;
 use App\Domain\Billing\Models\AiProviderUsageAttempt;
@@ -302,13 +303,20 @@ class AiCreditMeteringService
                             $calc['provider_cost_status'] = ProviderCostStatus::Incomplete;
                             $calc['incomplete_reason'] = 'debit_exceeded_reservation';
                         } else {
-                            $this->credits->settle(
+                            $settled = $this->credits->settle(
                                 $business,
                                 $reservation,
                                 $debit,
                                 'settle:'.$idempotencyKey,
                             );
-                            $customerDebit = $debit;
+                            if ($settled->status === CreditReservationStatus::Settled) {
+                                $customerDebit = $debit;
+                            } else {
+                                // Reservation was expired by stale cleanup before settlement; no debit was posted.
+                                $customerDebit = null;
+                                $calc['provider_cost_status'] = ProviderCostStatus::Incomplete;
+                                $calc['incomplete_reason'] = 'reservation_not_open_at_settlement';
+                            }
                         }
                     } else {
                         $this->credits->releaseAll(

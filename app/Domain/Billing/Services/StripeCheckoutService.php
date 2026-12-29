@@ -46,6 +46,8 @@ class StripeCheckoutService
             );
         }
 
+        $this->assertNoOpenSubscriptionCheckout($owner);
+
         $plan = $this->catalog->subscriptionPlan();
         $idempotencyKey = 'sub_checkout:'.$business->id.':'.Str::uuid()->toString();
 
@@ -162,6 +164,35 @@ class StripeCheckoutService
         ]);
 
         return $this->attachCheckoutSession($purchase, $session, $customerId);
+    }
+
+    /**
+     * A second live Checkout Session could be paid alongside the first and
+     * double-charge the billing owner for the same period.
+     */
+    private function assertNoOpenSubscriptionCheckout(BillingOwner $owner): void
+    {
+        $openSince = now()->utc()->subHours(max(1, (int) config('stripe.checkout.session_ttl_hours', 24)));
+
+        $open = BillingPaymentPurchase::query()
+            ->where('billing_owner_id', $owner->id)
+            ->where('kind', BillingPaymentKind::Subscription)
+            ->where(function ($q) use ($openSince): void {
+                $q->where('status', BillingPaymentStatus::Paid)
+                    ->orWhere(function ($pending) use ($openSince): void {
+                        $pending->whereIn('status', [
+                            BillingPaymentStatus::Pending,
+                            BillingPaymentStatus::CheckoutCreated,
+                        ])->where('created_at', '>=', $openSince);
+                    });
+            })
+            ->exists();
+
+        if ($open) {
+            throw new BillingException(
+                'A subscription checkout is already in progress for this billing owner. Complete or cancel it before starting another.'
+            );
+        }
     }
 
     private function createPendingPurchase(

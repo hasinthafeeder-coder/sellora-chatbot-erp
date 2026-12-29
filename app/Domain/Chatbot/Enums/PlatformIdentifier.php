@@ -19,4 +19,27 @@ enum PlatformIdentifier: string
             self::Instagram => 'Instagram messaging',
         };
     }
+
+    /**
+     * The Meta webhook `object` value that carries this platform's messaging events.
+     */
+    public function metaWebhookObject(): string
+    {
+        return match ($this) {
+            self::WhatsappBusiness => 'whatsapp_business_account',
+            self::FacebookMessenger => 'page',
+            self::Instagram => 'instagram',
+        };
+    }
+
+    public static function fromMetaWebhookObject(string $object): ?self
+    {
+        foreach (self::cases() as $case) {
+            if ($case->metaWebhookObject() === $object) {
+                return $case;
+            }
+        }
+
+        return null;
+    }
 }

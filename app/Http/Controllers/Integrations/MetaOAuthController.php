@@ -76,8 +76,16 @@ class MetaOAuthController extends Controller
 
         $fallbackPlatform = $this->resolveCallbackFallbackPlatform($request);
 
+        $user = $request->user();
+        $business = $this->businessContext->business();
+        abort_unless($user !== null && $business !== null, 403);
+
         try {
-            $connection = $this->oauth->completeFromCallback($request->query());
+            $connection = $this->oauth->completeFromCallback(
+                $request->query(),
+                expectedUser: $user,
+                expectedBusiness: $business,
+            );
         } catch (MessengerPageSelectionRequiredException $e) {
             return redirect()
                 ->route('integrations.meta.oauth.select', [

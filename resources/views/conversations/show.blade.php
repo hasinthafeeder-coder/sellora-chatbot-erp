@@ -77,10 +77,12 @@
                                     @csrf
                                     <x-ui.button type="submit" variant="secondary" class="w-full">Take over from AI</x-ui.button>
                                 </form>
-                                <form method="post" action="{{ route('conversations.resume-ai', $conversation) }}">
-                                    @csrf
-                                    <x-ui.button type="submit" variant="secondary" class="w-full">Return to AI handling</x-ui.button>
-                                </form>
+                                @if ($chatbotEnabled ?? true)
+                                    <form method="post" action="{{ route('conversations.resume-ai', $conversation) }}">
+                                        @csrf
+                                        <x-ui.button type="submit" variant="secondary" class="w-full">Return to AI handling</x-ui.button>
+                                    </form>
+                                @endif
                                 <form method="post" action="{{ route('conversations.resolve', $conversation) }}">
                                     @csrf
                                     <x-ui.button type="submit" variant="secondary" class="w-full">Mark resolved</x-ui.button>

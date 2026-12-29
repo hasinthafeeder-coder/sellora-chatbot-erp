@@ -71,7 +71,7 @@ class BusinessController extends Controller
 
         $message = 'Business created.';
         if ($route === 'billing.usage') {
-            $message = 'Business created. Review AI credits and start the standard plan checkout when Stripe is configured.';
+            $message = 'Business created. Review AI credits and send a plan enquiry — our team activates subscriptions after verifying your bank transfer.';
         } elseif ($route === 'billing.top-up') {
             $message = 'Business created. Continue to AI credit top-up when packs are configured.';
         }

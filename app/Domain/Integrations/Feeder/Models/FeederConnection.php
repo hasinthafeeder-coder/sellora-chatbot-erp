@@ -71,4 +71,13 @@ class FeederConnection extends Model
             && $this->status->isTechnicallyConnected()
             && $this->revoked_at === null;
     }
+
+    /**
+     * Inbound webhooks additionally require an unexpired grant (null = no expiry).
+     */
+    public function isGrantUsable(): bool
+    {
+        return $this->isTechnicallyConnected()
+            && ($this->expires_at === null || $this->expires_at->isFuture());
+    }
 }

@@ -243,6 +243,20 @@ return [
             'label' => 'Billing',
             'items' => [
                 [
+                    'id' => 'enquiries',
+                    'label' => 'Sales enquiries',
+                    'href' => '/admin/billing/enquiries',
+                    'route' => 'admin.billing.enquiries.index',
+                    'icon' => 'inbox',
+                ],
+                [
+                    'id' => 'subscriptions',
+                    'label' => 'Subscriptions & renewals',
+                    'href' => '/admin/billing/subscriptions',
+                    'route' => 'admin.billing.subscriptions.index',
+                    'icon' => 'bell',
+                ],
+                [
                     'id' => 'plans',
                     'label' => 'Plans',
                     'href' => '/admin/billing/plans',
@@ -295,6 +309,24 @@ return [
     */
     'notifications' => [
         'order_lifecycle_outbound_enabled' => (bool) env('SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED', false),
+
+        /*
+        | Billing/subscription emails (enquiries, payment status, renewals). Every
+        | notification is recorded in billing_notifications; when this is false
+        | rows stay "not sent" and are listed for manual follow-up in the admin
+        | billing console. "sent" means accepted by the configured mail transport,
+        | not confirmed delivery.
+        */
+        'billing_email_enabled' => (bool) env('SELLORA_BILLING_EMAIL_ENABLED', false),
+
+        /*
+        | Comma-separated admin recipients for billing alerts. When empty, all
+        | platform administrator accounts receive them.
+        */
+        'billing_admin_emails' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('SELLORA_BILLING_ADMIN_EMAILS', ''))
+        ))),
     ],
 
     /*
@@ -324,9 +356,40 @@ return [
         'welcome_credit_expiry_months' => (int) env('SELLORA_WELCOME_CREDIT_EXPIRY_MONTHS', 3),
         'purchased_credit_expiry_months' => (int) env('SELLORA_PURCHASED_CREDIT_EXPIRY_MONTHS', 3),
         'low_credit_threshold_percent' => (float) env('SELLORA_LOW_CREDIT_THRESHOLD_PERCENT', 90),
+        /*
+        | Authoritative subscription plan amount, currency and plan code. The
+        | pricing page, enquiry quotes, PayHere charges and activations all read
+        | these values via SubscriptionPricing. Legacy STRIPE_SUBSCRIPTION_* overrides
+        | must match or subscriptions are refused (never charged differently).
+        */
         'subscription_price_lkr' => env('SELLORA_SUBSCRIPTION_PRICE_LKR', '2990.00'),
+        'subscription_currency' => strtoupper((string) env('SELLORA_SUBSCRIPTION_CURRENCY', 'LKR')),
         'subscription_plan_code' => env('SELLORA_SUBSCRIPTION_PLAN_CODE', 'sellora_standard'),
+
+        /*
+        | Days before the paid-through date when renewal / expiry reminders are
+        | recorded (and emailed when billing email is enabled).
+        */
+        'renewal_reminder_days' => max(1, (int) env('SELLORA_RENEWAL_REMINDER_DAYS', 7)),
         'payment_topup_enabled' => (bool) env('SELLORA_PAYMENT_TOPUP_ENABLED', false),
+
+        /*
+        | Reservations live 30 minutes; cleanup only releases those past
+        | expires_at + this grace so in-flight AI calls are never released.
+        */
+        'reservation_expiry_grace_minutes' => max(0, (int) env('SELLORA_RESERVATION_EXPIRY_GRACE_MINUTES', 30)),
+
+        /*
+        | How new subscriptions are acquired from the pricing page and workspace.
+        | "enquiry": customers submit a sales enquiry; staff verify payment
+        | (e.g. bank transfer) offline and a platform admin activates the period.
+        | "payhere_recurring": PayHere recurring card subscriptions (requires PayHere
+        | config); the bank-transfer enquiry path stays available alongside it.
+        | "stripe_checkout": legacy self-serve Stripe Checkout (requires Stripe config).
+        | Unknown values fall back to "enquiry".
+        */
+        'subscription_acquisition_mode' => env('SELLORA_SUBSCRIPTION_ACQUISITION_MODE', 'enquiry'),
+
         'rounding' => 'half_up_2dp',
         'expiry_tie_break' => 'allocation_id_asc',
     ],

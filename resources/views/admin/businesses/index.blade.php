@@ -47,7 +47,7 @@
                 @foreach ($businesses as $business)
                     <x-tables.table-row>
                         <x-tables.table-cell>
-                            <span class="font-medium text-foreground">{{ $business->name }}</span>
+                            <a href="{{ route('admin.businesses.show', $business) }}" class="font-medium text-foreground hover:underline">{{ $business->name }}</a>
                         </x-tables.table-cell>
                         <x-tables.table-cell>
                             @if ($business->is_active)
@@ -63,6 +63,9 @@
                         </x-tables.table-cell>
                         <x-tables.table-cell class="text-right">
                             <x-tables.table-actions>
+                                <x-ui.button variant="ghost" size="sm" href="{{ route('admin.businesses.show', $business) }}">
+                                    Manage
+                                </x-ui.button>
                                 @if ($business->is_active)
                                     <x-ui.confirm-action
                                         name="deactivate-business-{{ $business->id }}"

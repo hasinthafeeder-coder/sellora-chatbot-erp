@@ -27,6 +27,8 @@ class AdminSidebarNavigationTest extends TestCase
             '/admin',
             '/admin/analytics',
             '/admin/businesses',
+            '/admin/billing/enquiries',
+            '/admin/billing/subscriptions',
             '/admin/billing/plans',
             '/admin/billing/assignments/create',
             '/admin/billing/usage',
@@ -44,6 +46,8 @@ class AdminSidebarNavigationTest extends TestCase
             'Dashboard',
             'Analytics',
             'Businesses',
+            'Sales enquiries',
+            'Subscriptions & renewals',
             'Plans',
             'Assign plan',
             'Usage & ledger',
@@ -61,6 +65,8 @@ class AdminSidebarNavigationTest extends TestCase
             'admin.landing',
             'admin.analytics.index',
             'admin.businesses.index',
+            'admin.billing.enquiries.index',
+            'admin.billing.subscriptions.index',
             'admin.billing.plans.index',
             'admin.billing.assignments.create',
             'admin.billing.usage.index',
@@ -89,6 +95,8 @@ class AdminSidebarNavigationTest extends TestCase
         $response->assertSee('data-testid="admin-nav-landing"', false);
         $response->assertSee('data-testid="admin-nav-analytics"', false);
         $response->assertSee('data-testid="admin-nav-businesses"', false);
+        $response->assertSee('data-testid="admin-nav-enquiries"', false);
+        $response->assertSee('data-testid="admin-nav-subscriptions"', false);
         $response->assertSee('data-testid="admin-nav-plans"', false);
         $response->assertSee('data-testid="admin-nav-assignments"', false);
         $response->assertSee('data-testid="admin-nav-usage"', false);

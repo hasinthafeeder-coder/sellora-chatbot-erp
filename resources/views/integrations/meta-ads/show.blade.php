@@ -91,5 +91,94 @@
                 @endif
             </div>
         </x-ui.card>
+
+        @php
+            $capiCounts = $conversions['counts'] ?? [];
+        @endphp
+        <x-ui.card class="mb-8">
+            <div class="space-y-4 p-4">
+                <h2 class="text-lg font-semibold">Delivered-order conversions (Conversions API)</h2>
+                <p class="text-sm text-muted-foreground">
+                    Sends a Purchase event to your own Meta dataset when an order from a click-to-WhatsApp ad is delivered.
+                    Only the order value, currency, internal order number and Meta's ad click id are shared — no names, phone numbers or addresses.
+                    A sent event means Meta accepted it; it does not guarantee attribution or campaign optimisation.
+                </p>
+
+                @unless ($conversions['platform_enabled'] ?? false)
+                    <x-feedback.alert tone="info" title="Not active on this platform yet">
+                        Sellora has not switched on Conversions API sending. Events for opted-in businesses are kept and held until it is.
+                    </x-feedback.alert>
+                @endunless
+
+                @error('capi')
+                    <p class="text-sm text-danger" role="alert">{{ $message }}</p>
+                @enderror
+                @if ($connection?->capi_last_error)
+                    <p class="text-sm text-danger" role="alert">{{ $connection->capi_last_error }}</p>
+                @endif
+
+                <p class="text-sm text-muted-foreground">
+                    Status: {{ $connection?->capi_enabled ? 'on' : 'off' }}
+                    · Dataset: {{ $connection?->capi_dataset_id ?: 'not set' }}
+                    · {{ $connection?->capi_dataset_verified_at ? 'verified '.$connection->capi_dataset_verified_at : 'not verified' }}
+                </p>
+
+                @if ($connection)
+                    <form method="post" action="{{ route('integrations.meta-ads.conversions.dataset') }}" class="space-y-3">
+                        @csrf
+                        <div>
+                            <label class="text-label" for="capi_dataset_id">Dataset ID</label>
+                            <x-forms.input id="capi_dataset_id" name="capi_dataset_id" :value="old('capi_dataset_id', $connection->capi_dataset_id)" placeholder="Dataset linked to your WhatsApp Business Account" />
+                            @error('capi_dataset_id')
+                                <p class="mt-1 text-sm text-danger">{{ $message }}</p>
+                            @enderror
+                        </div>
+                        <x-ui.button type="submit" variant="secondary">Save dataset</x-ui.button>
+                    </form>
+
+                    <div class="flex flex-wrap gap-2">
+                        <form method="post" action="{{ route('integrations.meta-ads.conversions.verify') }}">
+                            @csrf
+                            <x-ui.button type="submit" variant="secondary">Verify dataset</x-ui.button>
+                        </form>
+                        @if ($connection->capi_enabled)
+                            <form method="post" action="{{ route('integrations.meta-ads.conversions.disable') }}">
+                                @csrf
+                                <x-ui.button type="submit" variant="danger">Turn off conversion events</x-ui.button>
+                            </form>
+                        @endif
+                    </div>
+
+                    @if (! $connection->capi_enabled && $connection->capi_dataset_verified_at)
+                        <form method="post" action="{{ route('integrations.meta-ads.conversions.enable') }}" class="space-y-3">
+                            @csrf
+                            <x-forms.checkbox
+                                id="capi_attestation"
+                                name="capi_attestation"
+                                value="1"
+                                label="Our privacy notice tells customers that delivered-order conversions are shared with Meta for ad measurement."
+                            />
+                            @error('capi_attestation')
+                                <p class="text-sm text-danger">{{ $message }}</p>
+                            @enderror
+                            <x-ui.button type="submit">Turn on conversion events</x-ui.button>
+                        </form>
+                    @endif
+                @else
+                    <p class="text-sm text-muted-foreground">Connect Meta Marketing above first.</p>
+                @endif
+
+                @if ($capiCounts !== [])
+                    <div class="text-sm">
+                        <p class="text-label">Event status</p>
+                        <ul class="mt-1 text-muted-foreground">
+                            @foreach ($capiCounts as $status => $count)
+                                <li>{{ $status }}: {{ $count }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
+            </div>
+        </x-ui.card>
     </x-layout.content-container>
 </x-layout.app>

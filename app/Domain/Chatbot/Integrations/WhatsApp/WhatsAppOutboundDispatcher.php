@@ -2,9 +2,12 @@
 
 namespace App\Domain\Chatbot\Integrations\WhatsApp;
 
+use App\Domain\Businesses\Enums\BusinessModule;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Jobs\DispatchWhatsAppOutboundMessage;
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
@@ -26,6 +29,7 @@ class WhatsAppOutboundDispatcher
     public function __construct(
         private readonly WhatsAppCloudApiClient $client,
         private readonly WhatsAppMessagingWindow $window,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     public function queueIfApplicable(Message $message, bool $async = true): Message
@@ -155,7 +159,20 @@ class WhatsAppOutboundDispatcher
                 return ['skip' => true, 'message' => $this->markLocalOnly($message, 'Internal conversation.')];
             }
 
-            if ((bool) $message->auto_reply && ! $conversation->fresh()->allowsAutomaticAiReplies()) {
+            if ((bool) $message->auto_reply
+                && ! $this->entitlements->isEnabled((int) $conversation->business_id, BusinessModule::Chatbot)) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markCancelled(
+                        $message,
+                        'Automatic reply cancelled — the Chatbot module is disabled for this business.'
+                    ),
+                ];
+            }
+
+            if ((bool) $message->auto_reply
+                && ! $conversation->fresh()->allowsAutomaticAiReplies()
+                && ! $this->isDeliverableHandoverNotice($message, $conversation->fresh())) {
                 return [
                     'skip' => true,
                     'message' => $this->markCancelled(
@@ -401,6 +418,24 @@ class WhatsAppOutboundDispatcher
             $uploadedId,
             (string) ($media['caption'] ?? $snapshot['content'] ?? ''),
         );
+    }
+
+    /**
+     * A handover notice tells the customer a teammate will follow up. It stays
+     * deliverable only while the handover is still unclaimed; once staff take over
+     * or resolve the conversation, the automated notice is cancelled like any auto-reply.
+     */
+    private function isDeliverableHandoverNotice(Message $message, Conversation $conversation): bool
+    {
+        if ((bool) data_get($message->metadata, 'handover_notice') !== true) {
+            return false;
+        }
+
+        $status = $conversation->status instanceof ConversationStatus
+            ? $conversation->status
+            : ConversationStatus::tryFrom((string) $conversation->status);
+
+        return $status === ConversationStatus::NeedsHuman;
     }
 
     public function cancelQueuedAutoReplies(Conversation $conversation): int

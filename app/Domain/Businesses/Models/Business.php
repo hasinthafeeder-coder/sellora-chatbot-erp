@@ -99,4 +99,12 @@ class Business extends Model
     {
         return $this->hasMany(BusinessBillingPlanAssignment::class);
     }
+
+    /**
+     * Explicit admin overrides only; read effective access via ModuleEntitlementService.
+     */
+    public function moduleEntitlements(): HasMany
+    {
+        return $this->hasMany(BusinessModuleEntitlement::class);
+    }
 }

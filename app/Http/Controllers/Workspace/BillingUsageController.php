@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Workspace;
 use App\Domain\Billing\Services\AiUsageBillingService;
 use App\Domain\Billing\Services\BillingOwnerService;
 use App\Domain\Billing\Services\BillingPeriodResolver;
+use App\Domain\Billing\Services\SubscriptionEnquiryService;
+use App\Domain\Billing\Services\SubscriptionStatusService;
 use App\Domain\Billing\Services\TenantCreditDashboardService;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Chatbot\Models\ChatbotSetting;
@@ -28,6 +30,8 @@ class BillingUsageController extends Controller
         private readonly BillingPeriodResolver $periods,
         private readonly TenantCreditDashboardService $credits,
         private readonly BillingOwnerService $billingOwners,
+        private readonly SubscriptionEnquiryService $enquiries,
+        private readonly SubscriptionStatusService $subscriptionStatus,
     ) {}
 
     public function index(Request $request): View
@@ -56,6 +60,8 @@ class BillingUsageController extends Controller
             'ledger' => $this->usage->paginateLedgerForBusiness($business, $periodKey),
             'periodKey' => $periodKey,
             'refreshSeconds' => 30,
+            'subscriptionEnquiries' => $this->enquiries->recentForBusiness($business),
+            'subscriptionStatus' => $this->subscriptionStatus->forBusiness($business),
         ]);
     }
 }

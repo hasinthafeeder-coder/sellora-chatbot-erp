@@ -50,6 +50,8 @@ class MetaMarketingConnectionService
             ? $input['token_expires_at']
             : null;
         $connection->storeCredentials(['access_token' => $token]);
+        // A new token may not reach the dataset; re-verify before any CAPI send.
+        $connection->capi_dataset_verified_at = null;
         $connection->metadata = array_merge($connection->metadata ?? [], [
             'connected_at' => now()->toIso8601String(),
         ]);

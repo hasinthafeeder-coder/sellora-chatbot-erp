@@ -56,6 +56,18 @@ final class Brand
         return $value !== '' ? $value : null;
     }
 
+    public static function privacyContactEmail(): ?string
+    {
+        foreach ([config('brand.privacy_contact_email'), config('brand.contact_email')] as $candidate) {
+            $value = trim((string) $candidate);
+            if ($value !== '' && filter_var($value, FILTER_VALIDATE_EMAIL) !== false) {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
     public static function supportUrl(): ?string
     {
         $value = trim((string) config('brand.support_url', ''));

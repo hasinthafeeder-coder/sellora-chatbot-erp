@@ -473,6 +473,103 @@ class CreditAccountService
     }
 
     /**
+     * Release holds of reservations abandoned past expires_at + grace (e.g. a worker
+     * crashed between reserve and settle). Safe to run repeatedly: each reservation
+     * is re-checked under lock and only an open Reserved row is expired.
+     *
+     * @return int Number of reservations expired by this run.
+     */
+    public function expireStaleReservations(
+        ?DateTimeInterface $now = null,
+        ?int $graceMinutes = null,
+        int $limit = 500,
+    ): int {
+        $now = CarbonImmutable::instance($now ?? now())->utc();
+        $graceMinutes ??= max(0, (int) config('sellora.billing.reservation_expiry_grace_minutes', 30));
+        $cutoff = $now->subMinutes($graceMinutes);
+
+        $candidateIds = BillingCreditReservation::query()
+            ->where('status', CreditReservationStatus::Reserved->value)
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '<=', $cutoff)
+            ->orderBy('id')
+            ->limit(max(1, $limit))
+            ->pluck('id');
+
+        $expired = 0;
+        foreach ($candidateIds as $reservationId) {
+            if ($this->expireReservation((int) $reservationId, $cutoff, $now)) {
+                $expired++;
+            }
+        }
+
+        return $expired;
+    }
+
+    private function expireReservation(int $reservationId, CarbonImmutable $cutoff, CarbonImmutable $now): bool
+    {
+        return DB::transaction(function () use ($reservationId, $cutoff, $now): bool {
+            $locked = BillingCreditReservation::query()
+                ->whereKey($reservationId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked === null
+                || $locked->status !== CreditReservationStatus::Reserved
+                || $locked->expires_at === null
+                || CarbonImmutable::instance($locked->expires_at)->utc()->greaterThan($cutoff)
+            ) {
+                return false;
+            }
+
+            $business = Business::query()->find($locked->business_id);
+            if ($business === null) {
+                return false;
+            }
+
+            $owner = $this->billingOwners->resolveForBusiness($business);
+            foreach ($locked->allocation_holds ?? [] as $hold) {
+                $this->releaseHoldAmount(
+                    business: $business,
+                    owner: $owner,
+                    allocationId: (int) $hold['allocation_id'],
+                    amount: Money::of($hold['amount'], 'Release amount'),
+                    reservation: $locked,
+                    idempotencySuffix: 'stale:'.$hold['allocation_id'],
+                    at: $now,
+                    idempotencyPrefix: 'expire',
+                );
+            }
+
+            $locked->released_amount = (string) $locked->reserved_amount;
+            $locked->settled_amount = Money::zero();
+            $locked->status = CreditReservationStatus::Expired;
+            $locked->released_at = $now;
+            $meta = $locked->metadata ?? [];
+            $meta['expired_by'] = 'stale_reservation_cleanup';
+            $locked->metadata = $meta;
+            $locked->save();
+
+            BillingCreditLedgerEntry::query()->create([
+                'business_id' => $business->id,
+                'billing_owner_id' => $owner->id,
+                'entry_type' => CreditLedgerEntryType::Release,
+                'amount' => (string) $locked->reserved_amount,
+                'currency' => 'LKR',
+                'allocation_id' => null,
+                'reservation_id' => $locked->id,
+                'idempotency_key' => 'expire:'.$locked->id.':release',
+                'reason' => 'Stale reservation expired',
+                'actor_user_id' => null,
+                'metadata' => null,
+                'occurred_at' => $now,
+            ]);
+
+            return true;
+        });
+    }
+
+    /**
      * @return \Illuminate\Database\Eloquent\Builder<BillingCreditAllocation>
      */
     private function eligibleAllocationsQuery(

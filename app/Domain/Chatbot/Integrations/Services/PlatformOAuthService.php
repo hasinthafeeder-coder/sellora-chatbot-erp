@@ -57,8 +57,12 @@ class PlatformOAuthService
     /**
      * @param  array<string, mixed>  $query
      */
-    public function completeFromCallback(array $query, ?PlatformIdentifier $expectedPlatform = null): PlatformConnection
-    {
+    public function completeFromCallback(
+        array $query,
+        ?PlatformIdentifier $expectedPlatform = null,
+        ?User $expectedUser = null,
+        ?Business $expectedBusiness = null,
+    ): PlatformConnection {
         $error = $query['error'] ?? null;
         if (is_string($error) && $error !== '') {
             $description = is_string($query['error_description'] ?? null)
@@ -80,7 +84,12 @@ class PlatformOAuthService
             throw new InvalidArgumentException('OAuth state platform mismatch.');
         }
 
-        $state = $this->states->consume($stateValue, $platform);
+        $state = $this->states->consume(
+            $stateValue,
+            $platform,
+            expectedUserId: $expectedUser?->id,
+            expectedBusinessId: $expectedBusiness?->id,
+        );
 
         $business = Business::query()->whereKey($state->business_id)->first();
         $user = User::query()->whereKey($state->user_id)->first();

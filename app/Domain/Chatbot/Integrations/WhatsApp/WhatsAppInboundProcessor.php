@@ -4,7 +4,9 @@ namespace App\Domain\Chatbot\Integrations\WhatsApp;
 
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
 use App\Domain\Attribution\Services\ConversationAttributionService;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
@@ -42,6 +44,7 @@ class WhatsAppInboundProcessor
         private readonly InboundMediaMessageService $inboundMedia,
         private readonly ProductImageOutboundService $productImageOutbound,
         private readonly ConversationAttributionService $attributions,
+        private readonly ModuleEntitlementService $entitlements,
     ) {}
 
     /**
@@ -280,7 +283,9 @@ class WhatsAppInboundProcessor
             'last_message_at' => now(),
         ])->save();
 
-        $canAutoReply = $conversation->allowsAutomaticAiReplies()
+        $chatbotModuleEnabled = $this->entitlements->isEnabled((int) $connection->business_id, BusinessModule::Chatbot);
+        $canAutoReply = $chatbotModuleEnabled
+            && $conversation->allowsAutomaticAiReplies()
             && $connection->allowsOutboundDispatch();
 
         if (! $canAutoReply) {
@@ -291,6 +296,7 @@ class WhatsAppInboundProcessor
                 $event->id,
                 extraMeta: array_merge($extraInboundMeta, [
                     'ai_suppressed' => true,
+                    'chatbot_module_disabled' => ! $chatbotModuleEnabled,
                     'conversation_status' => $conversation->status?->value,
                     'outbound_enabled' => $connection->allowsOutboundDispatch(),
                     'ai_processing_complete' => true,
@@ -304,6 +310,7 @@ class WhatsAppInboundProcessor
                 'recovering' => $recovering,
                 'conversation_status' => $conversation->status?->value,
                 'outbound_enabled' => $connection->allowsOutboundDispatch(),
+                'chatbot_module_enabled' => $chatbotModuleEnabled,
             ]);
 
             return;
@@ -476,6 +483,28 @@ class WhatsAppInboundProcessor
             'last_message_at' => now(),
         ])->save();
 
+        // Chatbot module off: keep the inbound record (and provider media id for staff
+        // follow-up) but skip download, vision/transcription and any reply.
+        if (! $this->entitlements->isEnabled($business, BusinessModule::Chatbot)) {
+            $this->persistCustomerMessage(
+                $conversation,
+                $kind === 'image'
+                    ? (trim((string) $caption) !== '' ? trim((string) $caption) : '[Customer sent an image]')
+                    : '[Customer sent a voice message]',
+                $providerMessageId,
+                $event->id,
+                extraMeta: [
+                    'inbound_media_kind' => $kind,
+                    'provider_media_id' => $providerMediaId,
+                    'ai_suppressed' => true,
+                    'chatbot_module_disabled' => true,
+                    'ai_processing_complete' => true,
+                ],
+            );
+
+            return;
+        }
+
         // Capture eligibility before media processing may request handover.
         $couldAutoReply = $conversation->fresh()->allowsAutomaticAiReplies()
             && $connection->allowsOutboundDispatch();
@@ -591,6 +620,11 @@ class WhatsAppInboundProcessor
             return;
         }
 
+        // Media processing has already moved the conversation to needs_human, so the
+        // dispatcher would cancel a plain auto-reply. Only a notice for a handover this
+        // turn triggered (AI was in control on arrival) may be sent.
+        $isHandoverNotice = $couldAutoReply && (bool) ($processed['handover'] ?? false);
+
         $assistant = $conversation->messages()->create([
             'role' => 'assistant',
             'visibility' => MessageVisibility::Customer,
@@ -603,6 +637,7 @@ class WhatsAppInboundProcessor
                 'in_reply_to_message_id' => $customer->id,
                 'media_reply' => true,
                 'inbound_media_kind' => $kind,
+                'handover_notice' => $isHandoverNotice,
             ],
         ]);
 

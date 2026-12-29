@@ -6,18 +6,23 @@ use App\Http\Controllers\Admin\BillingPlanController;
 use App\Http\Controllers\Admin\BillingProfitabilityController;
 use App\Http\Controllers\Admin\BillingUsageController as AdminBillingUsageController;
 use App\Http\Controllers\Admin\BusinessDirectoryController;
+use App\Http\Controllers\Admin\BusinessModuleAccessController;
 use App\Http\Controllers\Admin\PlatformAnalyticsController;
 use App\Http\Controllers\Admin\StripeBillingHealthController;
+use App\Http\Controllers\Admin\SubscriptionBillingController as AdminSubscriptionBillingController;
+use App\Http\Controllers\Admin\SubscriptionEnquiryController as AdminSubscriptionEnquiryController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Chat\ConversationController;
 use App\Http\Controllers\Chat\MessageController;
 use App\Http\Controllers\Integrations\CommerceWebhookController;
+use App\Http\Controllers\Integrations\FeederWebhookController;
 use App\Http\Controllers\Integrations\MetaOAuthController;
 use App\Http\Controllers\Integrations\MetaWebhookController;
+use App\Http\Controllers\Integrations\PayHereNotifyController;
 use App\Http\Controllers\Integrations\StripeWebhookController;
 use App\Http\Controllers\Marketing\LandingController;
-use App\Http\Controllers\Workspace\MetaMarketingController;
+use App\Http\Controllers\Marketing\SubscriptionEnquiryController;
 use App\Http\Controllers\Workspace\BillingCheckoutController;
 use App\Http\Controllers\Workspace\BillingUsageController;
 use App\Http\Controllers\Workspace\BusinessController;
@@ -36,8 +41,13 @@ use App\Http\Controllers\Workspace\ExpenseController;
 use App\Http\Controllers\Workspace\FeederConnectionController;
 use App\Http\Controllers\Workspace\FollowUpSettingsController;
 use App\Http\Controllers\Workspace\InventoryController;
+use App\Http\Controllers\Workspace\MetaConversionsController;
+use App\Http\Controllers\Workspace\MetaMarketingController;
 use App\Http\Controllers\Workspace\OrderController;
+use App\Http\Controllers\Workspace\OrderDeliveryController;
 use App\Http\Controllers\Workspace\OrderPaymentController;
+use App\Http\Controllers\Workspace\OrderQuantityResolutionController;
+use App\Http\Controllers\Workspace\PayHereSubscriptionController;
 use App\Http\Controllers\Workspace\ProductController;
 use App\Http\Controllers\Workspace\ProductImageController;
 use App\Http\Controllers\Workspace\PurchaseController;
@@ -74,6 +84,18 @@ use Illuminate\Support\Facades\Route;
 |
 */
 Route::get('/', LandingController::class)->name('home');
+
+/*
+| Subscription enquiries (no payment gateway). Guests and signed-in users may enquire;
+| business linkage for signed-in users comes only from verified BusinessContext.
+*/
+Route::get('/pricing/enquire', [SubscriptionEnquiryController::class, 'create'])
+    ->name('subscription-enquiries.create');
+Route::post('/pricing/enquire', [SubscriptionEnquiryController::class, 'store'])
+    ->middleware('throttle:subscription-enquiry')
+    ->name('subscription-enquiries.store');
+Route::get('/pricing/enquire/thanks', [SubscriptionEnquiryController::class, 'thanks'])
+    ->name('subscription-enquiries.thanks');
 
 /*
 |--------------------------------------------------------------------------
@@ -128,8 +150,10 @@ Route::view('/terms-of-service', 'pages.terms-of-service')->name('terms-of-servi
 |
 */
 Route::get('/integrations/meta/webhook', [MetaWebhookController::class, 'verify'])
+    ->middleware('throttle:meta-webhook')
     ->name('integrations.meta.webhook.verify');
 Route::post('/integrations/meta/webhook', [MetaWebhookController::class, 'receive'])
+    ->middleware('throttle:meta-webhook')
     ->name('integrations.meta.webhook.receive');
 
 Route::post('/integrations/commerce/shopify/{token}', [CommerceWebhookController::class, 'shopify'])
@@ -144,6 +168,22 @@ Route::post('/integrations/commerce/woocommerce/{token}', [CommerceWebhookContro
 */
 Route::post('/integrations/stripe/webhook', StripeWebhookController::class)
     ->name('integrations.stripe.webhook');
+
+/*
+| PayHere notify_url (server-to-server, form-encoded; md5sig verified).
+| CSRF exemption covers this exact path only.
+*/
+Route::post('/integrations/payhere/notify', PayHereNotifyController::class)
+    ->middleware('throttle:payhere-notify')
+    ->name('integrations.payhere.notify');
+
+/*
+| Feeder delivery-outcome webhook (server-to-server, HMAC-signed; disabled
+| unless FEEDER_WEBHOOK_ENABLED). CSRF exemption covers this exact path only.
+*/
+Route::post('/integrations/feeder/webhook', FeederWebhookController::class)
+    ->middleware('throttle:feeder-webhook')
+    ->name('integrations.feeder.webhook');
 
 /*
 |--------------------------------------------------------------------------
@@ -165,6 +205,10 @@ Route::middleware(['auth', 'platform.admin'])
 
         Route::get('/businesses', [BusinessDirectoryController::class, 'index'])
             ->name('businesses.index');
+        Route::get('/businesses/{business}', [BusinessDirectoryController::class, 'show'])
+            ->name('businesses.show');
+        Route::put('/businesses/{business}/modules', [BusinessModuleAccessController::class, 'update'])
+            ->name('businesses.modules.update');
         Route::post('/businesses/{business}/activate', [BusinessDirectoryController::class, 'activate'])
             ->name('businesses.activate');
         Route::post('/businesses/{business}/deactivate', [BusinessDirectoryController::class, 'deactivate'])
@@ -200,6 +244,42 @@ Route::middleware(['auth', 'platform.admin'])
 
         Route::get('/billing/stripe', StripeBillingHealthController::class)
             ->name('billing.stripe.health');
+
+        Route::get('/billing/enquiries', [AdminSubscriptionEnquiryController::class, 'index'])
+            ->name('billing.enquiries.index');
+        Route::get('/billing/enquiries/{enquiry}', [AdminSubscriptionEnquiryController::class, 'show'])
+            ->name('billing.enquiries.show');
+        Route::post('/billing/enquiries/{enquiry}/status', [AdminSubscriptionEnquiryController::class, 'updateStatus'])
+            ->name('billing.enquiries.status');
+        Route::post('/billing/enquiries/{enquiry}/notes', [AdminSubscriptionEnquiryController::class, 'addNote'])
+            ->name('billing.enquiries.notes');
+        Route::post('/billing/enquiries/{enquiry}/assign', [AdminSubscriptionEnquiryController::class, 'assign'])
+            ->name('billing.enquiries.assign');
+        Route::post('/billing/enquiries/{enquiry}/business', [AdminSubscriptionEnquiryController::class, 'linkBusiness'])
+            ->name('billing.enquiries.business');
+        Route::post('/billing/enquiries/{enquiry}/verify-payment', [AdminSubscriptionEnquiryController::class, 'verifyPayment'])
+            ->name('billing.enquiries.verify-payment');
+        Route::post('/billing/enquiries/{enquiry}/activate', [AdminSubscriptionEnquiryController::class, 'activate'])
+            ->name('billing.enquiries.activate');
+
+        Route::get('/billing/subscriptions', [AdminSubscriptionBillingController::class, 'index'])
+            ->name('billing.subscriptions.index');
+        Route::get('/billing/subscriptions/agreements/{agreement}', [AdminSubscriptionBillingController::class, 'showAgreement'])
+            ->name('billing.subscriptions.agreements.show');
+        Route::post('/billing/subscriptions/agreements/{agreement}/cancel-api', [AdminSubscriptionBillingController::class, 'cancelViaApi'])
+            ->name('billing.subscriptions.agreements.cancel-api');
+        Route::post('/billing/subscriptions/agreements/{agreement}/mark-cancelled', [AdminSubscriptionBillingController::class, 'markCancelled'])
+            ->name('billing.subscriptions.agreements.mark-cancelled');
+        Route::post('/billing/subscriptions/agreements/{agreement}/retry', [AdminSubscriptionBillingController::class, 'retry'])
+            ->name('billing.subscriptions.agreements.retry');
+        Route::post('/billing/subscriptions/agreements/{agreement}/clear-flag', [AdminSubscriptionBillingController::class, 'clearFlag'])
+            ->name('billing.subscriptions.agreements.clear-flag');
+        Route::post('/billing/subscriptions/payhere-notifications/{notification}/approve', [AdminSubscriptionBillingController::class, 'approveNotification'])
+            ->name('billing.subscriptions.notifications.approve');
+        Route::post('/billing/subscriptions/payhere-notifications/{notification}/dismiss', [AdminSubscriptionBillingController::class, 'dismissNotification'])
+            ->name('billing.subscriptions.notifications.dismiss');
+        Route::post('/billing/subscriptions/billing-notifications/{billingNotification}/resend', [AdminSubscriptionBillingController::class, 'resendNotification'])
+            ->name('billing.subscriptions.billing-notifications.resend');
     });
 
 Route::middleware('auth')->group(function () {
@@ -236,17 +316,28 @@ Route::middleware('auth')->group(function () {
         // Task 32 Phase F — read-only staff inbox index (no outbound send actions).
         Route::get('/inbox', [StaffInboxController::class, 'index'])->name('inbox.index');
 
-        // Conversation inbox + agent workflow (tenant-scoped).
+        /*
+        | Module-gated tenant surfaces. module:* runs after business.context and checks
+        | the server-resolved business only. Shared core (dashboard, products,
+        | categories, orders, sales, customers, staff inbox, staff conversation inbox and
+        | manual replies, delivery fees, settings, billing, commerce sync) is never module-gated.
+        */
+        // AI-only conversation surfaces: AI test chat and handing a conversation back to AI.
+        Route::middleware('module:chatbot')->group(function () {
+            Route::get('/conversations/proof', ConversationsProofController::class)->name('conversations.proof');
+            Route::post('/conversations/{conversation}/resume-ai', [ConversationInboxController::class, 'resumeAi'])
+                ->name('conversations.resume-ai');
+        });
+
+        // Staff conversation inbox + manual replies stay available when the Chatbot
+        // module is disabled; AI/automated sends are gated in the dispatchers.
         Route::get('/conversations', [ConversationInboxController::class, 'index'])->name('conversations');
-        Route::get('/conversations/proof', ConversationsProofController::class)->name('conversations.proof');
         Route::get('/conversations/{conversation}', [ConversationInboxController::class, 'show'])
             ->name('conversations.show');
         Route::post('/conversations/{conversation}/claim', [ConversationInboxController::class, 'claim'])
             ->name('conversations.claim');
         Route::post('/conversations/{conversation}/takeover', [ConversationInboxController::class, 'takeover'])
             ->name('conversations.takeover');
-        Route::post('/conversations/{conversation}/resume-ai', [ConversationInboxController::class, 'resumeAi'])
-            ->name('conversations.resume-ai');
         Route::post('/conversations/{conversation}/resolve', [ConversationInboxController::class, 'resolve'])
             ->name('conversations.resolve');
         Route::post('/conversations/{conversation}/reopen', [ConversationInboxController::class, 'reopen'])
@@ -273,59 +364,78 @@ Route::middleware('auth')->group(function () {
         Route::get('/billing/checkout/cancel', [BillingCheckoutController::class, 'cancel'])
             ->name('billing.checkout.cancel');
 
-        Route::get('/chatbot', [ChatbotControlCenterController::class, 'index'])->name('chatbot.index');
-        Route::get('/chatbot/analytics', ChatbotAnalyticsController::class)->name('chatbot.analytics');
-        Route::post('/chatbot/activate', [ChatbotControlCenterController::class, 'activate'])
-            ->name('chatbot.activate');
-        Route::post('/chatbot/pause', [ChatbotControlCenterController::class, 'pause'])
-            ->name('chatbot.pause');
-        Route::get('/chatbot/platforms/{platform}/setup', [ChatbotControlCenterController::class, 'setup'])
-            ->name('chatbot.platforms.setup');
-        Route::post('/chatbot/platforms/whatsapp_business/manual-connect', [ChatbotControlCenterController::class, 'connectWhatsAppManual'])
-            ->middleware('throttle:meta-oauth')
-            ->name('chatbot.platforms.whatsapp.manual-connect');
-        Route::post('/chatbot/connections/{connection}/disconnect', [ChatbotControlCenterController::class, 'disconnect'])
-            ->middleware('throttle:meta-oauth')
-            ->name('chatbot.connections.disconnect');
-        Route::post('/chatbot/connections/{connection}/verify', [ChatbotControlCenterController::class, 'verify'])
-            ->middleware('throttle:meta-oauth')
-            ->name('chatbot.connections.verify');
-        Route::get('/chatbot/knowledge', [BusinessKnowledgeController::class, 'edit'])
-            ->name('chatbot.knowledge.edit');
-        Route::put('/chatbot/knowledge', [BusinessKnowledgeController::class, 'update'])
-            ->name('chatbot.knowledge.update');
-        Route::post('/chatbot/knowledge/approve', [BusinessKnowledgeController::class, 'approve'])
-            ->name('chatbot.knowledge.approve');
+        // PayHere recurring billing. Browser redirects never activate a subscription.
+        Route::get('/billing/payhere/subscribe', [PayHereSubscriptionController::class, 'create'])
+            ->name('billing.payhere.create');
+        Route::post('/billing/payhere/subscribe', [PayHereSubscriptionController::class, 'start'])
+            ->middleware('throttle:auth')
+            ->name('billing.payhere.start');
+        Route::get('/billing/payhere/return', [PayHereSubscriptionController::class, 'returned'])
+            ->name('billing.payhere.return');
+        Route::get('/billing/payhere/cancel', [PayHereSubscriptionController::class, 'cancel'])
+            ->name('billing.payhere.cancel');
+        Route::post('/billing/payhere/cancel-auto-renewal', [PayHereSubscriptionController::class, 'cancelAutoRenewal'])
+            ->middleware('throttle:auth')
+            ->name('billing.payhere.cancel-auto-renewal');
 
-        Route::get('/chatbot/faqs', [BusinessFaqController::class, 'index'])
-            ->name('chatbot.faqs.index');
-        Route::post('/chatbot/faqs', [BusinessFaqController::class, 'store'])
-            ->name('chatbot.faqs.store');
-        Route::put('/chatbot/faqs/{faq}', [BusinessFaqController::class, 'update'])
-            ->name('chatbot.faqs.update');
-        Route::post('/chatbot/faqs/{faq}/activate', [BusinessFaqController::class, 'activate'])
-            ->name('chatbot.faqs.activate');
-        Route::post('/chatbot/faqs/{faq}/deactivate', [BusinessFaqController::class, 'deactivate'])
-            ->name('chatbot.faqs.deactivate');
-        Route::post('/chatbot/faqs/{faq}/archive', [BusinessFaqController::class, 'archive'])
-            ->name('chatbot.faqs.archive');
-        Route::post('/chatbot/faqs/pending/{pending}/answer', [BusinessFaqController::class, 'answerPending'])
-            ->name('chatbot.faqs.pending.answer');
-        Route::post('/chatbot/faqs/pending/{pending}/dismiss', [BusinessFaqController::class, 'dismissPending'])
-            ->name('chatbot.faqs.pending.dismiss');
+        Route::middleware('module:chatbot')->group(function () {
+            Route::get('/chatbot', [ChatbotControlCenterController::class, 'index'])->name('chatbot.index');
+            Route::get('/chatbot/analytics', ChatbotAnalyticsController::class)->name('chatbot.analytics');
+            Route::post('/chatbot/activate', [ChatbotControlCenterController::class, 'activate'])
+                ->name('chatbot.activate');
+            Route::post('/chatbot/pause', [ChatbotControlCenterController::class, 'pause'])
+                ->name('chatbot.pause');
+            Route::get('/chatbot/platforms/{platform}/setup', [ChatbotControlCenterController::class, 'setup'])
+                ->name('chatbot.platforms.setup');
+            Route::post('/chatbot/platforms/whatsapp_business/manual-connect', [ChatbotControlCenterController::class, 'connectWhatsAppManual'])
+                ->middleware('throttle:meta-oauth')
+                ->name('chatbot.platforms.whatsapp.manual-connect');
+            Route::post('/chatbot/connections/{connection}/disconnect', [ChatbotControlCenterController::class, 'disconnect'])
+                ->middleware('throttle:meta-oauth')
+                ->name('chatbot.connections.disconnect');
+            Route::post('/chatbot/connections/{connection}/verify', [ChatbotControlCenterController::class, 'verify'])
+                ->middleware('throttle:meta-oauth')
+                ->name('chatbot.connections.verify');
+            Route::get('/chatbot/knowledge', [BusinessKnowledgeController::class, 'edit'])
+                ->name('chatbot.knowledge.edit');
+            Route::put('/chatbot/knowledge', [BusinessKnowledgeController::class, 'update'])
+                ->name('chatbot.knowledge.update');
+            Route::post('/chatbot/knowledge/approve', [BusinessKnowledgeController::class, 'approve'])
+                ->name('chatbot.knowledge.approve');
 
-        Route::post('/integrations/meta/oauth/{platform}/start', [MetaOAuthController::class, 'start'])
-            ->middleware('throttle:meta-oauth')
-            ->name('integrations.meta.oauth.start');
-        Route::get('/integrations/meta/oauth/callback', [MetaOAuthController::class, 'callback'])
-            ->middleware('throttle:meta-oauth')
-            ->name('integrations.meta.oauth.callback');
-        Route::get('/integrations/meta/oauth/{platform}/select/{selection}', [MetaOAuthController::class, 'selectForm'])
-            ->middleware('throttle:meta-oauth')
-            ->name('integrations.meta.oauth.select');
-        Route::post('/integrations/meta/oauth/{platform}/select', [MetaOAuthController::class, 'selectSubmit'])
-            ->middleware('throttle:meta-oauth')
-            ->name('integrations.meta.oauth.select.submit');
+            Route::get('/chatbot/faqs', [BusinessFaqController::class, 'index'])
+                ->name('chatbot.faqs.index');
+            Route::post('/chatbot/faqs', [BusinessFaqController::class, 'store'])
+                ->name('chatbot.faqs.store');
+            Route::put('/chatbot/faqs/{faq}', [BusinessFaqController::class, 'update'])
+                ->name('chatbot.faqs.update');
+            Route::post('/chatbot/faqs/{faq}/activate', [BusinessFaqController::class, 'activate'])
+                ->name('chatbot.faqs.activate');
+            Route::post('/chatbot/faqs/{faq}/deactivate', [BusinessFaqController::class, 'deactivate'])
+                ->name('chatbot.faqs.deactivate');
+            Route::post('/chatbot/faqs/{faq}/archive', [BusinessFaqController::class, 'archive'])
+                ->name('chatbot.faqs.archive');
+            Route::post('/chatbot/faqs/pending/{pending}/answer', [BusinessFaqController::class, 'answerPending'])
+                ->name('chatbot.faqs.pending.answer');
+            Route::post('/chatbot/faqs/pending/{pending}/dismiss', [BusinessFaqController::class, 'dismissPending'])
+                ->name('chatbot.faqs.pending.dismiss');
+
+            Route::get('/chatbot/follow-ups', [FollowUpSettingsController::class, 'edit'])->name('follow-ups.settings');
+            Route::put('/chatbot/follow-ups', [FollowUpSettingsController::class, 'update'])->name('follow-ups.settings.update');
+
+            Route::post('/integrations/meta/oauth/{platform}/start', [MetaOAuthController::class, 'start'])
+                ->middleware('throttle:meta-oauth')
+                ->name('integrations.meta.oauth.start');
+            Route::get('/integrations/meta/oauth/callback', [MetaOAuthController::class, 'callback'])
+                ->middleware('throttle:meta-oauth')
+                ->name('integrations.meta.oauth.callback');
+            Route::get('/integrations/meta/oauth/{platform}/select/{selection}', [MetaOAuthController::class, 'selectForm'])
+                ->middleware('throttle:meta-oauth')
+                ->name('integrations.meta.oauth.select');
+            Route::post('/integrations/meta/oauth/{platform}/select', [MetaOAuthController::class, 'selectSubmit'])
+                ->middleware('throttle:meta-oauth')
+                ->name('integrations.meta.oauth.select.submit');
+        });
 
         Route::get('/products', [ProductController::class, 'index'])->name('products.index');
         Route::get('/products/create', [ProductController::class, 'create'])->name('products.create');
@@ -355,10 +465,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/categories/{category}/deactivate', [CategoryController::class, 'deactivate'])
             ->name('categories.deactivate');
 
-        Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
-        Route::get('/inventory/variants/{variant}', [InventoryController::class, 'show'])->name('inventory.show');
-        Route::post('/inventory/variants/{variant}/movements', [InventoryController::class, 'store'])
-            ->name('inventory.movements.store');
+        Route::middleware('module:erp')->group(function () {
+            Route::get('/inventory', [InventoryController::class, 'index'])->name('inventory.index');
+            Route::get('/inventory/variants/{variant}', [InventoryController::class, 'show'])->name('inventory.show');
+            Route::post('/inventory/variants/{variant}/movements', [InventoryController::class, 'store'])
+                ->name('inventory.movements.store');
+        });
 
         Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
         Route::get('/orders/create', [OrderController::class, 'create'])->name('orders.create');
@@ -366,6 +478,15 @@ Route::middleware('auth')->group(function () {
         Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
         Route::post('/orders/{order}/confirm', [OrderController::class, 'confirm'])->name('orders.confirm');
         Route::post('/orders/{order}/fulfil', [OrderController::class, 'fulfil'])->name('orders.fulfil');
+        Route::post('/orders/{order}/deliveries', [OrderDeliveryController::class, 'store'])->name('orders.deliveries.store');
+        Route::post('/orders/{order}/deliveries/{outcome}/void', [OrderDeliveryController::class, 'void'])
+            ->whereNumber('outcome')
+            ->name('orders.deliveries.void');
+        Route::post('/orders/{order}/deliveries/{outcome}/redeliver', [OrderDeliveryController::class, 'redeliver'])
+            ->whereNumber('outcome')
+            ->name('orders.deliveries.redeliver');
+        Route::post('/orders/{order}/quantity-resolutions', [OrderQuantityResolutionController::class, 'store'])
+            ->name('orders.quantity-resolutions.store');
 
         // Task 32 Phase C — staff-only payment recording/review. No customer/chatbot route can mark paid.
         Route::post('/orders/{order}/payments/cod-collect', [OrderPaymentController::class, 'codCollect'])
@@ -390,10 +511,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/delivery-fees', [DeliveryFeeRuleController::class, 'store'])->name('delivery-fees.store');
         Route::post('/delivery-fees/{deliveryFeeRule}/deactivate', [DeliveryFeeRuleController::class, 'deactivate'])
             ->name('delivery-fees.deactivate');
-
-        Route::get('/chatbot/follow-ups', [FollowUpSettingsController::class, 'edit'])->name('follow-ups.settings');
-        Route::put('/chatbot/follow-ups', [FollowUpSettingsController::class, 'update'])->name('follow-ups.settings.update');
-
         Route::get('/integrations/commerce', [CommerceConnectionController::class, 'index'])
             ->name('integrations.commerce.index');
         Route::post('/integrations/commerce/connect', [CommerceConnectionController::class, 'connect'])
@@ -403,37 +520,50 @@ Route::middleware('auth')->group(function () {
         Route::post('/integrations/commerce/pull', [CommerceConnectionController::class, 'pull'])
             ->name('integrations.commerce.pull');
 
-        Route::get('/integrations/meta-ads', [MetaMarketingController::class, 'show'])
-            ->name('integrations.meta-ads.show');
-        Route::post('/integrations/meta-ads/connect', [MetaMarketingController::class, 'connect'])
-            ->name('integrations.meta-ads.connect');
-        Route::post('/integrations/meta-ads/disconnect', [MetaMarketingController::class, 'disconnect'])
-            ->name('integrations.meta-ads.disconnect');
-        Route::post('/integrations/meta-ads/sync', [MetaMarketingController::class, 'sync'])
-            ->name('integrations.meta-ads.sync');
+        Route::middleware('module:meta_ads_manager')->group(function () {
+            Route::get('/integrations/meta-ads', [MetaMarketingController::class, 'show'])
+                ->name('integrations.meta-ads.show');
+            Route::post('/integrations/meta-ads/connect', [MetaMarketingController::class, 'connect'])
+                ->name('integrations.meta-ads.connect');
+            Route::post('/integrations/meta-ads/disconnect', [MetaMarketingController::class, 'disconnect'])
+                ->name('integrations.meta-ads.disconnect');
+            Route::post('/integrations/meta-ads/sync', [MetaMarketingController::class, 'sync'])
+                ->name('integrations.meta-ads.sync');
+            Route::post('/integrations/meta-ads/conversions/dataset', [MetaConversionsController::class, 'saveDataset'])
+                ->name('integrations.meta-ads.conversions.dataset');
+            Route::post('/integrations/meta-ads/conversions/verify', [MetaConversionsController::class, 'verify'])
+                ->middleware('throttle:meta-oauth')
+                ->name('integrations.meta-ads.conversions.verify');
+            Route::post('/integrations/meta-ads/conversions/enable', [MetaConversionsController::class, 'enable'])
+                ->name('integrations.meta-ads.conversions.enable');
+            Route::post('/integrations/meta-ads/conversions/disable', [MetaConversionsController::class, 'disable'])
+                ->name('integrations.meta-ads.conversions.disable');
+        });
 
-        Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
-        Route::get('/suppliers/create', [SupplierController::class, 'create'])->name('suppliers.create');
-        Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
-        Route::get('/suppliers/{supplier}/edit', [SupplierController::class, 'edit'])->name('suppliers.edit');
-        Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
-        Route::post('/suppliers/{supplier}/deactivate', [SupplierController::class, 'deactivate'])
-            ->name('suppliers.deactivate');
+        Route::middleware('module:erp')->group(function () {
+            Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
+            Route::get('/suppliers/create', [SupplierController::class, 'create'])->name('suppliers.create');
+            Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
+            Route::get('/suppliers/{supplier}/edit', [SupplierController::class, 'edit'])->name('suppliers.edit');
+            Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
+            Route::post('/suppliers/{supplier}/deactivate', [SupplierController::class, 'deactivate'])
+                ->name('suppliers.deactivate');
 
-        Route::get('/purchases', [PurchaseController::class, 'index'])->name('purchases.index');
-        Route::get('/purchases/create', [PurchaseController::class, 'create'])->name('purchases.create');
-        Route::post('/purchases', [PurchaseController::class, 'store'])->name('purchases.store');
-        Route::get('/purchases/{purchase}', [PurchaseController::class, 'show'])->name('purchases.show');
-        Route::post('/purchases/{purchase}/receive', [PurchaseController::class, 'receive'])
-            ->name('purchases.receive');
+            Route::get('/purchases', [PurchaseController::class, 'index'])->name('purchases.index');
+            Route::get('/purchases/create', [PurchaseController::class, 'create'])->name('purchases.create');
+            Route::post('/purchases', [PurchaseController::class, 'store'])->name('purchases.store');
+            Route::get('/purchases/{purchase}', [PurchaseController::class, 'show'])->name('purchases.show');
+            Route::post('/purchases/{purchase}/receive', [PurchaseController::class, 'receive'])
+                ->name('purchases.receive');
 
-        Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses.index');
-        Route::get('/expenses/create', [ExpenseController::class, 'create'])->name('expenses.create');
-        Route::post('/expenses', [ExpenseController::class, 'store'])->name('expenses.store');
-        Route::get('/expenses/{expense}/edit', [ExpenseController::class, 'edit'])->name('expenses.edit');
-        Route::put('/expenses/{expense}', [ExpenseController::class, 'update'])->name('expenses.update');
-        Route::post('/expenses/{expense}/deactivate', [ExpenseController::class, 'deactivate'])
-            ->name('expenses.deactivate');
+            Route::get('/expenses', [ExpenseController::class, 'index'])->name('expenses.index');
+            Route::get('/expenses/create', [ExpenseController::class, 'create'])->name('expenses.create');
+            Route::post('/expenses', [ExpenseController::class, 'store'])->name('expenses.store');
+            Route::get('/expenses/{expense}/edit', [ExpenseController::class, 'edit'])->name('expenses.edit');
+            Route::put('/expenses/{expense}', [ExpenseController::class, 'update'])->name('expenses.update');
+            Route::post('/expenses/{expense}/deactivate', [ExpenseController::class, 'deactivate'])
+                ->name('expenses.deactivate');
+        });
 
         /*
         | Business settings: active BusinessContext only. Updates apply exclusively
@@ -446,15 +576,19 @@ Route::middleware('auth')->group(function () {
         | Feeder Integration (Phase 2B): connect / status / revoke only.
         | No catalog sync, order writes, stock changes, or package activation.
         */
-        Route::get('/integrations/feeder', [FeederConnectionController::class, 'show'])
-            ->name('integrations.feeder.show');
-        Route::post('/integrations/feeder/connect', [FeederConnectionController::class, 'connect'])
-            ->name('integrations.feeder.connect');
-        Route::post('/integrations/feeder/revoke', [FeederConnectionController::class, 'revoke'])
-            ->name('integrations.feeder.revoke');
+        Route::middleware('module:feeder_integration')->group(function () {
+            Route::get('/integrations/feeder', [FeederConnectionController::class, 'show'])
+                ->name('integrations.feeder.show');
+            Route::post('/integrations/feeder/connect', [FeederConnectionController::class, 'connect'])
+                ->name('integrations.feeder.connect');
+            Route::post('/integrations/feeder/revoke', [FeederConnectionController::class, 'revoke'])
+                ->name('integrations.feeder.revoke');
+        });
 
-        Route::get('/reports', [ReportController::class, 'index'])->name('reports');
-        Route::get('/reports/sales.csv', [ReportController::class, 'exportSalesCsv'])->name('reports.sales-csv');
+        Route::middleware('module:erp')->group(function () {
+            Route::get('/reports', [ReportController::class, 'index'])->name('reports');
+            Route::get('/reports/sales.csv', [ReportController::class, 'exportSalesCsv'])->name('reports.sales-csv');
+        });
     });
 });
 
@@ -468,7 +602,7 @@ Route::middleware('auth')->group(function () {
 | unchanged. Client-supplied business_id is never authorization.
 |
 */
-Route::middleware(['auth', 'business.context', 'throttle:chat'])
+Route::middleware(['auth', 'business.context', 'module:chatbot', 'throttle:chat'])
     ->prefix('api/chat')
     ->group(function () {
         Route::post('/conversations', [ConversationController::class, 'store']);

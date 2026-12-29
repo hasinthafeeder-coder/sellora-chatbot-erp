@@ -12,3 +12,8 @@ Artisan::command('inspire', function () {
 
 Schedule::job(new ProcessDueConversationFollowUps)->everyFiveMinutes();
 Schedule::job(new SyncMetaAdsSpend)->hourly();
+Schedule::command('sellora:expire-stale-credit-reservations')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('sellora:billing-renewal-reminders')->dailyAt('09:00')->timezone('Asia/Colombo')->withoutOverlapping();
+Schedule::command('sellora:billing-notifications:retry')->everyFifteenMinutes()->withoutOverlapping();
+Schedule::command('sellora:meta-conversions:dispatch-due')->everyFiveMinutes()->withoutOverlapping();
+Schedule::command('sellora:feeder-webhooks:process-pending')->everyTenMinutes()->withoutOverlapping();

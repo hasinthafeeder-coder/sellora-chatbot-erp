@@ -8,6 +8,7 @@ use App\Domain\Billing\Exceptions\BillingException;
 use App\Domain\Billing\Models\BillingCreditAllocation;
 use App\Domain\Billing\Models\BillingPaymentPurchase;
 use App\Domain\Billing\Models\BillingStripeWebhookEvent;
+use App\Domain\Billing\Models\BillingSubscription;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Orders\Support\Money;
 use Brick\Math\BigDecimal;
@@ -55,41 +56,11 @@ class StripeWebhookProcessor
      */
     public function process(Event $event): array
     {
-        $existing = BillingStripeWebhookEvent::query()
-            ->where('stripe_event_id', $event->id)
-            ->first();
-
-        if ($existing !== null && $existing->processing_status === 'processed') {
-            return [
-                'status' => 'duplicate',
-                'purchase_id' => $existing->related_purchase_id,
-                'message' => 'Event already processed.',
-            ];
-        }
-
-        if ($existing !== null && $existing->processing_status === 'ignored') {
-            return [
-                'status' => 'ignored',
-                'purchase_id' => $existing->related_purchase_id,
-                'message' => 'Event already ignored.',
-            ];
-        }
-
-        try {
-            $record = $this->beginEventRecord($event);
-        } catch (UniqueConstraintViolationException) {
-            $replay = BillingStripeWebhookEvent::query()
-                ->where('stripe_event_id', $event->id)
-                ->first();
-            if ($replay !== null && in_array($replay->processing_status, ['processed', 'ignored'], true)) {
-                return [
-                    'status' => $replay->processing_status === 'processed' ? 'duplicate' : 'ignored',
-                    'purchase_id' => $replay->related_purchase_id,
-                    'message' => 'Event already handled.',
-                ];
-            }
-
-            throw new BillingException('Webhook event insert raced without a recoverable row.');
+        $claim = $this->claimEventRecord($event);
+        if ($claim instanceof BillingStripeWebhookEvent) {
+            $record = $claim;
+        } else {
+            return $claim;
         }
 
         try {
@@ -136,6 +107,100 @@ class StripeWebhookProcessor
         }
     }
 
+    /**
+     * Claim exclusive processing rights for an event delivery.
+     *
+     * Processed/ignored events are terminal. Failed events, and "received" claims
+     * older than the stale window (worker crashed mid-processing), are reclaimed
+     * with a compare-and-swap so only one concurrent delivery proceeds.
+     *
+     * @return BillingStripeWebhookEvent|array{status: string, purchase_id: int|null, message: string}
+     */
+    private function claimEventRecord(Event $event): BillingStripeWebhookEvent|array
+    {
+        $existing = BillingStripeWebhookEvent::query()
+            ->where('stripe_event_id', $event->id)
+            ->first();
+
+        if ($existing === null) {
+            try {
+                return $this->beginEventRecord($event);
+            } catch (UniqueConstraintViolationException) {
+                $existing = BillingStripeWebhookEvent::query()
+                    ->where('stripe_event_id', $event->id)
+                    ->first();
+                if ($existing === null) {
+                    throw new BillingException('Webhook event insert raced without a recoverable row.');
+                }
+            }
+        }
+
+        if ($existing->processing_status === 'processed') {
+            return [
+                'status' => 'duplicate',
+                'purchase_id' => $existing->related_purchase_id,
+                'message' => 'Event already processed.',
+            ];
+        }
+
+        if ($existing->processing_status === 'ignored') {
+            return [
+                'status' => 'ignored',
+                'purchase_id' => $existing->related_purchase_id,
+                'message' => 'Event already ignored.',
+            ];
+        }
+
+        $staleBefore = now()->utc()->subSeconds($this->staleClaimSeconds());
+        $reclaimable = $existing->processing_status === 'failed'
+            || ($existing->processing_status === 'received'
+                && $existing->updated_at !== null
+                && $existing->updated_at->lessThan($staleBefore));
+
+        if (! $reclaimable) {
+            return [
+                'status' => 'in_progress',
+                'purchase_id' => $existing->related_purchase_id,
+                'message' => 'Event is being processed by another delivery.',
+            ];
+        }
+
+        $summary = is_array($existing->payload_summary) ? $existing->payload_summary : [];
+        $summary['attempts'] = ((int) ($summary['attempts'] ?? 1)) + 1;
+
+        $claimed = BillingStripeWebhookEvent::query()
+            ->whereKey($existing->id)
+            ->where('processing_status', $existing->processing_status)
+            ->where('updated_at', $existing->getRawOriginal('updated_at'))
+            ->update([
+                'processing_status' => 'received',
+                'payload_summary' => json_encode($summary),
+                'updated_at' => now()->utc(),
+            ]);
+
+        if ($claimed !== 1) {
+            return [
+                'status' => 'in_progress',
+                'purchase_id' => $existing->related_purchase_id,
+                'message' => 'Event retry was claimed by another delivery.',
+            ];
+        }
+
+        Log::info('stripe.webhook.retry_claimed', [
+            'stripe_event_id' => $event->id,
+            'type' => $event->type,
+            'previous_status' => $existing->processing_status,
+            'attempts' => $summary['attempts'],
+        ]);
+
+        return $existing->fresh();
+    }
+
+    private function staleClaimSeconds(): int
+    {
+        return max(60, (int) config('stripe.webhook_stale_claim_seconds', 600));
+    }
+
     private function beginEventRecord(Event $event): BillingStripeWebhookEvent
     {
         $object = $event->data->object ?? null;
@@ -153,6 +218,7 @@ class StripeWebhookProcessor
                 'livemode' => (bool) ($event->livemode ?? false),
                 'created' => $event->created ?? null,
                 'object' => is_object($object) ? (string) ($object->object ?? '') : null,
+                'attempts' => 1,
             ],
             'received_at' => now()->utc(),
         ]);
@@ -296,6 +362,8 @@ class StripeWebhookProcessor
             periodEndsAt: $periodEnd,
             actor: null,
             paymentReference: 'stripe_invoice:'.(string) ($invoice->id ?? ''),
+            continueFromCurrentPeriod: true,
+            metadata: ['stripe_subscription_id' => $subscriptionId],
         );
 
         $meta = $purchase->metadata ?? [];
@@ -321,10 +389,7 @@ class StripeWebhookProcessor
         $subscriptionId = (string) ($subscription->id ?? '');
         $status = (string) ($subscription->status ?? '');
 
-        $purchase = BillingPaymentPurchase::query()
-            ->where('stripe_subscription_id', $subscriptionId)
-            ->orderByDesc('id')
-            ->first();
+        $purchase = $this->latestSubscriptionPurchase($subscriptionId);
 
         if ($purchase === null) {
             return [
@@ -343,19 +408,96 @@ class StripeWebhookProcessor
             ];
         }
 
+        $changed = null;
         if (in_array($status, ['past_due', 'unpaid'], true)) {
-            $this->subscriptions->markPastDue($business);
+            $changed = $this->subscriptions->markPastDueIfCurrentPeriodOwned(
+                $business,
+                $this->periodIdsForStripeSubscription($subscriptionId),
+            );
+        } elseif ($status === 'canceled') {
+            $changed = $this->subscriptions->cancelAtPeriodEndIfCurrentPeriodOwned(
+                $business,
+                $this->periodIdsForStripeSubscription($subscriptionId),
+            );
+        } else {
+            return [
+                'status' => 'processed',
+                'purchase_id' => $purchase->id,
+                'message' => 'Subscription status requires no local change.',
+            ];
         }
 
-        if ($status === 'canceled') {
-            $this->subscriptions->cancelAtPeriodEnd($business);
+        return $this->scopedStatusResult($purchase, $changed, 'Subscription status synchronized.');
+    }
+
+    /**
+     * @return array{status: string, purchase_id: int|null, message: string}
+     */
+    private function scopedStatusResult(BillingPaymentPurchase $purchase, ?BillingSubscription $changed, string $message): array
+    {
+        if ($changed === null) {
+            Log::info('stripe.webhook.status_change_skipped_foreign_period', [
+                'purchase_id' => $purchase->id,
+                'business_id' => $purchase->business_id,
+            ]);
+
+            return [
+                'status' => 'ignored',
+                'purchase_id' => $purchase->id,
+                'message' => 'Current subscription period is not funded by this Stripe subscription; left unchanged.',
+            ];
         }
 
         return [
             'status' => 'processed',
             'purchase_id' => $purchase->id,
-            'message' => 'Subscription status synchronized.',
+            'message' => $message,
         ];
+    }
+
+    private function latestSubscriptionPurchase(string $stripeSubscriptionId): ?BillingPaymentPurchase
+    {
+        if ($stripeSubscriptionId === '') {
+            return null;
+        }
+
+        return BillingPaymentPurchase::query()
+            ->where('stripe_subscription_id', $stripeSubscriptionId)
+            ->where('kind', BillingPaymentKind::Subscription)
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * Local subscription periods funded by one Stripe subscription: the checkout
+     * activation, invoice renewals linked to its purchases, and renewals tagged
+     * with the Stripe subscription id. Never includes PayHere or bank-transfer periods.
+     *
+     * @return list<int>
+     */
+    private function periodIdsForStripeSubscription(string $stripeSubscriptionId): array
+    {
+        $purchases = BillingPaymentPurchase::query()
+            ->where('stripe_subscription_id', $stripeSubscriptionId)
+            ->where('kind', BillingPaymentKind::Subscription)
+            ->get(['id', 'billing_subscription_id']);
+
+        $activationKeys = $purchases->map(fn (BillingPaymentPurchase $p): string => 'stripe_purchase:'.$p->id)->all();
+        $linkedIds = $purchases->pluck('billing_subscription_id')->filter()->map(fn ($id): int => (int) $id)->all();
+
+        return BillingSubscription::query()
+            ->where(function ($q): void {
+                $q->where('idempotency_key', 'like', 'stripe_purchase:%')
+                    ->orWhere('idempotency_key', 'like', 'stripe_invoice:%');
+            })
+            ->where(function ($q) use ($activationKeys, $linkedIds, $stripeSubscriptionId): void {
+                $q->whereIn('idempotency_key', $activationKeys)
+                    ->orWhereIn('id', $linkedIds)
+                    ->orWhere('metadata->stripe_subscription_id', $stripeSubscriptionId);
+            })
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
     }
 
     /**
@@ -366,10 +508,7 @@ class StripeWebhookProcessor
         $subscription = $event->data->object;
         $subscriptionId = (string) ($subscription->id ?? '');
 
-        $purchase = BillingPaymentPurchase::query()
-            ->where('stripe_subscription_id', $subscriptionId)
-            ->orderByDesc('id')
-            ->first();
+        $purchase = $this->latestSubscriptionPurchase($subscriptionId);
 
         if ($purchase === null) {
             return [
@@ -380,15 +519,22 @@ class StripeWebhookProcessor
         }
 
         $business = Business::query()->find($purchase->business_id);
-        if ($business !== null) {
-            $this->subscriptions->cancelAtPeriodEnd($business);
+        if ($business === null) {
+            return [
+                'status' => 'ignored',
+                'purchase_id' => $purchase->id,
+                'message' => 'Business missing for subscription deletion.',
+            ];
         }
 
-        return [
-            'status' => 'processed',
-            'purchase_id' => $purchase->id,
-            'message' => 'Subscription cancellation recorded.',
-        ];
+        return $this->scopedStatusResult(
+            $purchase,
+            $this->subscriptions->cancelAtPeriodEndIfCurrentPeriodOwned(
+                $business,
+                $this->periodIdsForStripeSubscription($subscriptionId),
+            ),
+            'Subscription cancellation recorded.',
+        );
     }
 
     /**
