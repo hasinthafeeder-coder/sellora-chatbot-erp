@@ -33,7 +33,7 @@ Rules (.cursor/rules/bizbot.mdc)
   [x] T4 Explain how AI credits, renewals, top-up and limits work now. Then make renewal grant the plan's credits, enable limits by default, block AI after expiry, and warn the tenant when credits are low.
   ඔයා තීරණය කරන්න: renewal එකකට credits කීයද?
   Milestone 2: SaaS basics
-  [ ] T5 Add secure password reset by email: single-use expiring token, rate limited, no account enumeration.
+  [x] T5 Add secure password reset by email: single-use expiring token, rate limited, no account enumeration.
   [ ] T6 Add team invites and roles (owner, manager, agent). Enforce permissions on the server for all routes, using the route appendix in the audit.
   [ ] T7 Complete manual bank-transfer billing: payment request, super-admin approval, activation, renewal, expiry reminders, payment history, audit log.
   [ ] T7b Show messages received while the bot was paused as needs attention.

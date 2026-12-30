@@ -13,6 +13,7 @@ use App\Http\Controllers\Admin\StripeBillingHealthController;
 use App\Http\Controllers\Admin\SubscriptionBillingController as AdminSubscriptionBillingController;
 use App\Http\Controllers\Admin\SubscriptionEnquiryController as AdminSubscriptionEnquiryController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
+use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\Chat\ConversationController;
 use App\Http\Controllers\Chat\MessageController;
@@ -119,6 +120,15 @@ Route::middleware('guest')->group(function () {
     Route::post('/register', [RegisteredUserController::class, 'store'])
         ->middleware('throttle:auth')
         ->name('register.store');
+
+    Route::get('/forgot-password', [PasswordResetController::class, 'create'])->name('password.request');
+    Route::post('/forgot-password', [PasswordResetController::class, 'store'])
+        ->middleware('throttle:password-reset-link')
+        ->name('password.email');
+    Route::get('/reset-password/{token}', [PasswordResetController::class, 'edit'])->name('password.reset');
+    Route::post('/reset-password', [PasswordResetController::class, 'update'])
+        ->middleware('throttle:password-reset')
+        ->name('password.update');
 
     Route::get('/admin/sign-in', [AuthenticatedSessionController::class, 'createAdmin'])
         ->name('admin.sign-in');

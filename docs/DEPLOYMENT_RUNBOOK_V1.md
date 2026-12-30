@@ -32,6 +32,8 @@ Do **not** invent §32-blocked features during deploy. Confirm these after every
 | `SELLORA_AI_ELIGIBILITY_ENFORCEMENT` | `false` until plans assigned; then `true` | See `docs/SELLORA_SAAS_PRODUCTION_FOUNDATIONS_V1.md` |
 | `SELLORA_CREDIT_METERING_ENABLED` / `SELLORA_CREDIT_METERING_ENFORCEMENT` | unset (`true`) | Credit limits. AI is paused for every tenant until prices are loaded (§6A step 5) |
 | `SELLORA_BILLING_EMAIL_ENABLED` | `true` once mail works | Low-credit and renewal emails. When off, they are only recorded for the admin |
+| `MAIL_MAILER` + `MAIL_*` | Working SMTP | Password reset emails. The default `log` mailer sends nothing and writes reset links to the log |
+| `APP_URL` | Public HTTPS URL | Password reset links are built from it |
 | `AI_CHAT_RATE_LIMIT_PER_MINUTE` | `20` (or tighter) | `throttle:chat` |
 | `META_OAUTH_LIVE_ENABLED` | `false` until Meta app approved | Not flipped by deploy |
 | `CACHE_STORE` / `QUEUE_CONNECTION` / `SESSION_DRIVER` | `redis` | Required for AI eligibility locks under load |
@@ -453,6 +455,7 @@ Manual verification checklist after an update:
 - [ ] `php artisan queue:failed` empty or understood
 - [ ] `systemctl status sellora-queue` active (or equivalent worker)
 - [ ] Sign-in / register / one tenant dashboard page loads
+- [ ] "Forgot password?" delivers an email (needs the queue worker) and the link changes the password. Platform admins are excluded: reset them with `php artisan sellora:create-platform-admin`
 - [ ] No live Meta outbound or lifecycle notifications enabled without approval
 
 ---

@@ -67,6 +67,12 @@
                         />
                     </x-forms.form-field>
 
+                    <p class="text-right text-helper">
+                        <a href="{{ route('password.request') }}" class="font-medium text-primary-700 hover:underline">
+                            Forgot password?
+                        </a>
+                    </p>
+
                     <x-ui.button type="submit" variant="primary" class="w-full" size="lg">
                         Sign in to workspace
                     </x-ui.button>

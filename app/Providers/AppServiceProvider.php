@@ -60,6 +60,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class AppServiceProvider extends ServiceProvider
@@ -180,6 +181,26 @@ class AppServiceProvider extends ServiceProvider
         // Credential-level lockout remains in LoginRequest (email|ip key).
         RateLimiter::for('auth', function (Request $request) {
             return Limit::perMinute(10)->by('auth:'.$request->ip());
+        });
+
+        // Reset link requests: the per-email cap stops mailbox flooding from many IPs. It counts
+        // unknown emails too, so a 429 says nothing about whether an account exists.
+        RateLimiter::for('password-reset-link', function (Request $request) {
+            $email = $request->input('email');
+            $emailKey = hash('sha256', Str::lower(trim(is_string($email) ? $email : '')));
+
+            return [
+                Limit::perMinute(5)->by('password-reset-link:min:'.$request->ip()),
+                Limit::perHour(20)->by('password-reset-link:hour:'.$request->ip()),
+                Limit::perHour(5)->by('password-reset-link:email:'.$emailKey),
+            ];
+        });
+
+        RateLimiter::for('password-reset', function (Request $request) {
+            return [
+                Limit::perMinute(5)->by('password-reset:min:'.$request->ip()),
+                Limit::perHour(20)->by('password-reset:hour:'.$request->ip()),
+            ];
         });
 
         // Workspace global search: debounced typeahead, so more generous than chat.

@@ -23,6 +23,9 @@ return Application::configure(basePath: dirname(__DIR__))
             'module' => EnsureModuleEnabled::class,
         ]);
 
+        // Ends a user's other sessions once their password changes (works with any session driver).
+        $middleware->authenticateSessions();
+
         $middleware->validateCsrfTokens(except: [
             'integrations/meta/webhook',
             'integrations/commerce/shopify/*',
