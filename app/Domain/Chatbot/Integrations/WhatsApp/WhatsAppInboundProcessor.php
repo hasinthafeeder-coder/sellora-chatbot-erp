@@ -9,6 +9,7 @@ use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
 use App\Domain\Attribution\Services\ConversationAttributionService;
+use App\Domain\Chatbot\Integrations\Services\MetaWebhookAccountSplitter;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
@@ -50,14 +51,14 @@ class WhatsAppInboundProcessor
     /**
      * @param  array<string, mixed>  $payload
      */
-    public function processStatusesOnly(array $payload): void
+    public function processStatusesOnly(PlatformConnection $connection, array $payload): void
     {
         foreach ($payload['entry'] ?? [] as $entry) {
             if (! is_array($entry)) {
                 continue;
             }
             foreach ($entry['changes'] ?? [] as $change) {
-                if (! is_array($change)) {
+                if (! is_array($change) || ! $this->changeBelongsToConnection($change, $connection)) {
                     continue;
                 }
                 $statuses = data_get($change, 'value.statuses');
@@ -76,6 +77,7 @@ class WhatsAppInboundProcessor
                     }
 
                     $this->outbound->applyProviderStatus(
+                        $connection,
                         (string) $status['id'],
                         (string) $status['status'],
                         $errorMessage,
@@ -98,7 +100,7 @@ class WhatsAppInboundProcessor
             }
 
             foreach ($entry['changes'] ?? [] as $change) {
-                if (! is_array($change)) {
+                if (! is_array($change) || ! $this->changeBelongsToConnection($change, $connection)) {
                     continue;
                 }
 
@@ -138,6 +140,18 @@ class WhatsAppInboundProcessor
                         'from_present' => $from !== '',
                     ]);
 
+                    if ($providerMessageId !== null
+                        && $this->messageIdBelongsToAnotherBusiness($providerMessageId, (int) $connection->business_id)) {
+                        Log::warning('whatsapp_inbound_message_id_tenant_conflict', [
+                            'webhook_event_id' => $event->id,
+                            'business_id' => $connection->business_id,
+                            'platform_connection_id' => $connection->id,
+                            'provider_message_id' => $providerMessageId,
+                        ]);
+
+                        continue;
+                    }
+
                     $conversation = $this->conversations->findOrCreateForInbound(
                         $connection,
                         externalThreadId: $from,
@@ -158,7 +172,7 @@ class WhatsAppInboundProcessor
                     $isText = $type === 'text' && is_string($text) && trim($text) !== '';
 
                     if ($providerMessageId !== null) {
-                        $existingInbound = $this->findPersistedInbound($providerMessageId);
+                        $existingInbound = $this->findPersistedInbound($providerMessageId, (int) $connection->business_id);
 
                         if ($existingInbound !== null) {
                             Log::info('whatsapp_inbound_duplicate_provider_message', [
@@ -402,7 +416,7 @@ class WhatsAppInboundProcessor
 
             // Image-vision turns use synthetic text that contains "photo" and may name
             // catalog products — that must not be treated as a customer photo request.
-            if (! $this->shouldSkipProductImageOutboundForMediaTurn($providerMessageId, $extraInboundMeta)) {
+            if (! $this->shouldSkipProductImageOutboundForMediaTurn($providerMessageId, (int) $connection->business_id, $extraInboundMeta)) {
                 $this->productImageOutbound->maybeQueueProductImageReply(
                     $connection,
                     $conversation->fresh(),
@@ -421,6 +435,7 @@ class WhatsAppInboundProcessor
      */
     private function shouldSkipProductImageOutboundForMediaTurn(
         ?string $providerMessageId,
+        int $businessId,
         array $extraInboundMeta,
     ): bool {
         if ((bool) ($extraInboundMeta['from_image_vision'] ?? false) === true) {
@@ -431,7 +446,7 @@ class WhatsAppInboundProcessor
             return false;
         }
 
-        $inbound = $this->findPersistedInbound($providerMessageId);
+        $inbound = $this->findPersistedInbound($providerMessageId, $businessId);
 
         return $inbound !== null
             && (bool) data_get($inbound->metadata, 'from_image_vision') === true;
@@ -448,7 +463,7 @@ class WhatsAppInboundProcessor
         bool $recoveryFinalAttempt = false,
     ): void {
         if ($providerMessageId !== null) {
-            $existing = $this->findPersistedInbound($providerMessageId);
+            $existing = $this->findPersistedInbound($providerMessageId, (int) $connection->business_id);
             if ($existing !== null) {
                 if ($this->inboundAiProcessingComplete($existing)) {
                     return;
@@ -730,12 +745,46 @@ class WhatsAppInboundProcessor
             ->first();
     }
 
-    private function findPersistedInbound(string $providerMessageId): ?Message
+    private function findPersistedInbound(string $providerMessageId, int $businessId): ?Message
     {
         return Message::query()
             ->where('provider_message_id', $providerMessageId)
+            ->whereHas('conversation', fn ($query) => $query->where('business_id', $businessId))
             ->orderBy('id')
             ->first();
+    }
+
+    /**
+     * Provider message ids are unique across tenants, so an id already stored for
+     * another business cannot be saved here. Only existence is checked; the other
+     * tenant's message is never read or changed.
+     */
+    private function messageIdBelongsToAnotherBusiness(string $providerMessageId, int $businessId): bool
+    {
+        return Message::query()
+            ->where('provider_message_id', $providerMessageId)
+            ->whereHas('conversation', fn ($query) => $query->where('business_id', '!=', $businessId))
+            ->exists();
+    }
+
+    /**
+     * Last line of defence: never handle another account's change under this tenant.
+     *
+     * @param  array<string, mixed>  $change
+     */
+    private function changeBelongsToConnection(array $change, PlatformConnection $connection): bool
+    {
+        $accountId = MetaWebhookAccountSplitter::changeAccountId($change);
+        if ($accountId !== null && $accountId === (string) $connection->external_account_id) {
+            return true;
+        }
+
+        Log::warning('whatsapp_webhook_change_account_mismatch', [
+            'platform_connection_id' => $connection->id,
+            'phone_number_id' => $accountId,
+        ]);
+
+        return false;
     }
 
     /**
@@ -751,7 +800,7 @@ class WhatsAppInboundProcessor
         try {
             return DB::transaction(function () use ($conversation, $text, $providerMessageId, $webhookEventId, $extraMeta): Message {
                 if ($providerMessageId !== null) {
-                    $existing = $this->findPersistedInbound($providerMessageId);
+                    $existing = $this->findPersistedInbound($providerMessageId, (int) $conversation->business_id);
                     if ($existing !== null) {
                         if ($extraMeta !== []) {
                             $existing->metadata = array_merge($existing->metadata ?? [], $extraMeta);
@@ -776,7 +825,7 @@ class WhatsAppInboundProcessor
             });
         } catch (QueryException $e) {
             if ($providerMessageId !== null) {
-                $existing = Message::query()->where('provider_message_id', $providerMessageId)->first();
+                $existing = $this->findPersistedInbound($providerMessageId, (int) $conversation->business_id);
                 if ($existing !== null) {
                     return $existing;
                 }
@@ -792,7 +841,8 @@ class WhatsAppInboundProcessor
         ?string $providerMessageId,
         string $type,
     ): void {
-        if ($providerMessageId !== null && $this->findPersistedInbound($providerMessageId) !== null) {
+        if ($providerMessageId !== null
+            && $this->findPersistedInbound($providerMessageId, (int) $conversation->business_id) !== null) {
             return;
         }
 

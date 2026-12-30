@@ -5,6 +5,7 @@ namespace Tests\Feature\Chatbot;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
+use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Integrations\Meta\PageMessaging\MetaPageMessagingInboundProcessor;
 use App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService;
@@ -13,6 +14,7 @@ use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor;
 use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
+use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +49,7 @@ class WebhookRecoveryAndOAuthBindingTest extends TestCase
     public function test_generic_processing_failure_is_marked_failed_and_rethrown_for_queue_retry(): void
     {
         config(['meta.whatsapp.inbound_ai_job_max_tries' => 5]);
+        $this->connectStatusEventAccount();
         $event = $this->statusWebhookEvent();
         $this->failingWhatsAppProcessor();
 
@@ -66,6 +69,7 @@ class WebhookRecoveryAndOAuthBindingTest extends TestCase
     public function test_final_attempt_failure_is_terminal_without_rethrow(): void
     {
         config(['meta.whatsapp.inbound_ai_job_max_tries' => 1]);
+        $this->connectStatusEventAccount();
         $event = $this->statusWebhookEvent();
         $this->failingWhatsAppProcessor();
 
@@ -216,6 +220,21 @@ class WebhookRecoveryAndOAuthBindingTest extends TestCase
         $this->mock(WhatsAppInboundProcessor::class, function ($mock): void {
             $mock->shouldReceive('processStatusesOnly')->andThrow(new RuntimeException('database unavailable'));
         });
+    }
+
+    /**
+     * Statuses are only processed for a known account, so give 'phone-1' an owner.
+     */
+    private function connectStatusEventAccount(): void
+    {
+        [, $business] = $this->memberWithBusiness('Status Shop', 'status-shop');
+
+        app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => PlatformIdentifier::WhatsappBusiness,
+            'external_account_id' => 'phone-1',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => ['access_token' => 'token', 'phone_number_id' => 'phone-1'],
+        ]);
     }
 
     private function statusWebhookEvent(string $status = 'accepted'): PlatformWebhookEvent

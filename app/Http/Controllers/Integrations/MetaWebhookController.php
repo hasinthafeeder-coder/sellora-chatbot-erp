@@ -118,7 +118,6 @@ class MetaWebhookController extends Controller
             return response('EVENT_IGNORED', 200);
         }
 
-        $phoneNumberId = $this->extractPhoneNumberId($payload);
         $hasMessages = $this->payloadHasWhatsAppMessages($payload);
         $hasStatuses = $this->payloadHasWhatsAppStatuses($payload);
 
@@ -126,14 +125,13 @@ class MetaWebhookController extends Controller
             'correlation_id' => $correlationId,
             'platform' => $platform->value,
             'object' => (string) ($payload['object'] ?? ''),
-            'phone_number_id' => $phoneNumberId,
             'has_messages' => $hasMessages,
             'has_statuses' => $hasStatuses,
             'entry_count' => is_array($payload['entry'] ?? null) ? count($payload['entry']) : 0,
         ]);
 
         try {
-            $result = $this->ingest->accept($platform, $payload, [
+            $results = $this->ingest->accept($platform, $payload, [
                 'x-hub-signature-256' => $signature ? 'present' : 'missing',
                 'user-agent' => substr((string) $request->userAgent(), 0, 120),
                 'correlation_id' => $correlationId,
@@ -142,7 +140,6 @@ class MetaWebhookController extends Controller
             Log::warning('meta_webhook_accept_failed', [
                 'correlation_id' => $correlationId,
                 'platform' => $platform->value,
-                'phone_number_id' => $phoneNumberId,
                 'error' => mb_substr($e->getMessage(), 0, 200),
             ]);
 
@@ -150,15 +147,17 @@ class MetaWebhookController extends Controller
             return response('Accept failed', 503);
         }
 
+        // One event per receiving account; a delivery may cover several tenants.
         Log::info('meta_webhook_accepted', [
             'correlation_id' => $correlationId,
             'platform' => $platform->value,
-            'phone_number_id' => $phoneNumberId,
-            'webhook_event_id' => $result['event']->id,
-            'business_id' => $result['event']->business_id,
-            'platform_connection_id' => $result['event']->platform_connection_id,
-            'duplicate' => $result['duplicate'],
-            'dedupe_key' => $result['event']->dedupe_key,
+            'event_count' => count($results),
+            'events' => array_map(fn (array $result): array => [
+                'webhook_event_id' => $result['event']->id,
+                'business_id' => $result['event']->business_id,
+                'platform_connection_id' => $result['event']->platform_connection_id,
+                'duplicate' => $result['duplicate'],
+            ], $results),
             'has_messages' => $hasMessages,
             'has_statuses' => $hasStatuses,
         ]);
@@ -174,29 +173,6 @@ class MetaWebhookController extends Controller
         $object = $payload['object'] ?? null;
 
         return is_string($object) ? PlatformIdentifier::fromMetaWebhookObject($object) : null;
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function extractPhoneNumberId(array $payload): ?string
-    {
-        foreach ($payload['entry'] ?? [] as $entry) {
-            if (! is_array($entry)) {
-                continue;
-            }
-            foreach ($entry['changes'] ?? [] as $change) {
-                if (! is_array($change)) {
-                    continue;
-                }
-                $phoneNumberId = data_get($change, 'value.metadata.phone_number_id');
-                if (filled($phoneNumberId)) {
-                    return (string) $phoneNumberId;
-                }
-            }
-        }
-
-        return null;
     }
 
     /**

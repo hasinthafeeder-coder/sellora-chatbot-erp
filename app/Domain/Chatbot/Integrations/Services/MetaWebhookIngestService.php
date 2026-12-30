@@ -14,26 +14,86 @@ use Illuminate\Support\Str;
 /**
  * Durably accepts Meta webhook deliveries before HTTP acknowledgement.
  *
+ * One delivery can carry several accounts, so it is stored as one event per
+ * account and each event is resolved to its own tenant.
+ *
  * Never treats AI processing as part of acceptance. Tenant resolution uses
  * platform_connections only (never a business id from the payload).
  */
 class MetaWebhookIngestService
 {
+    /** Length of the provider_event_id and dedupe_key columns. */
+    private const MAX_KEY_LENGTH = 255;
+
+    public function __construct(
+        private readonly MetaWebhookAccountSplitter $splitter,
+    ) {}
+
+    /**
+     * Stores every account's part atomically, then queues one job per event.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $safeHeaders
+     * @return non-empty-list<array{event: PlatformWebhookEvent, duplicate: bool}>
+     */
+    public function accept(PlatformIdentifier $platform, array $payload, array $safeHeaders = []): array
+    {
+        $correlationId = isset($safeHeaders['correlation_id']) && is_string($safeHeaders['correlation_id'])
+            ? $safeHeaders['correlation_id']
+            : null;
+
+        $parts = $this->splitter->split($platform, $payload);
+
+        $results = DB::transaction(fn (): array => array_map(
+            fn (array $part): array => $this->store(
+                $platform,
+                $part['account_id'],
+                $part['payload'],
+                $safeHeaders,
+                $correlationId,
+            ),
+            $parts,
+        ));
+
+        foreach ($results as $result) {
+            $this->dispatchIfPending($result['event'], $result['duplicate'], $correlationId);
+        }
+
+        return $results;
+    }
+
+    public function resolveConnection(PlatformIdentifier $platform, ?string $externalAccountId): ?PlatformConnection
+    {
+        if ($externalAccountId === null) {
+            return null;
+        }
+
+        return PlatformConnection::query()
+            ->where('platform', $platform->value)
+            ->where('external_account_id', $externalAccountId)
+            ->whereNull('disconnected_at')
+            ->where('status', '!=', 'disconnected')
+            ->orderByDesc('id')
+            ->first();
+    }
+
     /**
      * @param  array<string, mixed>  $payload
      * @param  array<string, mixed>  $safeHeaders
      * @return array{event: PlatformWebhookEvent, duplicate: bool}
      */
-    public function accept(PlatformIdentifier $platform, array $payload, array $safeHeaders = []): array
-    {
-        $dedupeKey = $this->buildDedupeKey($platform, $payload);
-        $externalAccountId = $this->extractExternalAccountId($platform, $payload);
-        $connection = $this->resolveConnection($platform, $payload);
-        $correlationId = isset($safeHeaders['correlation_id']) && is_string($safeHeaders['correlation_id'])
-            ? $safeHeaders['correlation_id']
-            : null;
+    private function store(
+        PlatformIdentifier $platform,
+        ?string $externalAccountId,
+        array $payload,
+        array $safeHeaders,
+        ?string $correlationId,
+    ): array {
+        $providerEventId = $this->extractProviderEventId($payload);
+        $dedupeKey = $this->buildDedupeKey($platform, $externalAccountId, $providerEventId);
+        $connection = $this->resolveConnection($platform, $externalAccountId);
 
-        Log::info('meta_webhook_tenant_resolution', [
+        Log::log($connection === null ? 'warning' : 'info', 'meta_webhook_tenant_resolution', [
             'correlation_id' => $correlationId,
             'platform' => $platform->value,
             'external_account_id' => $externalAccountId,
@@ -43,19 +103,20 @@ class MetaWebhookIngestService
         ]);
 
         try {
-            $event = DB::transaction(function () use ($platform, $payload, $safeHeaders, $dedupeKey, $connection): PlatformWebhookEvent {
-                return PlatformWebhookEvent::query()->create([
-                    'platform' => $platform,
-                    'platform_connection_id' => $connection?->id,
-                    'business_id' => $connection?->business_id,
-                    'provider_event_id' => $this->extractProviderEventId($payload),
-                    'dedupe_key' => $dedupeKey,
-                    'status' => 'accepted',
-                    'headers' => $safeHeaders,
-                    'payload' => $payload,
-                    'received_at' => now(),
-                ]);
-            });
+            // Nested transaction: a duplicate must not abort the other accounts' inserts.
+            $event = DB::transaction(fn (): PlatformWebhookEvent => PlatformWebhookEvent::query()->create([
+                'platform' => $platform,
+                'platform_connection_id' => $connection?->id,
+                'business_id' => $connection?->business_id,
+                'provider_event_id' => $providerEventId === null
+                    ? null
+                    : $this->fitKey($providerEventId),
+                'dedupe_key' => $dedupeKey,
+                'status' => 'accepted',
+                'headers' => $safeHeaders,
+                'payload' => $payload,
+                'received_at' => now(),
+            ]));
         } catch (QueryException $e) {
             if (! $this->isUniqueViolation($e)) {
                 throw $e;
@@ -81,21 +142,8 @@ class MetaWebhookIngestService
                 'business_id' => $existing->business_id,
             ]);
 
-            // Meta redelivery after durable accept but before a worker claimed the job.
-            if ($existing->status === 'accepted' && $existing->processed_at === null) {
-                ProcessPlatformWebhookEvent::dispatch($existing->id);
-
-                Log::info('meta_webhook_duplicate_requeued', [
-                    'correlation_id' => $correlationId,
-                    'webhook_event_id' => $existing->id,
-                    'dedupe_key' => $dedupeKey,
-                ]);
-            }
-
             return ['event' => $existing, 'duplicate' => true];
         }
-
-        ProcessPlatformWebhookEvent::dispatch($event->id);
 
         Log::info('meta_webhook_persisted', [
             'correlation_id' => $correlationId,
@@ -105,44 +153,55 @@ class MetaWebhookIngestService
             'external_account_id' => $externalAccountId,
             'platform_connection_id' => $connection?->id,
             'business_id' => $connection?->business_id,
-            'job_dispatched' => true,
         ]);
 
         return ['event' => $event, 'duplicate' => false];
     }
 
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    public function resolveConnection(PlatformIdentifier $platform, array $payload): ?PlatformConnection
+    private function dispatchIfPending(PlatformWebhookEvent $event, bool $duplicate, ?string $correlationId): void
     {
-        $externalAccountId = $this->extractExternalAccountId($platform, $payload);
+        if (! $duplicate) {
+            ProcessPlatformWebhookEvent::dispatch($event->id);
 
-        if ($externalAccountId === null) {
-            return null;
+            return;
         }
 
-        return PlatformConnection::query()
-            ->where('platform', $platform->value)
-            ->where('external_account_id', $externalAccountId)
-            ->whereNull('disconnected_at')
-            ->where('status', '!=', 'disconnected')
-            ->orderByDesc('id')
-            ->first();
+        // Meta redelivery after durable accept but before a worker claimed the job.
+        if ($event->status === 'accepted' && $event->processed_at === null) {
+            ProcessPlatformWebhookEvent::dispatch($event->id);
+
+            Log::info('meta_webhook_duplicate_requeued', [
+                'correlation_id' => $correlationId,
+                'webhook_event_id' => $event->id,
+                'dedupe_key' => $event->dedupe_key,
+            ]);
+        }
+    }
+
+    private function buildDedupeKey(
+        PlatformIdentifier $platform,
+        ?string $externalAccountId,
+        ?string $providerEventId,
+    ): string {
+        if ($providerEventId === null) {
+            // No stable provider id — still durable and unique per delivery attempt.
+            return $platform->value.':delivery:'.Str::uuid()->toString();
+        }
+
+        return $this->fitKey(
+            $platform->value.':'.($externalAccountId ?? 'unknown').':'.$providerEventId,
+            $platform->value.':',
+        );
     }
 
     /**
-     * @param  array<string, mixed>  $payload
+     * Batches join many message ids, so keys that exceed the column are hashed.
      */
-    private function buildDedupeKey(PlatformIdentifier $platform, array $payload): string
+    private function fitKey(string $key, string $prefix = ''): string
     {
-        $providerEventId = $this->extractProviderEventId($payload);
-        if ($providerEventId !== null) {
-            return $platform->value.':'.$providerEventId;
-        }
-
-        // No stable provider id — still durable and unique per delivery attempt.
-        return $platform->value.':delivery:'.Str::uuid()->toString();
+        return strlen($key) <= self::MAX_KEY_LENGTH
+            ? $key
+            : $prefix.'sha256:'.hash('sha256', $key);
     }
 
     /**
@@ -211,44 +270,6 @@ class MetaWebhookIngestService
         sort($ids);
 
         return implode('|', array_values(array_unique($ids)));
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function extractExternalAccountId(PlatformIdentifier $platform, array $payload): ?string
-    {
-        $entries = $payload['entry'] ?? null;
-        if (! is_array($entries)) {
-            return null;
-        }
-
-        foreach ($entries as $entry) {
-            if (! is_array($entry)) {
-                continue;
-            }
-
-            if ($platform === PlatformIdentifier::WhatsappBusiness) {
-                $changes = $entry['changes'] ?? [];
-                if (! is_array($changes)) {
-                    continue;
-                }
-                foreach ($changes as $change) {
-                    $phoneNumberId = data_get($change, 'value.metadata.phone_number_id');
-                    if (filled($phoneNumberId)) {
-                        return (string) $phoneNumberId;
-                    }
-                }
-            }
-
-            if (in_array($platform, [PlatformIdentifier::FacebookMessenger, PlatformIdentifier::Instagram], true)) {
-                if (filled($entry['id'] ?? null)) {
-                    return (string) $entry['id'];
-                }
-            }
-        }
-
-        return null;
     }
 
     private function isUniqueViolation(QueryException $e): bool

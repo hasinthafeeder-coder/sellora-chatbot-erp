@@ -7,6 +7,7 @@ use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
+use App\Domain\Chatbot\Integrations\Services\MetaWebhookAccountSplitter;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
@@ -53,6 +54,10 @@ class MetaPageMessagingInboundProcessor
                 continue;
             }
 
+            if (! $this->entryBelongsToConnection($entry, $connection)) {
+                continue;
+            }
+
             foreach ($messaging as $item) {
                 if (! is_array($item)) {
                     continue;
@@ -79,6 +84,18 @@ class MetaPageMessagingInboundProcessor
                 $hasAttachments = isset($message['attachments']) && is_array($message['attachments']) && $message['attachments'] !== [];
                 $isText = $text !== '' && ! $hasAttachments;
 
+                if ($providerMessageId !== null
+                    && $this->messageIdBelongsToAnotherBusiness($providerMessageId, (int) $connection->business_id)) {
+                    Log::warning('meta_page_inbound_message_id_tenant_conflict', [
+                        'webhook_event_id' => $event->id,
+                        'business_id' => $connection->business_id,
+                        'platform_connection_id' => $connection->id,
+                        'provider_message_id' => $providerMessageId,
+                    ]);
+
+                    continue;
+                }
+
                 $conversation = $this->conversations->findOrCreateForInbound(
                     $connection,
                     externalThreadId: $senderId,
@@ -91,7 +108,7 @@ class MetaPageMessagingInboundProcessor
                 }
 
                 if ($providerMessageId !== null) {
-                    $existingInbound = $this->findPersistedInbound($providerMessageId);
+                    $existingInbound = $this->findPersistedInbound($providerMessageId, (int) $connection->business_id);
 
                     if ($existingInbound !== null) {
                         if (! $isText) {
@@ -285,12 +302,46 @@ class MetaPageMessagingInboundProcessor
             ->first();
     }
 
-    private function findPersistedInbound(string $providerMessageId): ?Message
+    private function findPersistedInbound(string $providerMessageId, int $businessId): ?Message
     {
         return Message::query()
             ->where('provider_message_id', $providerMessageId)
+            ->whereHas('conversation', fn ($query) => $query->where('business_id', $businessId))
             ->orderBy('id')
             ->first();
+    }
+
+    /**
+     * Provider message ids are unique across tenants, so an id already stored for
+     * another business cannot be saved here. Only existence is checked; the other
+     * tenant's message is never read or changed.
+     */
+    private function messageIdBelongsToAnotherBusiness(string $providerMessageId, int $businessId): bool
+    {
+        return Message::query()
+            ->where('provider_message_id', $providerMessageId)
+            ->whereHas('conversation', fn ($query) => $query->where('business_id', '!=', $businessId))
+            ->exists();
+    }
+
+    /**
+     * Last line of defence: never handle another account's entry under this tenant.
+     *
+     * @param  array<string, mixed>  $entry
+     */
+    private function entryBelongsToConnection(array $entry, PlatformConnection $connection): bool
+    {
+        $accountId = MetaWebhookAccountSplitter::entryAccountId($entry);
+        if ($accountId !== null && $accountId === (string) $connection->external_account_id) {
+            return true;
+        }
+
+        Log::warning('meta_page_webhook_entry_account_mismatch', [
+            'platform_connection_id' => $connection->id,
+            'external_account_id' => $accountId,
+        ]);
+
+        return false;
     }
 
     /**
@@ -316,7 +367,7 @@ class MetaPageMessagingInboundProcessor
             ]);
         } catch (QueryException $e) {
             if ($providerMessageId !== null) {
-                $existing = $this->findPersistedInbound($providerMessageId);
+                $existing = $this->findPersistedInbound($providerMessageId, (int) $conversation->business_id);
                 if ($existing !== null) {
                     return $existing;
                 }

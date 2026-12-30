@@ -344,7 +344,7 @@ class InboundMediaMessagingTest extends TestCase
         );
         app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
 
-        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus('wamid.OUT.SENT', 'sent');
+        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus($connection, 'wamid.OUT.SENT', 'sent');
 
         $assistant = Message::query()->where('role', 'assistant')->sole();
         $this->assertSame(MessageDeliveryStatus::Sent, $assistant->delivery_status);

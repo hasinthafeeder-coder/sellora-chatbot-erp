@@ -432,6 +432,7 @@ class ConversationManager
         if (is_string($providerMessageId) && $providerMessageId !== '') {
             $existing = Message::query()
                 ->where('provider_message_id', $providerMessageId)
+                ->whereHas('conversation', fn ($query) => $query->where('business_id', $conversation->business_id))
                 ->where('role', 'customer')
                 ->orderBy('id')
                 ->first();
@@ -457,6 +458,7 @@ class ConversationManager
             if (is_string($providerMessageId) && $providerMessageId !== '') {
                 $existing = Message::query()
                     ->where('provider_message_id', $providerMessageId)
+                    ->whereHas('conversation', fn ($query) => $query->where('business_id', $conversation->business_id))
                     ->where('role', 'customer')
                     ->orderBy('id')
                     ->first();

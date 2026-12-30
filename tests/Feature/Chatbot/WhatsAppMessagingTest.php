@@ -185,17 +185,17 @@ class WhatsAppMessagingTest extends TestCase
             'provider_accepted_at' => now(),
         ]);
 
-        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus('wamid.OUTSTATUS', 'sent');
+        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus($connection, 'wamid.OUTSTATUS', 'sent');
         $message->refresh();
         $this->assertSame(MessageDeliveryStatus::Sent, $message->delivery_status);
         $this->assertNull($message->delivered_at);
 
-        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus('wamid.OUTSTATUS', 'delivered');
+        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus($connection, 'wamid.OUTSTATUS', 'delivered');
         $message->refresh();
         $this->assertSame(MessageDeliveryStatus::Delivered, $message->delivery_status);
         $this->assertNotNull($message->delivered_at);
 
-        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus('wamid.OUTSTATUS', 'read');
+        app(WhatsAppOutboundDispatcher::class)->applyProviderStatus($connection, 'wamid.OUTSTATUS', 'read');
         $message->refresh();
         $this->assertSame(MessageDeliveryStatus::Read, $message->delivery_status);
     }

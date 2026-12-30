@@ -452,17 +452,25 @@ class WhatsAppOutboundDispatcher
             ]);
     }
 
-    public function applyProviderStatus(string $providerMessageId, string $providerStatus, ?string $errorMessage = null): ?Message
-    {
+    /**
+     * Applies a provider status only to a message owned by the connection's business.
+     */
+    public function applyProviderStatus(
+        PlatformConnection $connection,
+        string $providerMessageId,
+        string $providerStatus,
+        ?string $errorMessage = null,
+    ): ?Message {
         $next = MessageDeliveryStatus::fromProviderStatus($providerStatus);
         if ($next === null) {
             return null;
         }
 
-        return DB::transaction(function () use ($providerMessageId, $next, $errorMessage): ?Message {
+        return DB::transaction(function () use ($connection, $providerMessageId, $next, $errorMessage): ?Message {
             /** @var Message|null $message */
             $message = Message::query()
                 ->where('provider_message_id', $providerMessageId)
+                ->whereHas('conversation', fn ($query) => $query->where('business_id', $connection->business_id))
                 ->lockForUpdate()
                 ->first();
 

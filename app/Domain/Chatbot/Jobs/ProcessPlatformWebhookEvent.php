@@ -5,6 +5,7 @@ namespace App\Domain\Chatbot\Jobs;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
 use App\Domain\Chatbot\Integrations\Meta\PageMessaging\MetaPageMessagingInboundProcessor;
+use App\Domain\Chatbot\Integrations\Services\MetaWebhookAccountSplitter;
 use App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppInboundProcessor;
 use App\Domain\Chatbot\Models\PlatformConnection;
@@ -63,6 +64,7 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
             return;
         }
 
+        $splitter = app(MetaWebhookAccountSplitter::class);
         $finalAttempt = $this->attempts() >= $this->tries();
 
         try {
@@ -71,15 +73,11 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
                 ? $event->platform
                 : PlatformIdentifier::from((string) $event->platform);
 
-            $connection = $event->platform_connection_id
-                ? PlatformConnection::query()->whereKey($event->platform_connection_id)->first()
-                : $ingest->resolveConnection($platform, $payload);
-
             Log::info('platform_webhook_process_started', [
                 'webhook_event_id' => $this->webhookEventId,
                 'platform' => $platform->value,
-                'business_id' => $event->business_id ?? $connection?->business_id,
-                'platform_connection_id' => $connection?->id,
+                'business_id' => $event->business_id,
+                'platform_connection_id' => $event->platform_connection_id,
                 'attempt' => $this->attempts(),
                 'max_tries' => $this->tries(),
                 'final_attempt' => $finalAttempt,
@@ -100,6 +98,15 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
 
                 return;
             }
+
+            $parts = $splitter->split($platform, $payload);
+            if (count($parts) > 1) {
+                $this->splitMixedEvent($event, $ingest, $platform, $payload);
+
+                return;
+            }
+
+            $connection = $this->resolveEventConnection($event, $ingest, $platform, $parts[0]['account_id']);
 
             if ($platform === PlatformIdentifier::WhatsappBusiness) {
                 $this->processWhatsApp($event, $connection, $whatsApp, $payload, $finalAttempt);
@@ -167,6 +174,74 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
     }
 
     /**
+     * Events stored before per-account splitting can still mix several accounts.
+     * Re-ingest them as one event per account instead of processing under one tenant.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function splitMixedEvent(
+        PlatformWebhookEvent $event,
+        MetaWebhookIngestService $ingest,
+        PlatformIdentifier $platform,
+        array $payload,
+    ): void {
+        $results = $ingest->accept($platform, $payload, is_array($event->headers) ? $event->headers : []);
+        $eventIds = array_map(fn (array $result): int => (int) $result['event']->id, $results);
+
+        $event->status = 'ignored';
+        $event->error_message = 'Mixed-account delivery split into per-account events.';
+        $event->processed_at = now();
+        $event->save();
+
+        Log::info('platform_webhook_mixed_event_split', [
+            'webhook_event_id' => $event->id,
+            'platform' => $platform->value,
+            'split_webhook_event_ids' => $eventIds,
+        ]);
+    }
+
+    /**
+     * The payload's own account decides the tenant; a stored connection is only
+     * trusted when it belongs to that same account.
+     */
+    private function resolveEventConnection(
+        PlatformWebhookEvent $event,
+        MetaWebhookIngestService $ingest,
+        PlatformIdentifier $platform,
+        ?string $accountId,
+    ): ?PlatformConnection {
+        $stored = $event->platform_connection_id
+            ? PlatformConnection::query()->whereKey($event->platform_connection_id)->first()
+            : null;
+
+        if ($stored !== null
+            && $stored->platform === $platform
+            && (string) $stored->external_account_id === $accountId) {
+            return $stored;
+        }
+
+        $connection = $ingest->resolveConnection($platform, $accountId);
+
+        if ($stored !== null) {
+            Log::warning('platform_webhook_connection_mismatch', [
+                'webhook_event_id' => $event->id,
+                'platform' => $platform->value,
+                'external_account_id' => $accountId,
+                'stored_platform_connection_id' => $stored->id,
+                'resolved_platform_connection_id' => $connection?->id,
+            ]);
+        }
+
+        if ($stored !== null || $connection !== null) {
+            $event->platform_connection_id = $connection?->id;
+            $event->business_id = $connection?->business_id;
+            $event->save();
+        }
+
+        return $connection;
+    }
+
+    /**
      * @param  array<string, mixed>  $payload
      */
     private function processWhatsApp(
@@ -179,11 +254,12 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
         $hasInboundMessages = $this->payloadHasWhatsAppInboundMessages($payload);
         $hasStatuses = $this->payloadHasWhatsAppStatuses($payload);
 
-        if ($hasStatuses) {
-            $whatsApp->processStatusesOnly($payload);
+        // Statuses for an unknown account are ignored below, never applied.
+        if ($hasStatuses && $connection !== null) {
+            $whatsApp->processStatusesOnly($connection, $payload);
         }
 
-        if ($hasInboundMessages) {
+        if ($hasInboundMessages || ($hasStatuses && $connection === null)) {
             if ($connection === null || ! $connection->isSuccessfullyConnected()) {
                 $phoneNumberId = $this->extractWhatsAppPhoneNumberId($payload);
                 $event->status = 'ignored';
@@ -193,7 +269,7 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
 
                 Log::warning('platform_webhook_ignored', [
                     'webhook_event_id' => $event->id,
-                    'reason' => 'no_active_connection',
+                    'reason' => $connection === null ? 'unknown_account' : 'no_active_connection',
                     'platform' => PlatformIdentifier::WhatsappBusiness->value,
                     'phone_number_id' => $phoneNumberId,
                     'platform_connection_id' => $connection?->id,
@@ -267,6 +343,15 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
             $event->error_message = 'No active platform connection for Page Messaging webhook asset. OAuth Page binding remains required for live traffic.';
             $event->processed_at = now();
             $event->save();
+
+            Log::warning('platform_webhook_ignored', [
+                'webhook_event_id' => $event->id,
+                'reason' => $connection === null ? 'unknown_account' : 'no_active_connection',
+                'platform' => $event->platform->value,
+                'external_account_id' => data_get($payload, 'entry.0.id'),
+                'platform_connection_id' => $connection?->id,
+                'connection_status' => $connection?->status?->value,
+            ]);
 
             return;
         }

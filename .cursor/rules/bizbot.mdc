@@ -1,0 +1,12 @@
+---
+alwaysApply: true
+---
+
+- Read AUDIT_BIZBOT.md and docs/PLAN.md before working.
+- Work only on the task asked. No unrelated refactoring.
+- First show a short plan and the files to change, then wait for OK.
+- Every query and job must be scoped to the tenant. Add a test proving tenant A cannot touch tenant B.
+- Ask before any database migration. Migrations must not delete data.
+- Never print or commit secrets. Never deploy or touch the production database.
+- For Meta APIs, check the current official documentation; do not rely on memory.
+- Finish by running tests and build, and report what you could not verify.
