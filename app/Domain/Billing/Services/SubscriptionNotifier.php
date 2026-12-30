@@ -210,6 +210,29 @@ class SubscriptionNotifier
         );
     }
 
+    public function lowCredits(Business $business, BillingOwner $owner, bool $exhausted, string $available, string $cycleKey): void
+    {
+        $user = User::query()->find($owner->owner_user_id);
+
+        $this->notifications->notifyCustomer(
+            type: $exhausted ? 'ai_credits_exhausted' : 'ai_credits_low',
+            dedupeBase: 'owner:'.$owner->id.':'.$cycleKey,
+            email: $user?->email,
+            subject: $exhausted ? 'Your AI credits are used up' : 'Your AI credits are running low',
+            lines: [
+                $exhausted
+                    ? 'Automatic AI replies are paused because there are not enough AI credits left (LKR '.$available.').'
+                    : 'LKR '.$available.' of your AI credits are left. Automatic AI replies pause when they run out.',
+                'New customer messages are still saved in your inbox, so your team can answer them.',
+                'Add credits or renew your subscription to keep automatic replies on.',
+            ],
+            user: $user,
+            business: $business,
+            billingOwnerId: (int) $owner->id,
+            actionUrl: route('billing.usage'),
+        );
+    }
+
     /**
      * @param  list<string>  $lines
      */

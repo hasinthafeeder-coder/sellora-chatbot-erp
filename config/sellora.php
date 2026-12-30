@@ -346,15 +346,20 @@ return [
 
         /*
         | V1.1 credit metering (provider-cost × multiplier). Independent of hybrid
-        | successful_ai_reply unit billing. Keep disabled until rate cards + FX exist.
+        | successful_ai_reply unit billing. On by default: without a paid period and
+        | enough credits there is no AI. AI also stays paused until prices are loaded
+        | with `php artisan sellora:sync-ai-prices`.
         */
-        'credit_metering_enabled' => (bool) env('SELLORA_CREDIT_METERING_ENABLED', false),
-        'credit_metering_enforcement' => (bool) env('SELLORA_CREDIT_METERING_ENFORCEMENT', false),
+        'credit_metering_enabled' => (bool) env('SELLORA_CREDIT_METERING_ENABLED', true),
+        'credit_metering_enforcement' => (bool) env('SELLORA_CREDIT_METERING_ENFORCEMENT', true),
         'credit_conversion_multiplier' => env('SELLORA_CREDIT_CONVERSION_MULTIPLIER', '2.2'),
         'credit_conversion_version' => env('SELLORA_CREDIT_CONVERSION_VERSION', 'credit_conversion_v1'),
         'welcome_credit_amount' => env('SELLORA_WELCOME_CREDIT_AMOUNT', '2000.00'),
         'welcome_credit_expiry_months' => (int) env('SELLORA_WELCOME_CREDIT_EXPIRY_MONTHS', 3),
         'purchased_credit_expiry_months' => (int) env('SELLORA_PURCHASED_CREDIT_EXPIRY_MONTHS', 3),
+        // Granted once per verified paid renewal (never for the first period). 0 disables.
+        'renewal_credit_amount' => env('SELLORA_RENEWAL_CREDIT_AMOUNT', '1500.00'),
+        'renewal_credit_expiry_months' => (int) env('SELLORA_RENEWAL_CREDIT_EXPIRY_MONTHS', 3),
         'low_credit_threshold_percent' => (float) env('SELLORA_LOW_CREDIT_THRESHOLD_PERCENT', 90),
         /*
         | Authoritative subscription plan amount, currency and plan code. The

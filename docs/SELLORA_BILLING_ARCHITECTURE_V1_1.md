@@ -83,6 +83,8 @@ The exact provider-rate source, FX source, rounding convention, and treatment of
 23. Expired credits cannot be spent unless an authorized correction or restoration policy explicitly permits it.
 24. Credits must not be allocated solely because a payment initiation request was received; payment must first be verified.
 
+Platform admins can add purchased credits by hand after checking a payment (LKR 1 paid = 1 credit). The payment reference is required, works once across all tenants, and the action is audited.
+
 ### 3.5 Subscription lifecycle
 
 25. Cancellation preserves subscription access through the already-paid billing period.
@@ -91,7 +93,7 @@ The exact provider-rate source, FX source, rounding convention, and treatment of
 28. Following failed renewal, automated AI replies pause until payment succeeds, and conversation history is preserved.
 29. The one-time welcome-credit benefit is not repeated on subscription renewal.
 
-The commercial treatment of any additional recurring subscription-included AI allowance has not been approved. The LKR 2,000 welcome allowance must not be treated as a recurring monthly allowance.
+Approved 2026-12-30: every verified paid renewal adds **LKR 1,500 renewal AI credits** once (`SELLORA_RENEWAL_CREDIT_AMOUNT`). The first paid period adds welcome credits only. Renewal credits expire three months after allocation and are not cash revenue. The LKR 2,000 welcome allowance must not be treated as a recurring monthly allowance.
 
 ### 3.6 Centralized AI provider
 
@@ -110,7 +112,9 @@ The commercial treatment of any additional recurring subscription-included AI al
 39. Incoming messages and conversation history should be preserved where the connected channel permits, even when AI processing cannot proceed.
 40. Failed or retried requests must not result in duplicate customer credit deductions.
 
-The notification threshold and delivery mechanism must be configurable and duplicate notifications must be controlled. Exact notification channels and retry schedules remain open.
+The notification threshold and delivery mechanism must be configurable and duplicate notifications must be controlled. Exact retry schedules remain open.
+
+The owner gets one warning at 90% and one when credits are used up, per credit cycle. A renewal or top-up starts a new cycle. Warnings are always recorded and are emailed when `SELLORA_BILLING_EMAIL_ENABLED=true`. Credit limits are on by default; AI also stays paused until prices are loaded with `php artisan sellora:sync-ai-prices`.
 
 ### 3.8 Administrator cost and profitability reporting
 
@@ -184,7 +188,7 @@ The following remain unresolved and must not be invented by implementation agent
 3. Authoritative provider pricing source and exact Gemini model identifiers.
 4. FX source, refresh frequency, and exchange-rate versioning.
 5. Rounding rules for credit debits and minimum debit precision.
-6. Whether a recurring monthly AI allowance will be introduced in addition to the one-time welcome credits.
+6. (Resolved 2026-12-30, see 3.5) Recurring monthly AI allowance: LKR 1,500 per verified paid renewal.
 7. Per-business quotas and platform-wide emergency spending cap amounts.
 8. Tax, invoice, receipt, and applicable accounting requirements.
 9. Renewal retry schedule and notification delivery channels.

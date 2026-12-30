@@ -29,6 +29,10 @@
                     <dd class="font-medium">{{ $balance['welcome_remaining'] }} LKR</dd>
                 </div>
                 <div>
+                    <dt class="text-helper">Renewal remaining</dt>
+                    <dd class="font-medium">{{ $balance['renewal_remaining'] }} LKR</dd>
+                </div>
+                <div>
                     <dt class="text-helper">Purchased remaining</dt>
                     <dd class="font-medium">{{ $balance['purchased_remaining'] }} LKR</dd>
                 </div>
@@ -41,6 +45,7 @@
                     <dd class="font-medium text-helper">{{ $row['net_profit_status'] }} — unavailable expense categories excluded</dd>
                 </div>
             </dl>
+            <x-ui.button class="mt-4" size="sm" variant="secondary" href="{{ route('admin.businesses.credits.create', $business) }}">Add credits</x-ui.button>
         </x-ui.card>
 
         <x-ui.card>

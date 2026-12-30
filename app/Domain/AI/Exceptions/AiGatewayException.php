@@ -25,6 +25,8 @@ class AiGatewayException extends RuntimeException
         ?Throwable $previous = null,
         // Tokens the provider reported for the failed call; they are still charged to us.
         public readonly ?AiTokenUsage $usage = null,
+        // Set when billing stopped the call (expired, no credits, no prices): not a provider fault.
+        public readonly ?string $billingBlockCode = null,
     ) {
         parent::__construct($message, 0, $previous);
     }

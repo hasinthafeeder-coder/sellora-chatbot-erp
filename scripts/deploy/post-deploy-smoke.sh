@@ -142,6 +142,17 @@ case "${ai_enforce:-false}" in
     ;;
 esac
 
+# Credit limits are on by default; without prices AI is paused for every tenant.
+credit_metering="$(sellora_env_get SELLORA_CREDIT_METERING_ENABLED)"
+credit_enforce="$(sellora_env_get SELLORA_CREDIT_METERING_ENFORCEMENT)"
+sellora_log "INFO SELLORA_CREDIT_METERING_ENABLED=${credit_metering:-'(unset/default true)'}"
+sellora_log "INFO SELLORA_CREDIT_METERING_ENFORCEMENT=${credit_enforce:-'(unset/default true)'}"
+if php artisan sellora:sync-ai-prices --check --no-interaction; then
+  pass "AI price check"
+else
+  fail "AI prices missing — run: php artisan sellora:sync-ai-prices --usd-lkr=<rate>"
+fi
+
 if [[ -n "${chat_limit}" && ! "${chat_limit}" =~ ^[1-9][0-9]*$ ]]; then
   warn "AI_CHAT_RATE_LIMIT_PER_MINUTE='${chat_limit}' looks invalid (expected positive integer)"
 else

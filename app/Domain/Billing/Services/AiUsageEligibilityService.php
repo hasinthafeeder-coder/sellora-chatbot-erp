@@ -11,6 +11,7 @@ use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -35,6 +36,8 @@ class AiUsageEligibilityService
         private readonly SubscriptionBillingService $subscriptions,
         private readonly CreditAccountService $credits,
         private readonly AiCreditMeteringService $creditMetering,
+        private readonly BillingOwnerService $billingOwners,
+        private readonly LowCreditNotificationService $lowCreditNotifications,
     ) {}
 
     public function enforcementEnabled(): bool
@@ -72,42 +75,36 @@ class AiUsageEligibilityService
 
         // V1.1 subscription + credit gates (when credit metering enforcement is on).
         if ($creditEnforcement) {
+            try {
+                $this->billingOwners->resolveForBusiness($business);
+            } catch (InvalidArgumentException) {
+                return $this->creditBlock(
+                    'no_billing_owner',
+                    'This business has no billing owner, so AI usage cannot be charged.',
+                    'Automated AI replies are paused because this business is not currently eligible for AI processing.',
+                );
+            }
+
             $subscription = $this->subscriptions->evaluateEligibility($business, $moment);
             if (! $subscription['eligible']) {
-                return [
-                    'eligible' => false,
-                    'enforcement_enabled' => true,
-                    'would_block' => true,
-                    'code' => $subscription['code'],
-                    'reason' => $subscription['reason'],
-                    'plan_configured' => true,
-                    'remaining_allowance' => null,
-                    'included_allowance' => null,
-                    'extra_unit_rate' => null,
-                    'allows_extra_usage' => false,
-                    'hard_capped' => false,
-                    'customer_message' => 'Automated AI replies are paused because this business is not currently eligible for AI processing.',
-                    'credit_balance' => $this->credits->balance($business, false, $moment),
-                ];
+                return $this->creditBlock(
+                    $subscription['code'],
+                    $subscription['reason'],
+                    'Automated AI replies are paused because this business is not currently eligible for AI processing.',
+                    $this->credits->balance($business, false, $moment),
+                );
             }
 
             $balance = $this->credits->balance($business, true, $moment);
-            if (Money::compare($balance['spendable'], Money::zero()) <= 0) {
-                return [
-                    'eligible' => false,
-                    'enforcement_enabled' => true,
-                    'would_block' => true,
-                    'code' => 'insufficient_credits',
-                    'reason' => 'Spendable AI credits are exhausted.',
-                    'plan_configured' => true,
-                    'remaining_allowance' => null,
-                    'included_allowance' => null,
-                    'extra_unit_rate' => null,
-                    'allows_extra_usage' => false,
-                    'hard_capped' => true,
-                    'customer_message' => 'Automated AI replies are paused due to insufficient AI credits. Conversation history is preserved.',
-                    'credit_balance' => $balance,
-                ];
+            $nextCall = $this->creditMetering->checkNextCall($balance, $moment);
+            if (! $nextCall['allowed']) {
+                return $this->creditBlock(
+                    $nextCall['code'],
+                    $nextCall['reason'],
+                    $nextCall['customer_message'],
+                    $balance,
+                    hardCapped: $nextCall['code'] === 'insufficient_credits',
+                );
             }
         }
 
@@ -197,6 +194,45 @@ class AiUsageEligibilityService
             'allows_extra_usage' => $allowsExtra,
             'hard_capped' => false,
             'customer_message' => null,
+        ];
+    }
+
+    /**
+     * Call when a customer message got no AI because of billing. Tells the owner when the
+     * credits are the reason; this also covers credits that ran out by expiring.
+     */
+    public function reportBlocked(Business $business, string $code): void
+    {
+        if ($code === 'insufficient_credits') {
+            $this->lowCreditNotifications->notifyQuietly($business);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $balance
+     * @return array<string, mixed>
+     */
+    private function creditBlock(
+        string $code,
+        ?string $reason,
+        ?string $customerMessage,
+        ?array $balance = null,
+        bool $hardCapped = false,
+    ): array {
+        return [
+            'eligible' => false,
+            'enforcement_enabled' => true,
+            'would_block' => true,
+            'code' => $code,
+            'reason' => $reason,
+            'plan_configured' => true,
+            'remaining_allowance' => null,
+            'included_allowance' => null,
+            'extra_unit_rate' => null,
+            'allows_extra_usage' => false,
+            'hard_capped' => $hardCapped,
+            'customer_message' => $customerMessage,
+            'credit_balance' => $balance,
         ];
     }
 

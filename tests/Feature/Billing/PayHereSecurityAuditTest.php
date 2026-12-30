@@ -87,7 +87,7 @@ class PayHereSecurityAuditTest extends TestCase
 
         $this->assertSame(2, BillingSubscription::query()->count());
         $this->assertSame(1, BillingSubscription::query()->where('idempotency_key', 'payhere_payment:R2')->count());
-        $this->assertSame(1, BillingCreditAllocation::query()->count());
+        $this->assertSame(['welcome', 'renewal'], BillingCreditAllocation::query()->orderBy('id')->get()->map(fn ($row) => $row->source->value)->all());
     }
 
     /**

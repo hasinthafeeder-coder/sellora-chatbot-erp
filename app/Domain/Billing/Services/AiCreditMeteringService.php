@@ -16,6 +16,7 @@ use App\Domain\Billing\Models\BillingReportingDailySummary;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Orders\Support\Money;
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -46,6 +47,37 @@ class AiCreditMeteringService
     public function enforcementEnabled(): bool
     {
         return (bool) config('sellora.billing.credit_metering_enforcement', false);
+    }
+
+    /**
+     * Whether the credit pool can pay for one more AI call right now. Reserves nothing.
+     *
+     * @param  array<string, mixed>  $balance  from CreditAccountService::balance()
+     * @return array{allowed: bool, code: string, reason: string|null, customer_message: string|null}
+     */
+    public function checkNextCall(array $balance, ?DateTimeInterface $at = null): array
+    {
+        $estimate = $this->costs->estimateDefaultCall($at);
+
+        if (! $estimate['ok'] || $estimate['amount_lkr'] === null) {
+            return [
+                'allowed' => false,
+                'code' => 'unsafe_reservation_estimate',
+                'reason' => 'AI prices are not configured ('.($estimate['reason'] ?? 'unknown').').',
+                'customer_message' => 'Automated AI replies are paused until AI pricing configuration is complete.',
+            ];
+        }
+
+        if (Money::compare($balance['spendable'], $estimate['amount_lkr']) < 0) {
+            return [
+                'allowed' => false,
+                'code' => 'insufficient_credits',
+                'reason' => 'Not enough spendable AI credits for another reply.',
+                'customer_message' => 'Automated AI replies are paused due to insufficient AI credits. Conversation history is preserved.',
+            ];
+        }
+
+        return ['allowed' => true, 'code' => 'ok', 'reason' => null, 'customer_message' => null];
     }
 
     /**
@@ -238,13 +270,18 @@ class AiCreditMeteringService
         $usagePayload = [
             'input_tokens' => $usage->inputTokens,
             'output_tokens' => $usage->outputTokens,
-            'thinking_tokens' => $context['thinking_tokens'] ?? null,
+            'thinking_tokens' => $context['thinking_tokens'] ?? $usage->thinkingTokens,
+            'audio_input_tokens' => $usage->audioInputTokens,
             'image_units' => $context['image_units'] ?? null,
             'audio_units' => $context['audio_units'] ?? null,
             'token_usage_source' => $usage->source->value,
         ];
 
         $calc = $this->costs->calculate($provider, $model, $usagePayload);
+        if ($calc['incomplete_reason'] === 'missing_rate_card' && $reservation?->model !== null && $reservation->model !== $model) {
+            // The provider may answer with a dated alias of the model we requested and priced.
+            $calc = $this->costs->calculate($provider, $reservation->model, $usagePayload);
+        }
         $owner = $this->billingOwners->resolveForBusiness($business);
         $platformConnectionId = isset($context['platform_connection_id'])
             ? (int) $context['platform_connection_id']
@@ -254,7 +291,7 @@ class AiCreditMeteringService
         }
 
         try {
-            return DB::transaction(function () use (
+            $attempt = DB::transaction(function () use (
                 $business,
                 $idempotencyKey,
                 $provider,
@@ -282,6 +319,7 @@ class AiCreditMeteringService
                 }
 
                 $customerDebit = null;
+                $creditShortfall = null;
                 $reservationId = $reservation?->id;
 
                 if ($reservation !== null) {
@@ -291,32 +329,31 @@ class AiCreditMeteringService
                         && $calc['customer_credit_debit_lkr'] !== null
                     ) {
                         $debit = $calc['customer_credit_debit_lkr'];
-                        if (Money::compare($debit, (string) $reservation->reserved_amount) > 0) {
-                            // Never settle above reservation; release and record incomplete under-reservation.
-                            $this->credits->releaseAll(
-                                $business,
-                                $reservation,
-                                'release-underreserve:'.$idempotencyKey,
-                                'Measured debit exceeded reservation; released without customer debit',
+                        $held = Money::of($reservation->reserved_amount, 'Reserved credits');
+                        if (Money::compare($debit, $held) > 0) {
+                            // Charge the real cost, but never more than the pool still has.
+                            $held = Money::of(
+                                $this->credits->extendReservation($business, $reservation, Money::subtract($debit, $held))->reserved_amount,
+                                'Reserved credits',
                             );
-                            $customerDebit = null;
-                            $calc['provider_cost_status'] = ProviderCostStatus::Incomplete;
-                            $calc['incomplete_reason'] = 'debit_exceeded_reservation';
-                        } else {
-                            $settled = $this->credits->settle(
-                                $business,
-                                $reservation,
-                                $debit,
-                                'settle:'.$idempotencyKey,
-                            );
-                            if ($settled->status === CreditReservationStatus::Settled) {
-                                $customerDebit = $debit;
-                            } else {
-                                // Reservation was expired by stale cleanup before settlement; no debit was posted.
-                                $customerDebit = null;
-                                $calc['provider_cost_status'] = ProviderCostStatus::Incomplete;
-                                $calc['incomplete_reason'] = 'reservation_not_open_at_settlement';
+                            if (Money::compare($debit, $held) > 0) {
+                                $creditShortfall = Money::subtract($debit, $held);
+                                $debit = $held;
                             }
+                        }
+
+                        $settled = $this->credits->settle(
+                            $business,
+                            $reservation,
+                            $debit,
+                            'settle:'.$idempotencyKey,
+                        );
+                        if ($settled->status === CreditReservationStatus::Settled) {
+                            $customerDebit = $debit;
+                        } else {
+                            // Reservation was expired by stale cleanup before settlement; no debit was posted.
+                            $calc['provider_cost_status'] = ProviderCostStatus::Incomplete;
+                            $calc['incomplete_reason'] = 'reservation_not_open_at_settlement';
                         }
                     } else {
                         $this->credits->releaseAll(
@@ -364,16 +401,21 @@ class AiCreditMeteringService
                     'provider_request_id' => $providerRequestId,
                     'diagnostic_metadata' => $this->sanitize([
                         'incomplete_reason' => $calc['incomplete_reason'],
+                        'credit_shortfall_lkr' => $creditShortfall,
                         'gateway_request_id' => $context['gateway_request_id'] ?? null,
                     ]),
                     'occurred_at' => now()->utc(),
                 ]);
 
                 $this->bumpDailySummary($business, $owner, $attempt);
-                $this->lowCreditNotifications->maybeNotify($business);
 
                 return $attempt;
             });
+
+            // After the charge is saved, so a failed warning cannot undo it.
+            $this->lowCreditNotifications->notifyQuietly($business);
+
+            return $attempt;
         } catch (UniqueConstraintViolationException) {
             $replay = AiProviderUsageAttempt::query()
                 ->where('business_id', $business->id)

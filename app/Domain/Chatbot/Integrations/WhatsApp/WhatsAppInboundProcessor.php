@@ -4,6 +4,7 @@ namespace App\Domain\Chatbot\Integrations\WhatsApp;
 
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\Billing\Services\AiUsageEligibilityService;
 use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\ModuleEntitlementService;
@@ -48,6 +49,7 @@ class WhatsAppInboundProcessor
         private readonly ConversationAttributionService $attributions,
         private readonly ModuleEntitlementService $entitlements,
         private readonly ChatbotAutomationGate $automationGate,
+        private readonly AiUsageEligibilityService $aiUsageEligibility,
     ) {}
 
     /**
@@ -504,12 +506,21 @@ class WhatsAppInboundProcessor
             'last_message_at' => now(),
         ])->save();
 
-        // Chatbot module off, paused or never activated: keep the inbound record (and
+        // Chatbot off or paused, subscription expired or credits used up: keep the inbound record (and
         // provider media id for staff follow-up) but skip download, vision/transcription
         // and any reply.
         $chatbotModuleEnabled = $this->entitlements->isEnabled($business, BusinessModule::Chatbot);
         $chatbotActive = $this->automationGate->allowsAutomaticMessages((int) $business->id);
-        if (! $chatbotModuleEnabled || ! $chatbotActive) {
+        $eligibility = $chatbotModuleEnabled && $chatbotActive
+            ? $this->aiUsageEligibility->evaluate($business)
+            : null;
+        $billingBlockCode = $eligibility !== null && ! $eligibility['eligible'] ? $eligibility['code'] : null;
+
+        if (! $chatbotModuleEnabled || ! $chatbotActive || $billingBlockCode !== null) {
+            if ($billingBlockCode !== null) {
+                $this->aiUsageEligibility->reportBlocked($business, $billingBlockCode);
+            }
+
             $this->persistCustomerMessage(
                 $conversation,
                 $kind === 'image'
@@ -523,6 +534,8 @@ class WhatsAppInboundProcessor
                     'ai_suppressed' => true,
                     'chatbot_module_disabled' => ! $chatbotModuleEnabled,
                     'chatbot_not_active' => ! $chatbotActive,
+                    'ai_eligibility_blocked' => $billingBlockCode !== null,
+                    'ai_eligibility_code' => $billingBlockCode,
                     'ai_processing_complete' => true,
                 ],
             );

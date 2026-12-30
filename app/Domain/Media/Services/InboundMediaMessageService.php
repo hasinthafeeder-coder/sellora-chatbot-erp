@@ -132,6 +132,10 @@ class InboundMediaMessageService
                 'handover' => false,
             ];
         } catch (MediaException|AiGatewayException $e) {
+            if ($this->billingBlockCode($e) !== null) {
+                return $this->billingBlocked($asset, $meta, $this->billingBlockCode($e));
+            }
+
             Log::warning('inbound_image_analysis_failed', [
                 'business_id' => $business->id,
                 'conversation_id' => $conversation->id,
@@ -232,6 +236,10 @@ class InboundMediaMessageService
                 'handover' => false,
             ];
         } catch (MediaException $e) {
+            if ($this->billingBlockCode($e) !== null) {
+                return $this->billingBlocked($asset, $meta, $this->billingBlockCode($e));
+            }
+
             $this->safeHandover(
                 $conversation,
                 HandoverReason::ProviderFailure,
@@ -248,6 +256,33 @@ class InboundMediaMessageService
                 'handover' => true,
             ];
         }
+    }
+
+    private function billingBlockCode(Throwable $e): ?string
+    {
+        $cause = $e instanceof AiGatewayException ? $e : $e->getPrevious();
+
+        return $cause instanceof AiGatewayException ? $cause->billingBlockCode : null;
+    }
+
+    /**
+     * Billing stopped the AI call: save the message quietly, with no reply and no handover.
+     *
+     * @param  array<string, mixed>  $meta
+     * @return array{text: string, media: StoredMediaAsset, meta: array<string, mixed>, handover: bool}
+     */
+    private function billingBlocked(StoredMediaAsset $asset, array $meta, string $code): array
+    {
+        return [
+            'text' => '',
+            'media' => $asset,
+            'meta' => array_merge($meta, [
+                'ai_suppressed' => true,
+                'ai_eligibility_blocked' => true,
+                'ai_eligibility_code' => $code,
+            ]),
+            'handover' => false,
+        ];
     }
 
     private function safeHandover(Conversation $conversation, HandoverReason $reason, string $note): void

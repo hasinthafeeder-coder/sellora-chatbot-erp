@@ -85,6 +85,7 @@ class SalesAssistantService
                     'model' => $e->model ?? $model,
                     'http_status' => $e->httpStatus,
                     'retryable' => $e->isRetryable(),
+                    'billing_block_code' => $e->billingBlockCode,
                     // Categorical only — detailed (already-redacted) text lives in ai.gateway.request.
                     'error_code' => $this->categoricalErrorCode($e->outcome, $e->httpStatus),
                     'duration_ms' => null,

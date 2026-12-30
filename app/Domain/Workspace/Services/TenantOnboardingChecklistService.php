@@ -53,6 +53,9 @@ class TenantOnboardingChecklistService
 
         $plan = $this->plans->currentActivePlan($business);
         $eligibility = $this->eligibility->evaluate($business);
+        // With credit limits on, AI depends on the subscription and credits, not on a unit plan.
+        $usesCredits = $this->eligibility->creditMeteringEnforcementEnabled();
+        $aiReady = $usesCredits ? $eligibility['eligible'] : $plan !== null;
 
         $setting = ChatbotSetting::query()
             ->where('business_id', $business->id)
@@ -78,11 +81,13 @@ class TenantOnboardingChecklistService
             ],
             [
                 'id' => 'billing_plan',
-                'title' => 'Confirm an AI usage plan is assigned',
-                'description' => $plan !== null
+                'title' => $usesCredits ? 'Have an active subscription with AI credits' : 'Confirm an AI usage plan is assigned',
+                'description' => $usesCredits
+                    ? ($aiReady ? 'Your subscription is active and has AI credits.' : ($eligibility['reason'] ?? 'AI replies need an active subscription and credits.'))
+                    : ($plan !== null
                     ? 'Plan “'.$plan->name.'” is active for this business.'
-                    : 'Ask a platform admin to assign a billing plan before enabling AI eligibility enforcement in production.',
-                'done' => $plan !== null,
+                    : 'Ask a platform admin to assign a billing plan before enabling AI eligibility enforcement in production.'),
+                'done' => $aiReady,
                 'href' => route('billing.usage'),
                 'label' => 'View usage',
             ],

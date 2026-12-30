@@ -2,14 +2,15 @@
 
 /*
 |--------------------------------------------------------------------------
-| AI model prices (internal cost tracking only)
+| AI model prices
 |--------------------------------------------------------------------------
 |
 | USD per 1,000,000 tokens, paid tier, standard processing.
 | Source: https://ai.google.dev/gemini-api/docs/pricing (checked 2026-12-30).
 |
 | Used for ai_request_events.cost_usd and sellora:ai-benchmark. Tenant credit
-| billing does NOT read this file; it uses ai_model_rate_cards.
+| billing charges from ai_model_rate_cards, which `sellora:sync-ai-prices` fills
+| from this file. Run that command after every change here.
 |
 | Prices are strings so they are never handled as floats. `output` also covers
 | thinking tokens. When a price changes, bump `version` and either edit the row
@@ -21,6 +22,13 @@
 return [
 
     'version' => env('AI_PRICING_VERSION', '2026-12-30'),
+
+    // Credits held before each AI call are based on these token counts. The real usage
+    // is charged afterwards, also when it is higher.
+    'reservation' => [
+        'input_tokens' => 12000,
+        'output_tokens' => 2048,
+    ],
 
     'models' => [
         'gemini-2.5-flash-lite' => [

@@ -41,6 +41,7 @@ class CreditAccountService
      *     reserved: string,
      *     expired: string,
      *     welcome_remaining: string,
+     *     renewal_remaining: string,
      *     purchased_remaining: string,
      *     expiring: list<array{allocation_id: int, source: string, remaining: string, expires_at: string}>,
      *     eligibility_blocks_spend: bool
@@ -65,6 +66,7 @@ class CreditAccountService
         $drawnDown = Money::zero(); // original − remaining (includes open reservation holds)
         $spendableRemaining = Money::zero();
         $welcome = Money::zero();
+        $renewal = Money::zero();
         $purchased = Money::zero();
         $expired = Money::zero();
         $expiring = [];
@@ -89,6 +91,8 @@ class CreditAccountService
 
             if ($allocation->source === CreditAllocationSource::Welcome) {
                 $welcome = Money::add($welcome, $remaining);
+            } elseif ($allocation->source === CreditAllocationSource::Renewal) {
+                $renewal = Money::add($renewal, $remaining);
             } elseif ($allocation->source === CreditAllocationSource::Purchased) {
                 $purchased = Money::add($purchased, $remaining);
             }
@@ -126,6 +130,7 @@ class CreditAccountService
             'reserved' => $reserved,
             'expired' => $expired,
             'welcome_remaining' => $welcome,
+            'renewal_remaining' => $renewal,
             'purchased_remaining' => $purchased,
             'expiring' => $expiring,
             'eligibility_blocks_spend' => ! $subscriptionEligible,
@@ -266,6 +271,78 @@ class CreditAccountService
     }
 
     /**
+     * Hold more credits for a call that cost more than its reservation. Takes at most what
+     * the pool still has, so the balance never goes negative; may therefore add less than asked.
+     */
+    public function extendReservation(
+        Business $business,
+        BillingCreditReservation $reservation,
+        string $additionalAmount,
+    ): BillingCreditReservation {
+        if ((int) $reservation->business_id !== (int) $business->id) {
+            throw new BillingException('Reservation does not belong to this business.');
+        }
+
+        $additionalAmount = Money::of($additionalAmount, 'Additional reservation amount');
+
+        return DB::transaction(function () use ($business, $reservation, $additionalAmount): BillingCreditReservation {
+            $owner = $this->billingOwners->resolveForBusiness($business);
+            $this->billingOwners->lockForUpdate($owner);
+
+            $locked = BillingCreditReservation::query()
+                ->whereKey($reservation->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->status !== CreditReservationStatus::Reserved) {
+                return $locked;
+            }
+
+            $at = CarbonImmutable::now()->utc();
+            $allocations = $this->eligibleAllocationsQuery($business, $owner, $at)->lockForUpdate()->get();
+            $available = $allocations->reduce(
+                fn (string $sum, BillingCreditAllocation $row): string => Money::add($sum, (string) $row->remaining_amount),
+                Money::zero(),
+            );
+            $take = Money::compare($available, $additionalAmount) < 0 ? $available : $additionalAmount;
+            if (Money::compare($take, Money::zero()) <= 0) {
+                return $locked;
+            }
+
+            // One hold per allocation: settlement ledger keys are unique per allocation.
+            $holds = collect($locked->allocation_holds ?? [])->keyBy('allocation_id')->all();
+            foreach ($this->takeFromAllocations($allocations, $take) ?? [] as $hold) {
+                $id = $hold['allocation_id'];
+                $holds[$id] = [
+                    'allocation_id' => $id,
+                    'amount' => Money::add((string) ($holds[$id]['amount'] ?? Money::zero()), $hold['amount']),
+                ];
+
+                BillingCreditLedgerEntry::query()->create([
+                    'business_id' => $business->id,
+                    'billing_owner_id' => $owner->id,
+                    'entry_type' => CreditLedgerEntryType::Reservation,
+                    'amount' => $hold['amount'],
+                    'currency' => 'LKR',
+                    'allocation_id' => $id,
+                    'reservation_id' => $locked->id,
+                    'idempotency_key' => 'extend:'.$locked->id.':'.$locked->reserved_amount.':'.$id,
+                    'reason' => 'Credit reservation extended to measured cost',
+                    'actor_user_id' => null,
+                    'metadata' => ['hold' => true],
+                    'occurred_at' => $at,
+                ]);
+            }
+
+            $locked->allocation_holds = array_values($holds);
+            $locked->reserved_amount = Money::add((string) $locked->reserved_amount, $take);
+            $locked->save();
+
+            return $locked;
+        });
+    }
+
+    /**
      * Settle a reservation for the final customer debit; release unused remainder.
      * Debits never exceed reserved amount and never create a negative balance.
      */
@@ -291,6 +368,10 @@ class CreditAccountService
             $finalDebitAmount,
             $settlementIdempotencyKey,
         ): BillingCreditReservation {
+            // Owner first, like reserve(): one lock order prevents deadlocks between chats.
+            $owner = $this->billingOwners->resolveForBusiness($business);
+            $this->billingOwners->lockForUpdate($owner);
+
             $locked = BillingCreditReservation::query()
                 ->whereKey($reservation->id)
                 ->lockForUpdate()
@@ -304,7 +385,6 @@ class CreditAccountService
                 throw new BillingException('Settlement debit cannot exceed reserved amount.');
             }
 
-            $owner = $this->billingOwners->resolveForBusiness($business);
             $at = CarbonImmutable::now()->utc();
             $holds = collect($locked->allocation_holds ?? []);
             $remainingToDebit = BigDecimal::of($finalDebitAmount);
@@ -423,6 +503,10 @@ class CreditAccountService
             $releaseIdempotencyKey,
             $reason,
         ): BillingCreditReservation {
+            // Owner first, like reserve(): one lock order prevents deadlocks between chats.
+            $owner = $this->billingOwners->resolveForBusiness($business);
+            $this->billingOwners->lockForUpdate($owner);
+
             $locked = BillingCreditReservation::query()
                 ->whereKey($reservation->id)
                 ->lockForUpdate()
@@ -432,7 +516,6 @@ class CreditAccountService
                 return $locked;
             }
 
-            $owner = $this->billingOwners->resolveForBusiness($business);
             $at = CarbonImmutable::now()->utc();
             foreach ($locked->allocation_holds ?? [] as $hold) {
                 $this->releaseHoldAmount(
@@ -508,7 +591,17 @@ class CreditAccountService
 
     private function expireReservation(int $reservationId, CarbonImmutable $cutoff, CarbonImmutable $now): bool
     {
-        return DB::transaction(function () use ($reservationId, $cutoff, $now): bool {
+        $business = Business::query()->find(
+            BillingCreditReservation::query()->whereKey($reservationId)->value('business_id')
+        );
+        if ($business === null) {
+            return false;
+        }
+
+        return DB::transaction(function () use ($reservationId, $cutoff, $now, $business): bool {
+            $owner = $this->billingOwners->resolveForBusiness($business);
+            $this->billingOwners->lockForUpdate($owner);
+
             $locked = BillingCreditReservation::query()
                 ->whereKey($reservationId)
                 ->lockForUpdate()
@@ -522,12 +615,6 @@ class CreditAccountService
                 return false;
             }
 
-            $business = Business::query()->find($locked->business_id);
-            if ($business === null) {
-                return false;
-            }
-
-            $owner = $this->billingOwners->resolveForBusiness($business);
             foreach ($locked->allocation_holds ?? [] as $hold) {
                 $this->releaseHoldAmount(
                     business: $business,

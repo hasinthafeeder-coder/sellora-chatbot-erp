@@ -163,6 +163,21 @@ if [[ -f "${SELLORA_APP_PATH}/.env" ]]; then
       ;;
   esac
 
+  # Credit limits (on by default). The running release may be older than the price command.
+  credit_metering="$(sellora_env_get SELLORA_CREDIT_METERING_ENABLED)"
+  credit_enforce="$(sellora_env_get SELLORA_CREDIT_METERING_ENFORCEMENT)"
+  sellora_log "INFO SELLORA_CREDIT_METERING_ENABLED=${credit_metering:-'(unset/default true)'}"
+  sellora_log "INFO SELLORA_CREDIT_METERING_ENFORCEMENT=${credit_enforce:-'(unset/default true)'}"
+  if [[ -f "${SELLORA_APP_PATH}/app/Console/Commands/SyncAiPricesCommand.php" ]]; then
+    if (cd "${SELLORA_APP_PATH}" && php artisan sellora:sync-ai-prices --check --no-interaction >/dev/null 2>&1); then
+      sellora_log "OK  AI prices loaded (or credit limits off)"
+    else
+      sellora_warn "AI prices are missing — AI is paused for every tenant until: php artisan sellora:sync-ai-prices --usd-lkr=<rate>"
+    fi
+  else
+    sellora_log "INFO After this deploy run: php artisan sellora:sync-ai-prices --usd-lkr=<rate> (AI stays paused until then)"
+  fi
+
   if [[ "${queue_conn}" != "redis" ]]; then
     sellora_warn "QUEUE_CONNECTION is '${queue_conn}' (production expects redis + supervised worker)"
   fi

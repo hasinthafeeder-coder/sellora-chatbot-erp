@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\BillingProfitabilityController;
 use App\Http\Controllers\Admin\BillingUsageController as AdminBillingUsageController;
 use App\Http\Controllers\Admin\BusinessDirectoryController;
 use App\Http\Controllers\Admin\BusinessModuleAccessController;
+use App\Http\Controllers\Admin\CreditTopUpController;
 use App\Http\Controllers\Admin\PlatformAnalyticsController;
 use App\Http\Controllers\Admin\StripeBillingHealthController;
 use App\Http\Controllers\Admin\SubscriptionBillingController as AdminSubscriptionBillingController;
@@ -209,6 +210,10 @@ Route::middleware(['auth', 'platform.admin'])
             ->name('businesses.show');
         Route::put('/businesses/{business}/modules', [BusinessModuleAccessController::class, 'update'])
             ->name('businesses.modules.update');
+        Route::get('/businesses/{business}/credits', [CreditTopUpController::class, 'create'])
+            ->name('businesses.credits.create');
+        Route::post('/businesses/{business}/credits', [CreditTopUpController::class, 'store'])
+            ->name('businesses.credits.store');
         Route::post('/businesses/{business}/activate', [BusinessDirectoryController::class, 'activate'])
             ->name('businesses.activate');
         Route::post('/businesses/{business}/deactivate', [BusinessDirectoryController::class, 'deactivate'])

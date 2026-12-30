@@ -7,6 +7,7 @@ use App\Domain\Billing\Enums\CreditLedgerEntryType;
 use App\Domain\Billing\Exceptions\BillingException;
 use App\Domain\Billing\Models\BillingCreditAllocation;
 use App\Domain\Billing\Models\BillingCreditLedgerEntry;
+use App\Domain\Billing\Models\BillingSubscription;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Orders\Support\Money;
 use App\Models\User;
@@ -35,6 +36,34 @@ class CreditAllocationService
             idempotencyKey: 'welcome:'.$business->id,
             actor: $actor,
             reason: 'One-time promotional welcome AI credits',
+            purchaseReference: null,
+        );
+    }
+
+    /**
+     * Credits included with one paid renewal period. Repeated calls for the same period
+     * return the first grant. Null when renewal credits are configured as zero.
+     */
+    public function allocateRenewalCreditsOnce(
+        Business $business,
+        BillingSubscription $renewal,
+        ?User $actor = null,
+    ): ?BillingCreditAllocation {
+        $amount = Money::of(
+            (string) config('sellora.billing.renewal_credit_amount', '1500.00'),
+            'Renewal credit amount'
+        );
+        if (Money::compare($amount, Money::zero()) === 0) {
+            return null;
+        }
+
+        return $this->allocate(
+            business: $business,
+            source: CreditAllocationSource::Renewal,
+            amount: $amount,
+            idempotencyKey: 'renewal:'.$renewal->id,
+            actor: $actor,
+            reason: 'AI credits included with paid subscription renewal',
             purchaseReference: null,
         );
     }
@@ -121,9 +150,11 @@ class CreditAllocationService
             return $existing;
         }
 
-        $months = $source === CreditAllocationSource::Purchased
-            ? (int) config('sellora.billing.purchased_credit_expiry_months', 3)
-            : (int) config('sellora.billing.welcome_credit_expiry_months', 3);
+        $months = (int) match ($source) {
+            CreditAllocationSource::Purchased => config('sellora.billing.purchased_credit_expiry_months', 3),
+            CreditAllocationSource::Renewal => config('sellora.billing.renewal_credit_expiry_months', 3),
+            default => config('sellora.billing.welcome_credit_expiry_months', 3),
+        };
 
         $allocatedAt = CarbonImmutable::now('Asia/Colombo');
         $expiresAt = $allocatedAt->addMonthsNoOverflow(max(1, $months))->utc();

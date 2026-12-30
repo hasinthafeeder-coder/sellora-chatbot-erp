@@ -33,6 +33,7 @@ class ProviderCostCalculator
      *     thinking_tokens?: int|null,
      *     image_units?: int|null,
      *     audio_units?: int|null,
+     *     audio_input_tokens?: int|null,
      *     token_usage_source?: string|null
      * }  $usage
      * @return array{
@@ -132,6 +133,20 @@ class ProviderCostCalculator
             'credit_conversion_version' => $conversionVersion,
             'incomplete_reason' => null,
         ];
+    }
+
+    /**
+     * Reservation needed for one text call with the configured default model.
+     *
+     * @return array{ok: bool, amount_lkr: ?string, reason: ?string, rate_card: ?AiModelRateCard, fx_rule: ?BillingFxRateRule}
+     */
+    public function estimateDefaultCall(?DateTimeInterface $at = null): array
+    {
+        return $this->estimateReservation(
+            (string) config('ai.default', 'gemini'),
+            (string) config('ai.gemini.model'),
+            at: $at,
+        );
     }
 
     /**
@@ -247,12 +262,27 @@ class ProviderCostCalculator
             }
 
             $rate = $rateCard->{$rateKey};
+            if ($usageKey === 'thinking_tokens' && ($rate === null || $rate === '')) {
+                // Providers bill thinking as output; without this the whole call would be free.
+                $rate = $rateCard->output_token_rate;
+            }
             if ($rate === null || $rate === '') {
                 throw new InvalidArgumentException("missing_rate_for_{$usageKey}");
             }
 
             $total = $total->plus(
                 BigDecimal::of((string) $rate)->multipliedBy($units)
+            );
+        }
+
+        // Audio tokens are part of input_tokens but some models price them differently.
+        $audioRate = $rateCard->metadata['audio_input_token_rate'] ?? null;
+        $audioTokens = min((int) ($usage['input_tokens'] ?? 0), (int) ($usage['audio_input_tokens'] ?? 0));
+        if ($audioRate !== null && $audioTokens > 0) {
+            $total = $total->plus(
+                BigDecimal::of((string) $audioRate)
+                    ->minus((string) $rateCard->input_token_rate)
+                    ->multipliedBy($audioTokens)
             );
         }
 

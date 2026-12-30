@@ -57,7 +57,7 @@
                                 @php
                                     $eligibility = $onboarding['eligibility'] ?? null;
                                 @endphp
-                                @if (is_array($eligibility) && ($eligibility['code'] ?? 'ok') !== 'ok')
+                                @if (is_array($eligibility) && ! in_array($eligibility['code'] ?? 'ok', ['ok', 'ok_credit_metering'], true))
                                     <x-feedback.alert
                                         :tone="($eligibility['enforcement_enabled'] ?? false) ? 'warning' : 'neutral'"
                                         title="{{ ($eligibility['enforcement_enabled'] ?? false) ? 'AI replies would be paused' : 'AI eligibility gap (enforcement off)' }}"
@@ -188,7 +188,17 @@
                     </section>
                     @endif
 
-                    <section aria-label="AI credits">
+                    <section aria-label="AI credits" class="space-y-4">
+                        @if ($chatbotEnabled && ($credits['states']['ai_paused'] ?? false))
+                            <x-feedback.alert tone="danger" title="Automatic AI replies are paused" data-testid="dashboard-ai-paused">
+                                {{ $credits['states']['pause_reason'] ?? 'AI replies are paused.' }}
+                                New customer messages are still saved in your inbox.
+                            </x-feedback.alert>
+                        @elseif ($chatbotEnabled && ($credits['states']['low_credit_warning'] ?? false))
+                            <x-feedback.alert tone="warning" title="AI credits are running low" data-testid="dashboard-credits-low">
+                                LKR {{ $creditBalance['total_available'] ?? '0.00' }} left. Automatic replies pause when credits run out.
+                            </x-feedback.alert>
+                        @endif
                         <x-ui.card>
                             <x-forms.form-section
                                 title="AI credit balance"
@@ -197,7 +207,7 @@
                                 @if ($creditBalance === null || (($creditBalance['total_allocated'] ?? '0.00') === '0.00' && ($creditBalance['used'] ?? '0.00') === '0.00' && ($creditBalance['expired'] ?? '0.00') === '0.00'))
                                     <x-feedback.empty-state
                                         title="No AI credits allocated"
-                                        description="Welcome or purchased credits will appear here after allocation."
+                                        description="Welcome, renewal or purchased credits will appear here after allocation."
                                     />
                                 @endif
 

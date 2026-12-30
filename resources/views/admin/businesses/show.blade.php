@@ -38,6 +38,7 @@
                     <div><dt class="text-helper">Connected messaging channels</dt><dd class="font-medium" data-testid="connections-messaging">{{ $connections['messaging'] }}</dd></div>
                     <div><dt class="text-helper">Connected ad accounts / Feeder</dt><dd class="font-medium">{{ $connections['meta_ads'] }} / {{ $connections['feeder'] }}</dd></div>
                 </dl>
+                <x-ui.button class="mt-4" size="sm" variant="secondary" href="{{ route('admin.businesses.credits.create', $business) }}">Add AI credits</x-ui.button>
             </x-forms.form-section>
         </x-ui.card>
 

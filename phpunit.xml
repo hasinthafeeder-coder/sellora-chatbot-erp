@@ -35,5 +35,7 @@
         <env name="AI_GATEWAY_SLEEP_ENABLED" value="false"/>
         <env name="AI_GATEWAY_MAX_RETRIES" value="2"/>
         <env name="SELLORA_AI_ELIGIBILITY_ENFORCEMENT" value="false"/>
+        <env name="SELLORA_CREDIT_METERING_ENABLED" value="false"/>
+        <env name="SELLORA_CREDIT_METERING_ENFORCEMENT" value="false"/>
     </php>
 </phpunit>

@@ -186,7 +186,7 @@ class StripeWebhookRetryAndSubscriptionOverlapTest extends TestCase
         $this->assertTrue(CarbonImmutable::instance($renewal->current_period_starts_at)->equalTo($currentEnd));
         $this->assertTrue(CarbonImmutable::instance($renewal->current_period_ends_at)->equalTo($renewalEnd));
         $this->assertSame(2, BillingSubscription::query()->count());
-        $this->assertSame(1, BillingCreditAllocation::query()->count(), 'Welcome credits are allocated once.');
+        $this->assertSame(['welcome', 'renewal'], BillingCreditAllocation::query()->orderBy('id')->get()->map(fn ($row) => $row->source->value)->all());
     }
 
     public function test_activation_locks_billing_owner_inside_transaction(): void

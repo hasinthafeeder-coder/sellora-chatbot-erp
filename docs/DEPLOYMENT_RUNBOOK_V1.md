@@ -30,6 +30,8 @@ Do **not** invent §32-blocked features during deploy. Confirm these after every
 | --- | --- | --- |
 | `SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED` | `false` / unset | Decision 12 kill-switch — stay off until separately authorized |
 | `SELLORA_AI_ELIGIBILITY_ENFORCEMENT` | `false` until plans assigned; then `true` | See `docs/SELLORA_SAAS_PRODUCTION_FOUNDATIONS_V1.md` |
+| `SELLORA_CREDIT_METERING_ENABLED` / `SELLORA_CREDIT_METERING_ENFORCEMENT` | unset (`true`) | Credit limits. AI is paused for every tenant until prices are loaded (§6A step 5) |
+| `SELLORA_BILLING_EMAIL_ENABLED` | `true` once mail works | Low-credit and renewal emails. When off, they are only recorded for the admin |
 | `AI_CHAT_RATE_LIMIT_PER_MINUTE` | `20` (or tighter) | `throttle:chat` |
 | `META_OAUTH_LIVE_ENABLED` | `false` until Meta app approved | Not flipped by deploy |
 | `CACHE_STORE` / `QUEUE_CONNECTION` / `SESSION_DRIVER` | `redis` | Required for AI eligibility locks under load |
@@ -385,7 +387,11 @@ bash scripts/deploy/deploy.sh
 # Prefer maintenance window for schema-heavy releases:
 # bash scripts/deploy/deploy.sh --maintenance
 
-# 5) Post-deploy smoke (read-only verification + flag checks)
+# 5) Load AI prices and the exchange rate. Needed once after the first deploy, then after
+#    every change to config/ai_pricing.php or when the rate changes. Safe to repeat.
+php artisan sellora:sync-ai-prices --usd-lkr=<LKR per 1 USD>
+
+# 6) Post-deploy smoke (read-only verification + flag checks)
 bash scripts/deploy/post-deploy-smoke.sh
 ```
 
@@ -443,6 +449,7 @@ Manual verification checklist after an update:
 - [ ] `GET /up` and `GET /api/health` return HTTP 200
 - [ ] `SELLORA_ORDER_LIFECYCLE_OUTBOUND_ENABLED` still false/unset
 - [ ] `SELLORA_AI_ELIGIBILITY_ENFORCEMENT` matches operator intent (plans assigned ⇒ true)
+- [ ] `php artisan sellora:sync-ai-prices --check` passes
 - [ ] `php artisan queue:failed` empty or understood
 - [ ] `systemctl status sellora-queue` active (or equivalent worker)
 - [ ] Sign-in / register / one tenant dashboard page loads

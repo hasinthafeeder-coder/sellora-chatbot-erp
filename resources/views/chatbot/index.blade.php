@@ -386,7 +386,7 @@
                         @php
                             $eligibility = $billing['eligibility'] ?? null;
                         @endphp
-                        @if (is_array($eligibility) && ($eligibility['code'] ?? 'ok') !== 'ok')
+                        @if (is_array($eligibility) && ! in_array($eligibility['code'] ?? 'ok', ['ok', 'ok_credit_metering'], true))
                             <div class="mb-4">
                                 <x-feedback.alert
                                     :tone="($eligibility['enforcement_enabled'] ?? false) ? 'warning' : 'neutral'"

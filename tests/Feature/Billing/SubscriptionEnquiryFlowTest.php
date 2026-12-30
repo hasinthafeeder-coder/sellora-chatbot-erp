@@ -423,8 +423,8 @@ class SubscriptionEnquiryFlowTest extends TestCase
         $this->assertTrue(CarbonImmutable::instance($renewal->current_period_ends_at)->equalTo($previousEnd->addMonthNoOverflow()));
         $this->assertSame(SubscriptionBillingService::PERIOD_RULE_CONTINUED, $renewal->metadata['period_rule']);
         $this->assertSame(2, BillingSubscription::query()->count());
-        // Welcome credits are one-time; a renewal grants none.
-        $this->assertSame(1, BillingCreditAllocation::query()->count());
+        // Welcome credits are one-time; each paid renewal adds renewal credits.
+        $this->assertSame(['welcome', 'renewal'], BillingCreditAllocation::query()->orderBy('id')->get()->map(fn ($row) => $row->source->value)->all());
     }
 
     public function test_rejected_enquiry_cannot_be_verified_or_activated(): void

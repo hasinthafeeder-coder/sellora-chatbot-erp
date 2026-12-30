@@ -79,6 +79,7 @@ class AiGateway implements AiGatewayInterface
                     retryable: false,
                     provider: $providerName,
                     model: $model,
+                    billingBlockCode: $begin['code'],
                 );
             }
 

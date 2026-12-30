@@ -29,7 +29,7 @@
         >
             @if (($states['low_credit_warning'] ?? false) && ! ($states['exhausted'] ?? false))
                 <x-feedback.alert tone="warning" title="Low AI credits">
-                    Approximately 90% of your current credit allowance has been consumed. Top up after verified payment when available.
+                    LKR {{ $balance['total_available'] ?? '0.00' }} of your AI credits are left. Automatic replies pause when they run out.
                 </x-feedback.alert>
             @endif
 
@@ -49,7 +49,7 @@
                     @if ($balance === null || (($balance['total_allocated'] ?? '0.00') === '0.00' && ($balance['used'] ?? '0.00') === '0.00' && ($balance['expired'] ?? '0.00') === '0.00'))
                         <x-feedback.empty-state
                             title="No AI credits allocated"
-                            description="This business has no credit allocations yet. Welcome or purchased credits will appear here after allocation."
+                            description="This business has no credit allocations yet. Welcome, renewal or purchased credits will appear here after allocation."
                         />
                     @endif
 
@@ -81,6 +81,10 @@
                         <div>
                             <dt class="text-helper">Welcome credits remaining</dt>
                             <dd class="font-medium text-foreground">{{ $balance['welcome_remaining'] ?? '0.00' }} LKR</dd>
+                        </div>
+                        <div>
+                            <dt class="text-helper">Renewal credits remaining</dt>
+                            <dd class="font-medium text-foreground" data-testid="credit-renewal-remaining">{{ $balance['renewal_remaining'] ?? '0.00' }} LKR</dd>
                         </div>
                         <div>
                             <dt class="text-helper">Purchased credits remaining</dt>

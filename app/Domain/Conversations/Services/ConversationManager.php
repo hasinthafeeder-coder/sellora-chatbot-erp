@@ -190,6 +190,8 @@ class ConversationManager
             'source' => $source,
         ]);
 
+        $this->aiUsageEligibility->reportBlocked($business, (string) $eligibility['code']);
+
         return $conversation->messages()->create([
             'role' => 'system',
             'visibility' => MessageVisibility::Customer,
@@ -232,6 +234,19 @@ class ConversationManager
             (int) $conversation->id,
             AiReplyKey::for($customerMessage->provider_message_id, (int) $customerMessage->id),
         );
+
+        // Credits or the subscription ran out after the first check: pause like that check
+        // does, instead of handing the chat to staff as a provider failure.
+        $billingBlockCode = $result->attribution['billing_block_code'] ?? null;
+        if ($result->failed() && is_string($billingBlockCode)) {
+            return $this->persistEligibilityBlockedReply(
+                $conversation,
+                $customerMessage,
+                $business,
+                ['code' => $billingBlockCode, 'customer_message' => null],
+                $source,
+            );
+        }
 
         if ($result->failed()) {
             $outcome = AiRequestOutcome::tryFrom((string) ($result->attribution['outcome'] ?? ''))

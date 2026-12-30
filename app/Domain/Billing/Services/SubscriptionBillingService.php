@@ -135,7 +135,8 @@ class SubscriptionBillingService
 
     /**
      * Activate or renew a paid period after offline/admin-verified payment.
-     * Allocates one-time welcome credits on the first successful activation.
+     * Allocates one-time welcome credits on the first successful activation and
+     * renewal credits on each verified paid period after it.
      *
      * @param  array<string, mixed>  $metadata
      */
@@ -201,8 +202,8 @@ class SubscriptionBillingService
      *   starts at the payment time. Lapsed time is never back-filled.
      *
      * Repeating the same idempotency key returns the existing period, so a
-     * payment can extend the subscription at most once. Welcome credits remain
-     * one-time; renewals allocate no additional credits.
+     * payment can extend the subscription and grant renewal credits at most once.
+     * Welcome credits remain one-time.
      *
      * @param  array<string, mixed>  $metadata
      */
@@ -330,6 +331,10 @@ class SubscriptionBillingService
                 [$periodStart, $periodEnd, $periodMeta] = $resolvePeriod();
                 $this->assertNoOverlappingEligiblePeriod($owner, $periodStart, $periodEnd);
 
+                // Decided under the owner lock, before this period exists.
+                $isPaidRenewal = ($metadata['payment_verified'] ?? false) === true
+                    && $this->hasAnyPeriod($owner);
+
                 $subscription = BillingSubscription::query()->create([
                     'business_id' => $business->id,
                     'billing_owner_id' => $owner->id,
@@ -345,6 +350,9 @@ class SubscriptionBillingService
                 ]);
 
                 $this->credits->allocateWelcomeCreditsOnce($business, $actor);
+                if ($isPaidRenewal) {
+                    $this->credits->allocateRenewalCreditsOnce($business, $subscription, $actor);
+                }
 
                 return $subscription;
             });
@@ -372,6 +380,13 @@ class SubscriptionBillingService
             })
             ->when($lock, fn ($q) => $q->lockForUpdate())
             ->first();
+    }
+
+    private function hasAnyPeriod(BillingOwner $owner): bool
+    {
+        return BillingSubscription::query()
+            ->tap(fn ($q) => $this->billingOwners->applyOwnerPoolScope($q, $owner))
+            ->exists();
     }
 
     private function latestPaidThrough(BillingOwner $owner): ?CarbonImmutable

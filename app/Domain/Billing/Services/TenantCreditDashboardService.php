@@ -3,7 +3,6 @@
 namespace App\Domain\Billing\Services;
 
 use App\Domain\Billing\Models\AiProviderUsageAttempt;
-use App\Domain\Billing\Models\BillingLowCreditNotification;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Orders\Support\Money;
 use Carbon\CarbonImmutable;
@@ -19,6 +18,8 @@ class TenantCreditDashboardService
         private readonly StripeCatalogService $stripeCatalog,
         private readonly BillingOwnerService $billingOwners,
         private readonly SubscriptionPlanCatalog $plans,
+        private readonly LowCreditNotificationService $lowCredits,
+        private readonly AiCreditMeteringService $creditMetering,
     ) {}
 
     /**
@@ -53,20 +54,12 @@ class TenantCreditDashboardService
             ->orderByDesc('occurred_at')
             ->first();
 
-        $lowCredit = BillingLowCreditNotification::query()
-            ->where(function ($q) use ($business, $billingOwner): void {
-                $q->where('billing_owner_id', $billingOwner->id)
-                    ->orWhere(function ($legacy) use ($business): void {
-                        $legacy->whereNull('billing_owner_id')
-                            ->where('business_id', $business->id);
-                    });
-            })
-            ->orderByDesc('notified_at')
-            ->first();
-
-        $exhausted = $eligibility['eligible']
-            && Money::compare($balance['spendable'], Money::zero()) <= 0
-            && Money::compare($balance['total_available'], Money::zero()) <= 0;
+        // Live state, so the warning disappears as soon as credits are added.
+        $creditState = $this->lowCredits->status($business, $balance)['state'];
+        $exhausted = $creditState === LowCreditNotificationService::EXHAUSTED;
+        $pricesMissing = $this->creditMetering->meteringEnabled()
+            && $this->creditMetering->enforcementEnabled()
+            && $this->creditMetering->checkNextCall($balance)['code'] === 'unsafe_reservation_estimate';
 
         $topUpAvailable = $this->stripeCatalog->creditTopUpAvailable();
         $subscriptionCheckout = $this->plans->gatewayCheckoutAvailable();
@@ -94,14 +87,15 @@ class TenantCreditDashboardService
                 'latest_at' => $latest?->occurred_at?->timezone($tz)->toIso8601String(),
             ],
             'states' => [
-                'low_credit_warning' => $lowCredit !== null
-                    && $lowCredit->notified_at !== null
-                    && $lowCredit->notified_at->greaterThan($now->subDays(30)->utc()),
-                'exhausted' => $exhausted || (! $eligibility['eligible'] && ($eligibility['code'] === 'insufficient_credits' || Money::compare($balance['spendable'], Money::zero()) <= 0)),
-                'ai_paused' => ! $eligibility['eligible'] || $exhausted,
-                'pause_reason' => ! $eligibility['eligible']
-                    ? $eligibility['reason']
-                    : ($exhausted ? 'Insufficient spendable AI credits.' : null),
+                'low_credit_warning' => $creditState === LowCreditNotificationService::LOW,
+                'exhausted' => $exhausted,
+                'ai_paused' => ! $eligibility['eligible'] || $exhausted || $pricesMissing,
+                'pause_reason' => match (true) {
+                    ! $eligibility['eligible'] => $eligibility['reason'],
+                    $exhausted => 'There are not enough AI credits left for another reply.',
+                    $pricesMissing => 'AI pricing is not set up yet. Please contact support.',
+                    default => null,
+                },
             ],
             'top_up' => [
                 'available' => $topUpAvailable,

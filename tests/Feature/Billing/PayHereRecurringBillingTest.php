@@ -158,7 +158,7 @@ class PayHereRecurringBillingTest extends TestCase
         $this->assertSame(1, BillingNotification::query()->where('type', 'payhere_activated')->count());
     }
 
-    public function test_on_time_renewal_extends_from_paid_through_without_new_credits(): void
+    public function test_on_time_renewal_extends_from_paid_through_and_adds_renewal_credits(): void
     {
         [$agreement, $business, $first] = $this->activeAgreement();
         $this->confirmViaApi($agreement, ['REN1']);
@@ -172,7 +172,7 @@ class PayHereRecurringBillingTest extends TestCase
         $renewal = BillingSubscription::query()->where('idempotency_key', 'payhere_payment:REN1')->sole();
         $this->assertTrue(CarbonImmutable::instance($renewal->current_period_starts_at)->equalTo(CarbonImmutable::instance($first->current_period_ends_at)));
         $this->assertSame(SubscriptionBillingService::PERIOD_RULE_CONTINUED, $renewal->metadata['period_rule']);
-        $this->assertSame(1, BillingCreditAllocation::query()->count());
+        $this->assertSame(['welcome', 'renewal'], BillingCreditAllocation::query()->orderBy('id')->get()->map(fn ($row) => $row->source->value)->all());
         $this->assertSame(2, $agreement->refresh()->installments_paid);
         $this->assertSame(1, BillingNotification::query()->where('type', 'payhere_renewed')->count());
     }
@@ -191,6 +191,7 @@ class PayHereRecurringBillingTest extends TestCase
 
         $this->assertSame(2, BillingSubscription::query()->count());
         $this->assertSame(1, BillingSubscription::query()->where('idempotency_key', 'payhere_payment:DUP1')->count());
+        $this->assertSame(1, BillingCreditAllocation::query()->where('source', 'renewal')->count());
     }
 
     public function test_replayed_success_with_new_payment_id_is_held_when_paid_far_ahead(): void

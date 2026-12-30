@@ -28,9 +28,9 @@ Rules (.cursor/rules/bizbot.mdc)
   Milestone 1: Safety
   [x] T1 Fix webhook routing: one delivery can contain several tenants. Route every entry, change and message to its own tenant; log and ignore unknown accounts. Add a two-tenant test.
   [x] T2 Make "Pause chatbot" and the not-yet-activated state stop all automatic replies and follow-ups. Still save incoming messages.
-  [ ] T2b Messenger/Instagram sender must re-check human takeover right before sending, like WhatsApp.
-  [ ] T3 Deactivated tenants must get no replies, no follow-ups and no AI cost.
-  [ ] T4 Explain how AI credits, renewals, top-up and limits work now. Then make renewal grant the plan's credits, enable limits by default, block AI after expiry, and warn the tenant when credits are low.
+  [x] T2b Messenger/Instagram sender must re-check human takeover right before sending, like WhatsApp.
+  [x] T3 Deactivated tenants must get no replies, no follow-ups and no AI cost.
+  [x] T4 Explain how AI credits, renewals, top-up and limits work now. Then make renewal grant the plan's credits, enable limits by default, block AI after expiry, and warn the tenant when credits are low.
   ඔයා තීරණය කරන්න: renewal එකකට credits කීයද?
   Milestone 2: SaaS basics
   [ ] T5 Add secure password reset by email: single-use expiring token, rate limited, no account enumeration.
