@@ -2,6 +2,7 @@
 
 namespace App\Domain\AI\Exceptions;
 
+use App\Domain\AI\Data\AiTokenUsage;
 use App\Domain\AI\Enums\AiRequestOutcome;
 use RuntimeException;
 use Throwable;
@@ -22,6 +23,8 @@ class AiGatewayException extends RuntimeException
         public readonly string $provider = 'unknown',
         public readonly ?string $model = null,
         ?Throwable $previous = null,
+        // Tokens the provider reported for the failed call; they are still charged to us.
+        public readonly ?AiTokenUsage $usage = null,
     ) {
         parent::__construct($message, 0, $previous);
     }

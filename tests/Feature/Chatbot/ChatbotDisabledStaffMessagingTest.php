@@ -23,6 +23,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Mockery;
+use Tests\Support\ActivatesChatbot;
 use Tests\TestCase;
 
 /**
@@ -32,6 +33,7 @@ use Tests\TestCase;
  */
 class ChatbotDisabledStaffMessagingTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const ROLE = 'member';
@@ -264,6 +266,8 @@ class ChatbotDisabledStaffMessagingTest extends TestCase
 
     private function connectWhatsApp(Business $business, string $phoneNumberId): PlatformConnection
     {
+        $this->activateChatbot($business);
+
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,
             'external_account_id' => $phoneNumberId,
@@ -277,6 +281,8 @@ class ChatbotDisabledStaffMessagingTest extends TestCase
 
     private function connectPage(Business $business, string $pageId): PlatformConnection
     {
+        $this->activateChatbot($business);
+
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::FacebookMessenger,
             'external_account_id' => $pageId,

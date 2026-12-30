@@ -23,6 +23,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Tests\Support\ActivatesChatbot;
 use Tests\TestCase;
 
 /**
@@ -30,6 +31,7 @@ use Tests\TestCase;
  */
 class MetaPlatformIntegrationTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
@@ -519,6 +521,7 @@ class MetaPlatformIntegrationTest extends TestCase
         Queue::fake();
 
         [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $this->activateChatbot($business);
         $connection = app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,
             'external_account_id' => 'phone-1',

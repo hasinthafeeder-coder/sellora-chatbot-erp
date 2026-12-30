@@ -22,10 +22,12 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
+use Tests\Support\ActivatesChatbot;
 use Tests\TestCase;
 
 class ConversationFollowUpTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     public function test_settings_can_be_saved_and_follow_up_cancels_on_customer_reply(): void
@@ -204,6 +206,7 @@ class ConversationFollowUpTest extends TestCase
             'role' => 'member',
             'is_active' => true,
         ]);
+        $this->activateChatbot($business);
 
         return [$user, $business];
     }

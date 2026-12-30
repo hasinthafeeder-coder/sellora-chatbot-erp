@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Schema;
 use PDO;
 use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\Process\Process;
+use Tests\Support\ActivatesChatbot;
 use Tests\TestCase;
 
 /**
@@ -38,6 +39,7 @@ use Tests\TestCase;
 #[Group('postgres')]
 class WhatsAppInboundAiRecoveryPostgresTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const TEST_DATABASE = 'sellora_testing';
@@ -118,6 +120,7 @@ class WhatsAppInboundAiRecoveryPostgresTest extends TestCase
         $user = \App\Models\User::factory()->create();
         app(BusinessService::class)->addMembership($business, $user, self::TEST_ROLE);
         $this->assignPlan($business);
+        $this->activateChatbot($business);
 
         $connection = app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,

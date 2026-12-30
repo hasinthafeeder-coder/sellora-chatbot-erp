@@ -33,6 +33,13 @@ class AiRequestEvent extends Model
         'input_tokens',
         'output_tokens',
         'total_tokens',
+        'reply_key',
+        'purpose',
+        'cached_input_tokens',
+        'audio_input_tokens',
+        'thinking_tokens',
+        'cost_usd',
+        'price_version',
         'created_at',
     ];
 
@@ -48,6 +55,10 @@ class AiRequestEvent extends Model
             'input_tokens' => 'integer',
             'output_tokens' => 'integer',
             'total_tokens' => 'integer',
+            'cached_input_tokens' => 'integer',
+            'audio_input_tokens' => 'integer',
+            'thinking_tokens' => 'integer',
+            'cost_usd' => 'decimal:10',
             'created_at' => 'datetime',
         ];
     }

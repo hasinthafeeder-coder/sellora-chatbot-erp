@@ -10,3 +10,4 @@ alwaysApply: true
 - Never print or commit secrets. Never deploy or touch the production database.
 - For Meta APIs, check the current official documentation; do not rely on memory.
 - Finish by running tests and build, and report what you could not verify.
+- The product is pre-launch with no active businesses. Backward compatibility with old data is not required; prefer the clean design. Schema changes are allowed, but show the migration and wait for OK. Never delete data or deploy without asking.

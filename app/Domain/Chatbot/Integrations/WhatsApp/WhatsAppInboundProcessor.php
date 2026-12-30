@@ -13,6 +13,7 @@ use App\Domain\Chatbot\Integrations\Services\MetaWebhookAccountSplitter;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
+use App\Domain\Chatbot\Services\ChatbotAutomationGate;
 use App\Domain\Chatbot\Services\ProductImageOutboundService;
 use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
@@ -46,6 +47,7 @@ class WhatsAppInboundProcessor
         private readonly ProductImageOutboundService $productImageOutbound,
         private readonly ConversationAttributionService $attributions,
         private readonly ModuleEntitlementService $entitlements,
+        private readonly ChatbotAutomationGate $automationGate,
     ) {}
 
     /**
@@ -298,7 +300,9 @@ class WhatsAppInboundProcessor
         ])->save();
 
         $chatbotModuleEnabled = $this->entitlements->isEnabled((int) $connection->business_id, BusinessModule::Chatbot);
+        $chatbotActive = $this->automationGate->allowsAutomaticMessages((int) $connection->business_id);
         $canAutoReply = $chatbotModuleEnabled
+            && $chatbotActive
             && $conversation->allowsAutomaticAiReplies()
             && $connection->allowsOutboundDispatch();
 
@@ -311,6 +315,7 @@ class WhatsAppInboundProcessor
                 extraMeta: array_merge($extraInboundMeta, [
                     'ai_suppressed' => true,
                     'chatbot_module_disabled' => ! $chatbotModuleEnabled,
+                    'chatbot_not_active' => ! $chatbotActive,
                     'conversation_status' => $conversation->status?->value,
                     'outbound_enabled' => $connection->allowsOutboundDispatch(),
                     'ai_processing_complete' => true,
@@ -325,6 +330,7 @@ class WhatsAppInboundProcessor
                 'conversation_status' => $conversation->status?->value,
                 'outbound_enabled' => $connection->allowsOutboundDispatch(),
                 'chatbot_module_enabled' => $chatbotModuleEnabled,
+                'chatbot_active' => $chatbotActive,
             ]);
 
             return;
@@ -498,9 +504,12 @@ class WhatsAppInboundProcessor
             'last_message_at' => now(),
         ])->save();
 
-        // Chatbot module off: keep the inbound record (and provider media id for staff
-        // follow-up) but skip download, vision/transcription and any reply.
-        if (! $this->entitlements->isEnabled($business, BusinessModule::Chatbot)) {
+        // Chatbot module off, paused or never activated: keep the inbound record (and
+        // provider media id for staff follow-up) but skip download, vision/transcription
+        // and any reply.
+        $chatbotModuleEnabled = $this->entitlements->isEnabled($business, BusinessModule::Chatbot);
+        $chatbotActive = $this->automationGate->allowsAutomaticMessages((int) $business->id);
+        if (! $chatbotModuleEnabled || ! $chatbotActive) {
             $this->persistCustomerMessage(
                 $conversation,
                 $kind === 'image'
@@ -512,7 +521,8 @@ class WhatsAppInboundProcessor
                     'inbound_media_kind' => $kind,
                     'provider_media_id' => $providerMediaId,
                     'ai_suppressed' => true,
-                    'chatbot_module_disabled' => true,
+                    'chatbot_module_disabled' => ! $chatbotModuleEnabled,
+                    'chatbot_not_active' => ! $chatbotActive,
                     'ai_processing_complete' => true,
                 ],
             );
@@ -532,12 +542,14 @@ class WhatsAppInboundProcessor
                     $business,
                     $providerMediaId,
                     $caption,
+                    $providerMessageId,
                 )
                 : $this->inboundMedia->processInboundAudio(
                     $connection,
                     $conversation,
                     $business,
                     $providerMediaId,
+                    $providerMessageId,
                 );
         } catch (MediaException $e) {
             Log::warning('whatsapp_inbound_media_failed', [

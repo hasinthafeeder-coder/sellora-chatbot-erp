@@ -47,6 +47,18 @@ class AiGateway implements AiGatewayInterface
         $reservation = null;
         $business = $this->resolveBusiness($request);
 
+        // Before metering and the provider: a deactivated tenant must not cost anything,
+        // even when it was deactivated between two AI calls of the same job.
+        if ($this->tenantIsDeactivated($request)) {
+            throw new AiGatewayException(
+                message: 'AI request blocked: the business is deactivated.',
+                outcome: AiRequestOutcome::Configuration,
+                retryable: false,
+                provider: $providerName,
+                model: $model,
+            );
+        }
+
         if ($business !== null && $this->creditMetering->meteringEnabled()) {
             $begin = $this->creditMetering->beginAttempt(
                 business: $business,
@@ -119,6 +131,11 @@ class AiGateway implements AiGatewayInterface
                 }
 
                 $this->sleepBeforeRetry($e, $attempt, $startedAt);
+
+                // Report the original failure, but never pay for another attempt.
+                if ($this->tenantIsDeactivated($request)) {
+                    break;
+                }
             } catch (Throwable $e) {
                 $lastException = new AiGatewayException(
                     message: 'AI provider request failed: '.$this->redact($e->getMessage()),
@@ -172,6 +189,16 @@ class AiGateway implements AiGatewayInterface
         }
 
         return Business::query()->find($request->businessId);
+    }
+
+    /**
+     * Always reads the current value. Chatbot pause is not checked here because staff
+     * may use the internal test chat before activation.
+     */
+    private function tenantIsDeactivated(AiGatewayRequest $request): bool
+    {
+        return $request->businessId !== null
+            && Business::query()->whereKey($request->businessId)->where('is_active', false)->exists();
     }
 
     private function resolveModality(AiGatewayRequest $request): AiUsageModality

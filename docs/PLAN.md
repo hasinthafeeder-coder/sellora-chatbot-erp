@@ -24,9 +24,11 @@ Rules (.cursor/rules/bizbot.mdc)
 - Never print or commit secrets. Never deploy or touch the production database.
 - For Meta APIs, check the current official documentation; do not rely on memory.
 - Finish by running tests and build, and report what you could not verify.
+- The product is pre-launch with no active businesses. Backward compatibility with old data is not required; prefer the clean design. Schema changes are allowed, but show the migration and wait for OK. Never delete data or deploy without asking.
   Milestone 1: Safety
-  [ ] T1 Fix webhook routing: one delivery can contain several tenants. Route every entry, change and message to its own tenant; log and ignore unknown accounts. Add a two-tenant test.
-  [ ] T2 Make "Pause chatbot" and the not-yet-activated state stop all automatic replies and follow-ups. Still save incoming messages.
+  [x] T1 Fix webhook routing: one delivery can contain several tenants. Route every entry, change and message to its own tenant; log and ignore unknown accounts. Add a two-tenant test.
+  [x] T2 Make "Pause chatbot" and the not-yet-activated state stop all automatic replies and follow-ups. Still save incoming messages.
+  [ ] T2b Messenger/Instagram sender must re-check human takeover right before sending, like WhatsApp.
   [ ] T3 Deactivated tenants must get no replies, no follow-ups and no AI cost.
   [ ] T4 Explain how AI credits, renewals, top-up and limits work now. Then make renewal grant the plan's credits, enable limits by default, block AI after expiry, and warn the tenant when credits are low.
   ඔයා තීරණය කරන්න: renewal එකකට credits කීයද?
@@ -34,6 +36,7 @@ Rules (.cursor/rules/bizbot.mdc)
   [ ] T5 Add secure password reset by email: single-use expiring token, rate limited, no account enumeration.
   [ ] T6 Add team invites and roles (owner, manager, agent). Enforce permissions on the server for all routes, using the route appendix in the audit.
   [ ] T7 Complete manual bank-transfer billing: payment request, super-admin approval, activation, renewal, expiry reminders, payment history, audit log.
+  [ ] T7b Show messages received while the bot was paused as needs attention.
   Milestone 3: Meta (අනිත් tenants ලට අවශ්‍යයි)
   [ ] T8 Add Meta data deletion and deauthorize callbacks, verify signatures, and check the privacy policy and terms pages cover the data we use.
   [ ] T9 Implement WhatsApp Embedded Signup as a Tech Provider: connect, token storage encrypted, webhook subscribe, disconnect.

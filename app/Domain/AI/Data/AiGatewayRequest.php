@@ -20,6 +20,9 @@ final class AiGatewayRequest
         public readonly ?int $businessId = null,
         public readonly ?int $conversationId = null,
         public readonly array $options = [],
+        // Shared by every call behind one customer reply (see AiReplyKey).
+        public readonly ?string $replyKey = null,
+        public readonly ?string $purpose = null,
     ) {}
 
     /**

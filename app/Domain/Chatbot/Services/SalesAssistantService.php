@@ -40,6 +40,7 @@ class SalesAssistantService
         string $customerMessage,
         array $history = [],
         ?int $conversationId = null,
+        ?string $replyKey = null,
     ): SalesAssistantResult {
         $requestId = (string) Str::uuid();
         $model = (string) config('ai.gemini.model');
@@ -67,6 +68,8 @@ class SalesAssistantService
                 correlationId: $requestId,
                 businessId: (int) $business->id,
                 conversationId: $conversationId,
+                replyKey: $replyKey,
+                purpose: 'sales_reply',
             ));
         } catch (AiGatewayException $e) {
             // Gateway already recorded ai.gateway.request telemetry. Preserve safe

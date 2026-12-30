@@ -8,16 +8,25 @@ use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
+use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
+use App\Domain\Chatbot\Jobs\DispatchMetaPageOutboundMessage;
 use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
+use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
+use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
+use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
+use App\Domain\Conversations\Services\HumanHandoverService;
 use App\Models\User;
+use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\ActivatesChatbot;
 use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
@@ -28,6 +37,7 @@ use Tests\TestCase;
  */
 class MetaPageMessagingTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
@@ -193,15 +203,130 @@ class MetaPageMessagingTest extends TestCase
         $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
     }
 
-    private function mockAi(string $reply): void
+    /**
+     * @return array<string, array{PlatformIdentifier}>
+     */
+    public static function pagePlatforms(): array
+    {
+        return [
+            'messenger' => [PlatformIdentifier::FacebookMessenger],
+            'instagram' => [PlatformIdentifier::Instagram],
+        ];
+    }
+
+    #[DataProvider('pagePlatforms')]
+    public function test_staff_takeover_while_the_ai_answers_stops_the_reply(PlatformIdentifier $platform): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Takeover Shop', 'takeover-shop');
+        $connection = $this->connectPage($business, $platform, 'page-1');
+        $this->mockAi('Too late', fn () => $this->takeOver($user));
+        Http::fake();
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $platform,
+            $this->pageMessagingPayload('page-1', 'psid-1', 'mid.IN.1', 'Hi', $platform->metaWebhookObject()),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertCancelledByTakeover(Message::query()->where('role', 'assistant')->sole());
+        $this->assertSame('Hi', Message::query()->where('role', 'customer')->sole()->content);
+    }
+
+    #[DataProvider('pagePlatforms')]
+    public function test_staff_takeover_after_the_send_job_started_stops_the_reply(PlatformIdentifier $platform): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Takeover Shop', 'takeover-shop');
+        $reply = $this->queuedMessage($this->connectPage($business, $platform, 'page-1'));
+        Http::fake();
+
+        // Takeover only cancels queued messages; this one is already past that point.
+        Message::updated(function (Message $message) use ($user): void {
+            if ($message->delivery_status === MessageDeliveryStatus::Submitted) {
+                $this->takeOver($user);
+            }
+        });
+
+        app()->call([new DispatchMetaPageOutboundMessage($reply->id), 'handle']);
+
+        $this->assertCancelledByTakeover($reply->fresh());
+    }
+
+    #[DataProvider('pagePlatforms')]
+    public function test_manual_staff_reply_is_sent_after_takeover(PlatformIdentifier $platform): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Takeover Shop', 'takeover-shop');
+        $reply = $this->queuedMessage($this->connectPage($business, $platform, 'page-1'), automatic: false);
+        $this->takeOver($user);
+        Http::fake(['*' => Http::response(['recipient_id' => 'psid-1', 'message_id' => 'mid.OUT.STAFF'])]);
+
+        app()->call([new DispatchMetaPageOutboundMessage($reply->id), 'handle']);
+
+        $this->assertSame(MessageDeliveryStatus::Accepted, $reply->fresh()->delivery_status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_takeover_in_one_tenant_does_not_stop_another_tenants_reply(): void
+    {
+        $platform = PlatformIdentifier::FacebookMessenger;
+        [$userA, $businessA] = $this->memberWithBusiness('Shop A', 'shop-a');
+        [, $businessB] = $this->memberWithBusiness('Shop B', 'shop-b');
+        $replyA = $this->queuedMessage($this->connectPage($businessA, $platform, 'page-a'));
+        $replyB = $this->queuedMessage($this->connectPage($businessB, $platform, 'page-b'));
+        Http::fake(['*' => Http::response(['recipient_id' => 'psid-1', 'message_id' => 'mid.OUT.B'])]);
+
+        app(HumanHandoverService::class)->takeOver($replyA->conversation, $userA);
+        foreach ([$replyA, $replyB] as $reply) {
+            app()->call([new DispatchMetaPageOutboundMessage($reply->id), 'handle']);
+        }
+
+        $this->assertSame(MessageDeliveryStatus::Cancelled, $replyA->fresh()->delivery_status);
+        $this->assertSame(MessageDeliveryStatus::Accepted, $replyB->fresh()->delivery_status);
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/page-b/'));
+    }
+
+    private function takeOver(User $user): void
+    {
+        app(HumanHandoverService::class)->takeOver(Conversation::query()->sole(), $user);
+    }
+
+    private function assertCancelledByTakeover(Message $reply): void
+    {
+        $this->assertSame(ConversationStatus::Assigned, $reply->conversation->fresh()->status);
+        $this->assertSame(MessageDeliveryStatus::Cancelled, $reply->delivery_status);
+        $this->assertStringContainsString('human control', (string) $reply->delivery_error);
+        Http::assertNothingSent();
+    }
+
+    private function queuedMessage(PlatformConnection $connection, bool $automatic = true): Message
+    {
+        $conversation = app(PlatformConversationResolver::class)->findOrCreateForInbound($connection, 'psid-1');
+        $conversation->forceFill(['last_customer_inbound_at' => now()])->save();
+
+        return $conversation->messages()->create([
+            'role' => $automatic ? 'assistant' : 'human',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'Queued message',
+            'auto_reply' => $automatic,
+            'delivery_status' => MessageDeliveryStatus::Queued,
+        ]);
+    }
+
+    private function mockAi(string $reply, ?Closure $onAnswer = null): void
     {
         $provider = Mockery::mock(AIProviderInterface::class);
         $provider->shouldReceive('name')->andReturn('gemini');
         $provider->shouldReceive('supportsVision')->andReturn(false);
         $provider->shouldReceive('complete')
-            ->andReturnUsing(function (string $systemPrompt) use ($reply) {
+            ->andReturnUsing(function (string $systemPrompt) use ($reply, $onAnswer) {
                 if (AiProviderTestResponses::isOrderExtractionPrompt($systemPrompt)) {
                     return AiProviderTestResponses::notReadyExtraction();
+                }
+
+                if ($onAnswer !== null) {
+                    $onAnswer();
                 }
 
                 return new AiProviderResponse(
@@ -215,6 +340,8 @@ class MetaPageMessagingTest extends TestCase
 
     private function connectPage(Business $business, PlatformIdentifier $platform, string $pageId)
     {
+        $this->activateChatbot($business);
+
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => $platform,
             'external_account_id' => $pageId,

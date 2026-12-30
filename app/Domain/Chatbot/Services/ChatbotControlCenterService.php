@@ -30,6 +30,7 @@ class ChatbotControlCenterService
         private readonly AiUsageBillingService $aiUsageBilling,
         private readonly PlatformOperationalHealthService $operationalHealth,
         private readonly BusinessKnowledgeGateService $knowledgeGate,
+        private readonly ChatbotAutomationGate $automationGate,
     ) {}
 
     /**
@@ -222,7 +223,10 @@ class ChatbotControlCenterService
 
         // Deactivation remains ungated (incomplete/stale knowledge must not block pause).
         return DB::transaction(function () use ($business): ChatbotSetting {
-            return $this->persistStatusLocked($business, ChatbotStatus::Paused);
+            $setting = $this->persistStatusLocked($business, ChatbotStatus::Paused);
+            $this->automationGate->cancelQueuedAutomaticMessages((int) $business->id);
+
+            return $setting;
         });
     }
 

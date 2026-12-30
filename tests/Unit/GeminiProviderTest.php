@@ -213,6 +213,98 @@ class GeminiProviderTest extends TestCase
         $this->assertSame(88, $response->usage->totalTokens);
     }
 
+    public function test_cached_thinking_and_audio_tokens_are_captured(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
+                'status' => 'completed',
+                'usage' => [
+                    'total_input_tokens' => 500,
+                    'total_cached_tokens' => 200,
+                    'total_output_tokens' => 30,
+                    'total_thought_tokens' => 12,
+                    'total_tokens' => 542,
+                    'input_tokens_by_modality' => [
+                        ['modality' => 'text', 'tokens' => 340],
+                        ['modality' => 'audio', 'tokens' => 160],
+                    ],
+                    'cached_tokens_by_modality' => [['modality' => 'text', 'tokens' => 200]],
+                ],
+                'steps' => [['type' => 'model_output', 'content' => [['type' => 'text', 'text' => 'OK']]]],
+            ]),
+        ]);
+
+        $usage = $this->provider()->complete('system', 'ping')->usage;
+
+        $this->assertSame(200, $usage->cachedInputTokens);
+        $this->assertSame(12, $usage->thinkingTokens);
+        $this->assertSame(160, $usage->audioInputTokens);
+        $this->assertSame(0, $usage->cachedAudioInputTokens);
+    }
+
+    public function test_generate_content_usage_metadata_is_captured(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
+                'status' => 'completed',
+                'usageMetadata' => [
+                    'promptTokenCount' => 500,
+                    'cachedContentTokenCount' => 200,
+                    'candidatesTokenCount' => 30,
+                    'thoughtsTokenCount' => 12,
+                    'totalTokenCount' => 542,
+                ],
+                'steps' => [['type' => 'model_output', 'content' => [['type' => 'text', 'text' => 'OK']]]],
+            ]),
+        ]);
+
+        $usage = $this->provider()->complete('system', 'ping')->usage;
+
+        $this->assertSame([500, 200, 30, 12, 542], [
+            $usage->inputTokens, $usage->cachedInputTokens, $usage->outputTokens, $usage->thinkingTokens, $usage->totalTokens,
+        ]);
+        $this->assertNull($usage->audioInputTokens);
+    }
+
+    public function test_incomplete_answer_keeps_its_billed_usage(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
+                'status' => 'incomplete',
+                'usage' => ['total_input_tokens' => 50, 'total_output_tokens' => 9, 'total_tokens' => 59],
+            ]),
+        ]);
+
+        try {
+            $this->provider()->complete('system', 'ping');
+            $this->fail('Expected AiGatewayException');
+        } catch (AiGatewayException $e) {
+            $this->assertSame(50, $e->usage?->inputTokens);
+            $this->assertSame(9, $e->usage?->outputTokens);
+        }
+    }
+
+    public function test_audio_is_sent_inline_even_when_vision_is_off(): void
+    {
+        config(['ai.vision_enabled' => false]);
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response([
+                'status' => 'completed',
+                'steps' => [['type' => 'model_output', 'content' => [['type' => 'text', 'text' => 'OK']]]],
+            ]),
+        ]);
+
+        $this->provider()->complete('system', 'Transcribe', ['attachments' => [
+            ['type' => 'audio', 'mime_type' => 'audio/ogg', 'base64' => 'QUJD'],
+            ['type' => 'image', 'mime_type' => 'image/jpeg', 'base64' => 'QUJD'],
+        ]]);
+
+        Http::assertSent(fn ($request): bool => $request->data()['input'][0]['content'] === [
+            ['type' => 'text', 'text' => 'Transcribe'],
+            ['type' => 'audio', 'mime_type' => 'audio/ogg', 'data' => 'QUJD'],
+        ]);
+    }
+
     public function test_missing_api_key_is_configuration_failure(): void
     {
         config(['ai.gemini.api_key' => null]);

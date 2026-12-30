@@ -25,6 +25,7 @@ use App\Domain\Integrations\Feeder\Models\FeederConnection;
 use App\Domain\Inventory\Models\StockMovement;
 use App\Domain\Media\Contracts\AudioTranscriptionInterface;
 use App\Domain\Media\Contracts\ProviderMediaDownloaderInterface;
+use App\Domain\Media\Services\GeminiAudioTranscriptionService;
 use App\Domain\Media\Services\MockAudioTranscriptionService;
 use App\Domain\Media\Services\UnavailableAudioTranscriptionService;
 use App\Domain\Orders\Models\Order;
@@ -90,6 +91,7 @@ class AppServiceProvider extends ServiceProvider
 
             return match ($driver) {
                 'mock' => new MockAudioTranscriptionService,
+                'gemini' => $this->app->make(GeminiAudioTranscriptionService::class),
                 default => new UnavailableAudioTranscriptionService,
             };
         });

@@ -4,8 +4,8 @@ namespace App\Domain\AI\Services;
 
 use App\Domain\AI\Data\AiGatewayRequest;
 use App\Domain\AI\Data\AiGatewayResult;
+use App\Domain\AI\Data\AiTokenUsage;
 use App\Domain\AI\Enums\AiRequestOutcome;
-use App\Domain\AI\Enums\AiTokenUsageSource;
 use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\AI\Models\AiRequestEvent;
 use Illuminate\Support\Facades\Log;
@@ -20,11 +20,16 @@ use Throwable;
  */
 class AiRequestTelemetry
 {
+    public function __construct(
+        private readonly AiCostCalculator $costs = new AiCostCalculator,
+    ) {}
+
     /**
      * @param  array<string, mixed>  $extra
      */
     public function recordSuccess(AiGatewayRequest $request, AiGatewayResult $result, array $extra = []): void
     {
+        $costFields = $this->costFields($request, $result->model, $result->usage);
         $context = array_merge([
             'event' => 'ai_gateway_request',
             'outcome' => $result->outcome->value,
@@ -40,7 +45,7 @@ class AiRequestTelemetry
             'input_tokens' => $result->usage->inputTokens,
             'output_tokens' => $result->usage->outputTokens,
             'total_tokens' => $result->usage->totalTokens,
-        ], $extra);
+        ], $costFields, $extra);
 
         $this->safeLog('info', 'ai.gateway.request', $context);
         $this->safePersist([
@@ -58,6 +63,7 @@ class AiRequestTelemetry
             'input_tokens' => $result->usage->inputTokens,
             'output_tokens' => $result->usage->outputTokens,
             'total_tokens' => $result->usage->totalTokens,
+            ...$costFields,
             'created_at' => now(),
         ]);
     }
@@ -76,6 +82,8 @@ class AiRequestTelemetry
         ?AiGatewayException $exception = null,
         array $extra = [],
     ): void {
+        $usage = $exception?->usage ?? AiTokenUsage::unavailable();
+        $costFields = $this->costFields($request, $model, $usage);
         $context = array_merge([
             'event' => 'ai_gateway_request',
             'outcome' => $outcome->value,
@@ -93,7 +101,11 @@ class AiRequestTelemetry
             'error_code' => $exception !== null
                 ? mb_substr($this->redact($exception->getMessage()), 0, 180)
                 : null,
-        ], $extra);
+            'token_usage_source' => $usage->source->value,
+            'input_tokens' => $usage->inputTokens,
+            'output_tokens' => $usage->outputTokens,
+            'total_tokens' => $usage->totalTokens,
+        ], $costFields, $extra);
 
         $this->safeLog('warning', 'ai.gateway.request', $context);
         $this->safePersist([
@@ -107,12 +119,39 @@ class AiRequestTelemetry
             'duration_ms' => max(0, $durationMs),
             'retryable' => $exception?->isRetryable(),
             'http_status' => $exception?->httpStatus,
-            'token_usage_source' => AiTokenUsageSource::Unavailable->value,
-            'input_tokens' => null,
-            'output_tokens' => null,
-            'total_tokens' => null,
+            'token_usage_source' => $usage->source->value,
+            'input_tokens' => $usage->inputTokens,
+            'output_tokens' => $usage->outputTokens,
+            'total_tokens' => $usage->totalTokens,
+            ...$costFields,
             'created_at' => now(),
         ]);
+    }
+
+    /**
+     * @return array<string, int|string|null>
+     */
+    private function costFields(AiGatewayRequest $request, ?string $model, AiTokenUsage $usage): array
+    {
+        $cost = null;
+
+        try {
+            $attachments = (array) ($request->options['attachments'] ?? []);
+            $sentAudio = in_array('audio', array_column($attachments, 'type'), true);
+            $cost = $this->costs->costUsd($model, $usage, $sentAudio);
+        } catch (Throwable) {
+            // A bad price entry must never break the reply path; cost stays unknown.
+        }
+
+        return [
+            'reply_key' => $request->replyKey,
+            'purpose' => $request->purpose,
+            'cached_input_tokens' => $usage->cachedInputTokens,
+            'audio_input_tokens' => $usage->audioInputTokens,
+            'thinking_tokens' => $usage->thinkingTokens,
+            'cost_usd' => $cost,
+            'price_version' => $cost !== null ? $this->costs->priceVersion() : null,
+        ];
     }
 
     /**

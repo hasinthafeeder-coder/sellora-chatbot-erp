@@ -28,6 +28,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Mockery;
+use Tests\Support\ActivatesChatbot;
 use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
@@ -36,6 +37,7 @@ use Tests\TestCase;
  */
 class WhatsAppMessagingTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
@@ -455,6 +457,8 @@ class WhatsAppMessagingTest extends TestCase
 
     private function connectWhatsApp(Business $business, string $phoneNumberId)
     {
+        $this->activateChatbot($business);
+
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,
             'external_account_id' => $phoneNumberId,

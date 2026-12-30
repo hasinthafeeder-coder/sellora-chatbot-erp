@@ -4,6 +4,7 @@ namespace App\Domain\Conversations\Services;
 
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\AI\Support\AiReplyKey;
 use App\Domain\Billing\Services\AiUsageBillingService;
 use App\Domain\Billing\Services\AiUsageEligibilityService;
 use App\Domain\Businesses\Models\Business;
@@ -229,6 +230,7 @@ class ConversationManager
             $content,
             $geminiHistory,
             (int) $conversation->id,
+            AiReplyKey::for($customerMessage->provider_message_id, (int) $customerMessage->id),
         );
 
         if ($result->failed()) {

@@ -7,6 +7,7 @@ use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Data\AiGatewayRequest;
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\AI\Support\AiReplyKey;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Services\SalesContextService;
@@ -17,6 +18,7 @@ use App\Domain\Media\Contracts\AudioTranscriptionInterface;
 use App\Domain\Media\Contracts\ProviderMediaDownloaderInterface;
 use App\Domain\Media\Data\StoredMediaAsset;
 use App\Domain\Media\Exceptions\MediaException;
+use App\Domain\Media\Support\InboundMediaPrompts;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -46,6 +48,7 @@ class InboundMediaMessageService
         Business $business,
         string $providerMediaId,
         ?string $caption = null,
+        ?string $providerMessageId = null,
     ): array {
         $asset = $this->downloader->downloadInboundMedia($connection, $providerMediaId, 'image');
 
@@ -84,11 +87,9 @@ class InboundMediaMessageService
         try {
             $bytes = $this->storage->readBytes($asset);
             $context = $this->salesContext->buildForBusiness($business);
-            $systemPrompt = $this->visionSystemPrompt($this->salesContext->renderPromptContext($context));
+            $systemPrompt = InboundMediaPrompts::visionSystemPrompt($this->salesContext->renderPromptContext($context));
             $captionTrimmed = trim((string) $caption);
-            $userMessage = $captionTrimmed !== ''
-                ? 'Customer caption: '.$captionTrimmed."\n\nInterpret whether this photo may match any product in the business catalog. Never claim stock availability from the image alone."
-                : 'The customer sent a product photo. Interpret whether it may match catalog items. Never claim stock availability from the image alone.';
+            $userMessage = InboundMediaPrompts::visionUserMessage($captionTrimmed);
 
             $result = $this->gateway->generate(new AiGatewayRequest(
                 systemPrompt: $systemPrompt,
@@ -102,6 +103,8 @@ class InboundMediaMessageService
                         'base64' => base64_encode($bytes),
                     ]],
                 ],
+                replyKey: AiReplyKey::for($providerMessageId),
+                purpose: 'vision',
             ));
 
             $interpretation = trim($result->text);
@@ -114,7 +117,7 @@ class InboundMediaMessageService
             }
 
             // Structured customer-facing text for ConversationManager — not a final reply.
-            $text = $this->buildImageCustomerText($captionTrimmed !== '' ? $captionTrimmed : null, $interpretation);
+            $text = InboundMediaPrompts::imageCustomerText($captionTrimmed !== '' ? $captionTrimmed : null, $interpretation);
 
             return [
                 'text' => $text,
@@ -162,6 +165,7 @@ class InboundMediaMessageService
         Conversation $conversation,
         Business $business,
         string $providerMediaId,
+        ?string $providerMessageId = null,
     ): array {
         $asset = $this->downloader->downloadInboundMedia($connection, $providerMediaId, 'audio');
 
@@ -190,7 +194,12 @@ class InboundMediaMessageService
         }
 
         try {
-            $result = $this->transcription->transcribe($asset, (int) $business->id);
+            $result = $this->transcription->transcribe(
+                $asset,
+                (int) $business->id,
+                (int) $conversation->id,
+                AiReplyKey::for($providerMessageId),
+            );
             if (! $result->success || trim($result->text) === '') {
                 $this->safeHandover(
                     $conversation,
@@ -239,43 +248,6 @@ class InboundMediaMessageService
                 'handover' => true,
             ];
         }
-    }
-
-    /**
-     * Build the customer-turn text that ConversationManager will process.
-     * Preserves the original caption when present.
-     */
-    private function buildImageCustomerText(?string $caption, string $interpretation): string
-    {
-        $parts = ['Customer sent a photo.'];
-
-        if ($caption !== null && trim($caption) !== '') {
-            $parts[] = 'Caption: '.trim($caption);
-        }
-
-        $parts[] = 'Photo interpretation: '.trim($interpretation);
-
-        return implode("\n", $parts);
-    }
-
-    private function visionSystemPrompt(string $catalogBlock): string
-    {
-        return <<<PROMPT
-You are Sellora's vision interpreter for a tenant sales assistant.
-
-Produce a concise structured interpretation of the customer-sent photo for downstream sales handling.
-Do NOT write the final customer-facing reply.
-Do NOT confirm orders, invent quotes, or claim stock from the image alone.
-
-Rules:
-- Ground observations only in the approved business catalog and knowledge below.
-- Never invent products, prices, or stock levels.
-- Never claim the image proves identity or availability when evidence is insufficient.
-- If unsure, say so clearly.
-- Keep the interpretation concise.
-
-{$catalogBlock}
-PROMPT;
     }
 
     private function safeHandover(Conversation $conversation, HandoverReason $reason, string $note): void

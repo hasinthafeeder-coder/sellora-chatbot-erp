@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\ActivatesChatbot;
 use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
@@ -34,6 +35,7 @@ use Tests\TestCase;
  */
 class MetaWebhookTenantRoutingTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const SECRET = 'test-app-secret';
@@ -328,6 +330,8 @@ class MetaWebhookTenantRoutingTest extends TestCase
 
     private function connect(Business $business, PlatformIdentifier $platform, string $accountId, string $token): PlatformConnection
     {
+        $this->activateChatbot($business);
+
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => $platform,
             'external_account_id' => $accountId,

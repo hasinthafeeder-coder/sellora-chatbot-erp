@@ -6,6 +6,8 @@ use App\Domain\AI\Enums\AiTokenUsageSource;
 
 /**
  * Token usage for operational cost analysis only — not a tenant billing charge.
+ *
+ * inputTokens includes cached and audio tokens. outputTokens excludes thinking tokens.
  */
 final class AiTokenUsage
 {
@@ -14,6 +16,10 @@ final class AiTokenUsage
         public readonly ?int $inputTokens = null,
         public readonly ?int $outputTokens = null,
         public readonly ?int $totalTokens = null,
+        public readonly ?int $cachedInputTokens = null,
+        public readonly ?int $thinkingTokens = null,
+        public readonly ?int $audioInputTokens = null,
+        public readonly ?int $cachedAudioInputTokens = null,
     ) {}
 
     public static function unavailable(): self
@@ -22,7 +28,7 @@ final class AiTokenUsage
     }
 
     /**
-     * @param  array{input?: int|null, output?: int|null, total?: int|null}  $counts
+     * @param  array{input?: mixed, output?: mixed, total?: mixed, cached?: mixed, thinking?: mixed, audio?: mixed, cached_audio?: mixed}  $counts
      */
     public static function providerReported(array $counts): self
     {
@@ -39,6 +45,10 @@ final class AiTokenUsage
             inputTokens: $input,
             outputTokens: $output,
             totalTokens: $total,
+            cachedInputTokens: self::nonNegativeIntOrNull($counts['cached'] ?? null),
+            thinkingTokens: self::nonNegativeIntOrNull($counts['thinking'] ?? null),
+            audioInputTokens: self::nonNegativeIntOrNull($counts['audio'] ?? null),
+            cachedAudioInputTokens: self::nonNegativeIntOrNull($counts['cached_audio'] ?? null),
         );
     }
 
@@ -54,7 +64,10 @@ final class AiTokenUsage
      *     source: string,
      *     input_tokens: int|null,
      *     output_tokens: int|null,
-     *     total_tokens: int|null
+     *     total_tokens: int|null,
+     *     cached_input_tokens: int|null,
+     *     thinking_tokens: int|null,
+     *     audio_input_tokens: int|null
      * }
      */
     public function toArray(): array
@@ -64,6 +77,9 @@ final class AiTokenUsage
             'input_tokens' => $this->inputTokens,
             'output_tokens' => $this->outputTokens,
             'total_tokens' => $this->totalTokens,
+            'cached_input_tokens' => $this->cachedInputTokens,
+            'thinking_tokens' => $this->thinkingTokens,
+            'audio_input_tokens' => $this->audioInputTokens,
         ];
     }
 

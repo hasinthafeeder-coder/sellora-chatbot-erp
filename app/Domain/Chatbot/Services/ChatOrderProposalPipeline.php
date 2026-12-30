@@ -6,6 +6,7 @@ use App\Domain\AI\Contracts\AiGatewayInterface;
 use App\Domain\AI\Data\AiGatewayRequest;
 use App\Domain\AI\Exceptions\AiGatewayException;
 use App\Domain\AI\Services\PromptLoader;
+use App\Domain\AI\Support\AiReplyKey;
 use App\Domain\AI\Support\AiRequestTimeBudget;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Actions\CreateProposedOrderAction;
@@ -338,7 +339,10 @@ class ChatOrderProposalPipeline
         }
 
         $systemPrompt = $this->buildExtractionSystemPrompt($business);
-        $userMessage = $this->buildExtractionUserMessage($customerMessage, $assistantMessage);
+        $userMessage = $this->buildExtractionUserMessage(
+            (string) $customerMessage->content,
+            (string) $assistantMessage->content,
+        );
 
         try {
             $result = $this->gateway->generate(new AiGatewayRequest(
@@ -348,8 +352,9 @@ class ChatOrderProposalPipeline
                 correlationId: (string) Str::uuid(),
                 businessId: (int) $business->id,
                 conversationId: (int) $conversation->id,
+                replyKey: AiReplyKey::for($customerMessage->provider_message_id, (int) $customerMessage->id),
+                purpose: 'order_extraction',
                 options: [
-                    'purpose' => 'order_extraction',
                     'timeout' => $extractionTimeout,
                     'connect_timeout' => min(3, (int) config('ai.gemini.connect_timeout', 5)),
                     // Extraction must not multiply wall time with gateway retries.
@@ -390,7 +395,7 @@ class ChatOrderProposalPipeline
         return $decoded;
     }
 
-    private function buildExtractionSystemPrompt(Business $business): string
+    public function buildExtractionSystemPrompt(Business $business): string
     {
         $base = $this->prompts->load('extraction', 'order_extraction_v1');
         $facts = $this->salesContext->toExtractionPromptContext($business);
@@ -398,17 +403,17 @@ class ChatOrderProposalPipeline
         return trim($base)."\n\n".$facts;
     }
 
-    private function buildExtractionUserMessage(Message $customerMessage, Message $assistantMessage): string
+    public function buildExtractionUserMessage(string $customerText, string $assistantText): string
     {
         return implode("\n", [
             'Extract a structured order proposal from this turn.',
             'Return JSON only.',
             '',
             'Latest customer message:',
-            $customerMessage->content,
+            $customerText,
             '',
             'Assistant reply (context only; not authority for products or prices):',
-            $assistantMessage->content,
+            $assistantText,
         ]);
     }
 

@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Tests\Support\ActivatesChatbot;
 use Tests\TestCase;
 
 /**
@@ -33,6 +34,7 @@ use Tests\TestCase;
  */
 class WhatsAppManualConnectionTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
@@ -361,6 +363,7 @@ class WhatsAppManualConnectionTest extends TestCase
     public function test_disconnect_stops_outbound_and_preserves_conversation_history(): void
     {
         [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $this->activateChatbot($business);
 
         $connection = app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,
@@ -419,6 +422,7 @@ class WhatsAppManualConnectionTest extends TestCase
     public function test_queued_outbound_rechecks_connection_before_send(): void
     {
         [, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
+        $this->activateChatbot($business);
 
         $connection = app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,

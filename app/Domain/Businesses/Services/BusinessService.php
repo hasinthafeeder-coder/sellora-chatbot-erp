@@ -4,6 +4,7 @@ namespace App\Domain\Businesses\Services;
 
 use App\Domain\Billing\Services\BillingOwnerService;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Chatbot\Services\ChatbotAutomationGate;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -16,6 +17,7 @@ class BusinessService
 {
     public function __construct(
         private readonly BillingOwnerService $billingOwners,
+        private readonly ChatbotAutomationGate $automationGate,
     ) {}
 
     /**
@@ -203,8 +205,9 @@ class BusinessService
     /**
      * Deactivate a business account. Idempotent when already inactive.
      *
-     * Only mutates is_active. Does not delete the business or cascade status to
-     * related tenant records. Existing BusinessContext checks reject inactive businesses.
+     * Mutates is_active and cancels the tenant's queued automatic messages. Does not delete
+     * the business or cascade status to related tenant records. Existing BusinessContext
+     * checks reject inactive businesses; ChatbotAutomationGate and AiGateway stop its bot.
      */
     public function deactivate(Business $business): Business
     {
@@ -212,9 +215,12 @@ class BusinessService
             return $business;
         }
 
-        $business->is_active = false;
-        $business->save();
+        return DB::transaction(function () use ($business): Business {
+            $business->is_active = false;
+            $business->save();
+            $this->automationGate->cancelQueuedAutomaticMessages((int) $business->id);
 
-        return $business->refresh();
+            return $business->refresh();
+        });
     }
 }

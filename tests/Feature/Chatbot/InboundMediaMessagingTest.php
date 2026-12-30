@@ -6,6 +6,8 @@ use App\Domain\AI\Contracts\AIProviderInterface;
 use App\Domain\AI\Data\AiProviderResponse;
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\AI\Models\AiRequestEvent;
+use App\Domain\AI\Support\AiReplyKey;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
@@ -31,6 +33,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
+use Tests\Support\ActivatesChatbot;
 use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
@@ -39,6 +42,7 @@ use Tests\TestCase;
  */
 class InboundMediaMessagingTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
@@ -118,6 +122,94 @@ class InboundMediaMessagingTest extends TestCase
         $this->assertSame(MessageDeliveryStatus::Accepted, $assistant->delivery_status);
         $this->assertSame(1, $visionCalls);
         $this->assertGreaterThanOrEqual(1, $salesCalls);
+    }
+
+    public function test_all_ai_calls_behind_an_image_reply_share_one_reply_key_with_cost(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+        $this->fakeGeminiAndWhatsApp('media-img-cost', 'image/jpeg', $this->tinyJpegBytes());
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundImagePayload('wamid.IN.COST.IMG', 'media-img-cost', 'Meka thiyenawada?'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertReplyCalls($business, 'wamid.IN.COST.IMG', ['vision', 'sales_reply', 'order_extraction']);
+    }
+
+    public function test_all_ai_calls_behind_a_voice_reply_share_one_reply_key_with_cost(): void
+    {
+        config(['ai.transcription_driver' => 'gemini']);
+        $this->app->forgetInstance(AudioTranscriptionInterface::class);
+
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+        $this->fakeGeminiAndWhatsApp('media-aud-cost', 'audio/ogg', 'OggS-fake-audio-bytes');
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundAudioPayload('wamid.IN.COST.AUD', 'media-aud-cost'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertReplyCalls($business, 'wamid.IN.COST.AUD', ['transcription', 'sales_reply', 'order_extraction']);
+        $this->assertSame('Gemini says hello', Message::query()->where('role', 'customer')->sole()->content);
+    }
+
+    /**
+     * @param  list<string>  $purposes
+     */
+    private function assertReplyCalls(Business $business, string $providerMessageId, array $purposes): void
+    {
+        $events = AiRequestEvent::query()->orderBy('id')->get();
+
+        $this->assertSame($purposes, $events->pluck('purpose')->all());
+        $this->assertSame([AiReplyKey::for($providerMessageId)], $events->pluck('reply_key')->unique()->values()->all());
+        $this->assertSame([$business->id], $events->pluck('business_id')->unique()->values()->all());
+
+        foreach ($events as $event) {
+            $this->assertSame([100, 40, 10, 5], [
+                $event->input_tokens, $event->cached_input_tokens, $event->output_tokens, $event->thinking_tokens,
+            ]);
+            // (60 x 0.30 + 40 x 0.03 + 15 x 2.50) / 1,000,000
+            $this->assertSame('0.0000567000', $event->cost_usd);
+            $this->assertSame(config('ai_pricing.version'), $event->price_version);
+        }
+    }
+
+    private function fakeGeminiAndWhatsApp(string $mediaId, string $mime, string $bytes): void
+    {
+        config(['ai.gemini.api_key' => 'test-gemini-key', 'ai.gemini.model' => 'gemini-3.5-flash-lite']);
+
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => fn (Request $request) => Http::response([
+                'status' => 'completed',
+                'model' => 'gemini-3.5-flash-lite',
+                'usage' => [
+                    'total_input_tokens' => 100,
+                    'total_cached_tokens' => 40,
+                    'total_output_tokens' => 10,
+                    'total_thought_tokens' => 5,
+                    'total_tokens' => 115,
+                ],
+                'steps' => [['type' => 'model_output', 'content' => [[
+                    'type' => 'text',
+                    'text' => AiProviderTestResponses::isOrderExtractionPrompt((string) $request->data()['system_instruction'])
+                        ? AiProviderTestResponses::notReadyExtraction()->text
+                        : 'Gemini says hello',
+                ]]]],
+            ]),
+            "graph.facebook.com/*/{$mediaId}" => Http::response([
+                'url' => 'https://scontent.xx.fbcdn.net/v/file.bin',
+                'mime_type' => $mime,
+            ]),
+            'scontent.xx.fbcdn.net/*' => Http::response($bytes),
+            'graph.facebook.com/*/phone-media/messages' => Http::response(['messages' => [['id' => 'wamid.OUT.COST']]]),
+        ]);
     }
 
     public function test_inbound_image_does_not_queue_product_image_or_photo_request_handover(): void
@@ -1095,6 +1187,8 @@ class InboundMediaMessagingTest extends TestCase
 
     private function connectWhatsApp(Business $business, string $phoneNumberId)
     {
+        $this->activateChatbot($business);
+
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,
             'external_account_id' => $phoneNumberId,

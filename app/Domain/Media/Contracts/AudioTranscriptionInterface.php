@@ -19,5 +19,10 @@ interface AudioTranscriptionInterface
     /**
      * @throws MediaException
      */
-    public function transcribe(StoredMediaAsset $asset, ?int $businessId = null): TranscriptionResult;
+    public function transcribe(
+        StoredMediaAsset $asset,
+        ?int $businessId = null,
+        ?int $conversationId = null,
+        ?string $replyKey = null,
+    ): TranscriptionResult;
 }

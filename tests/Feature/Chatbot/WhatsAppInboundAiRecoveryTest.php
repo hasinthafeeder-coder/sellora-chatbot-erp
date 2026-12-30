@@ -31,6 +31,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Mockery;
+use Tests\Support\ActivatesChatbot;
 use Tests\Support\AiProviderTestResponses;
 use Tests\TestCase;
 
@@ -39,6 +40,7 @@ use Tests\TestCase;
  */
 class WhatsAppInboundAiRecoveryTest extends TestCase
 {
+    use ActivatesChatbot;
     use RefreshDatabase;
 
     private const TEST_ROLE = 'member';
@@ -427,6 +429,8 @@ class WhatsAppInboundAiRecoveryTest extends TestCase
 
     private function connectWhatsApp(Business $business, string $phoneNumberId)
     {
+        $this->activateChatbot($business);
+
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,
             'external_account_id' => $phoneNumberId,

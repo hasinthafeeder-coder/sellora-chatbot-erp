@@ -74,11 +74,30 @@ return [
     | Vision / transcription
     |--------------------------------------------------------------------------
     |
-    | Vision uses the configured AI provider when enabled. Transcription has no
-    | live provider in this pass — default is "unavailable"; tests use "mock".
+    | Vision uses the configured AI provider when enabled. Transcription drivers:
+    | "unavailable" (default; staff handle voice notes), "gemini", or "mock" (tests).
     |
     */
     'vision_enabled' => filter_var(env('AI_VISION_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
     'transcription_driver' => env('AI_TRANSCRIPTION_DRIVER', 'unavailable'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Model benchmark (sellora:ai-benchmark)
+    |--------------------------------------------------------------------------
+    |
+    | Models are compared with the live prompts. Prices are in config/ai_pricing.php.
+    | Voice notes and photos stay in private storage because they may be personal.
+    |
+    */
+    'benchmark' => [
+        'models' => array_values(array_filter(array_map('trim', explode(',', (string) env(
+            'AI_BENCHMARK_MODELS',
+            'gemini-2.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash-lite',
+        ))))),
+        'cases_path' => resource_path('ai/benchmark/cases.json'),
+        'media_path' => storage_path('app/private/ai-benchmark-media'),
+        'output_path' => storage_path('app/private/ai-benchmarks'),
+    ],
 
 ];

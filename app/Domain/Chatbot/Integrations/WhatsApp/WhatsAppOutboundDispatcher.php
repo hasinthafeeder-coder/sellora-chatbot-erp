@@ -7,6 +7,7 @@ use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Jobs\DispatchWhatsAppOutboundMessage;
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Chatbot\Services\ChatbotAutomationGate;
 use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
@@ -30,6 +31,7 @@ class WhatsAppOutboundDispatcher
         private readonly WhatsAppCloudApiClient $client,
         private readonly WhatsAppMessagingWindow $window,
         private readonly ModuleEntitlementService $entitlements,
+        private readonly ChatbotAutomationGate $automationGate,
     ) {}
 
     public function queueIfApplicable(Message $message, bool $async = true): Message
@@ -80,6 +82,10 @@ class WhatsAppOutboundDispatcher
             MessageDeliveryStatus::Cancelled,
         ], true)) {
             return $message;
+        }
+
+        if ($this->automaticSendBlocked($message, (int) $conversation->business_id)) {
+            return $this->markCancelled($message, ChatbotAutomationGate::CANCEL_REASON);
         }
 
         $message->delivery_status = MessageDeliveryStatus::Queued;
@@ -167,6 +173,13 @@ class WhatsAppOutboundDispatcher
                         $message,
                         'Automatic reply cancelled — the Chatbot module is disabled for this business.'
                     ),
+                ];
+            }
+
+            if ($this->automaticSendBlocked($message, (int) $conversation->business_id)) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markCancelled($message, ChatbotAutomationGate::CANCEL_REASON),
                 ];
             }
 
@@ -262,7 +275,7 @@ class WhatsAppOutboundDispatcher
      *     template_name: ?string,
      *     template_language: string,
      *     connection_id: int,
-     *     business_id?: int,
+     *     business_id: int,
      *     outbound_media?: ?array<string, mixed>
      * }  $snapshot
      */
@@ -285,9 +298,19 @@ class WhatsAppOutboundDispatcher
             );
         }
 
+        // Last check before provider HTTP: the chatbot may have been paused since prepareSubmit.
+        // Nothing has reached Meta yet, so a submitted message can safely be cancelled.
+        if ($this->automaticSendBlocked($message, $snapshot['business_id'])) {
+            return $this->markCancelled($message, ChatbotAutomationGate::CANCEL_REASON);
+        }
+
         try {
             if (is_array($snapshot['outbound_media'] ?? null)) {
-                $result = $this->sendOutboundImage($connection, $snapshot);
+                $result = $this->sendOutboundImage($connection, $snapshot, $message);
+
+                if ($result === null) {
+                    return $this->markCancelled($message, ChatbotAutomationGate::CANCEL_REASON);
+                }
             } elseif ($snapshot['use_template']) {
                 $result = $this->client->sendTemplate(
                     $connection,
@@ -366,16 +389,27 @@ class WhatsAppOutboundDispatcher
     }
 
     /**
+     * Automatic messages need an active chatbot; manual staff replies never do.
+     */
+    private function automaticSendBlocked(Message $message, int $businessId): bool
+    {
+        return (bool) $message->auto_reply
+            && ! $this->automationGate->allowsAutomaticMessages($businessId);
+    }
+
+    /**
+     * Returns null when the chatbot was paused during the upload, before the send.
+     *
      * @param  array{
      *     id: int,
      *     content: string,
      *     recipient: string,
-     *     business_id?: int,
+     *     business_id: int,
      *     outbound_media?: ?array<string, mixed>
      * }  $snapshot
-     * @return array{provider_message_id: string, contacts: array<int, mixed>}
+     * @return array{provider_message_id: string, contacts: array<int, mixed>}|null
      */
-    private function sendOutboundImage(PlatformConnection $connection, array $snapshot): array
+    private function sendOutboundImage(PlatformConnection $connection, array $snapshot, Message $message): ?array
     {
         $media = $snapshot['outbound_media'] ?? null;
         if (! is_array($media)) {
@@ -411,6 +445,11 @@ class WhatsAppOutboundDispatcher
             $mime,
             'product.'.$extension,
         );
+
+        // The upload can take seconds and shows the customer nothing; re-check before sending.
+        if ($this->automaticSendBlocked($message, $snapshot['business_id'])) {
+            return null;
+        }
 
         return $this->client->sendImage(
             $connection,

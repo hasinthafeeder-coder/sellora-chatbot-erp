@@ -22,8 +22,12 @@ class UnavailableAudioTranscriptionService implements AudioTranscriptionInterfac
         return false;
     }
 
-    public function transcribe(StoredMediaAsset $asset, ?int $businessId = null): TranscriptionResult
-    {
+    public function transcribe(
+        StoredMediaAsset $asset,
+        ?int $businessId = null,
+        ?int $conversationId = null,
+        ?string $replyKey = null,
+    ): TranscriptionResult {
         throw new MediaException(
             'Audio transcription is not configured on this server.',
             reasonCode: 'transcription_unavailable',

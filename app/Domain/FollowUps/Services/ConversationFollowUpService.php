@@ -5,6 +5,7 @@ namespace App\Domain\FollowUps\Services;
 use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\ModuleEntitlementService;
+use App\Domain\Chatbot\Services\ChatbotAutomationGate;
 use App\Domain\Chatbot\Services\PlatformOutboundRouter;
 use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
@@ -38,6 +39,7 @@ class ConversationFollowUpService
         private readonly FollowUpSettingsService $settings,
         private readonly PlatformOutboundRouter $outbound,
         private readonly ModuleEntitlementService $entitlements,
+        private readonly ChatbotAutomationGate $automationGate,
     ) {}
 
     public function markCustomerActivity(Conversation $conversation): void
@@ -99,6 +101,10 @@ class ConversationFollowUpService
 
         $setting = $this->settings->forBusiness($business);
         if (! $setting->is_enabled || ! $this->entitlements->isEnabled($business, BusinessModule::Chatbot)) {
+            return null;
+        }
+
+        if (! $this->automationGate->allowsAutomaticMessages((int) $business->id)) {
             return null;
         }
 
@@ -180,6 +186,10 @@ class ConversationFollowUpService
             return 0;
         }
 
+        if (! $this->automationGate->allowsAutomaticMessages((int) $business->id)) {
+            return 0;
+        }
+
         $now ??= CarbonImmutable::now($business->timezone ?: 'Asia/Colombo');
         $cutoff = $now->subMinutes((int) $setting->delay_minutes);
 
@@ -238,6 +248,10 @@ class ConversationFollowUpService
 
             if (! $this->entitlements->isEnabled($business, BusinessModule::Chatbot)) {
                 return $this->skip($locked, 'chatbot_module_disabled');
+            }
+
+            if (! $this->automationGate->allowsAutomaticMessages((int) $locked->business_id)) {
+                return $this->skip($locked, 'chatbot_not_active');
             }
 
             if ($conversation->follow_up_opt_out) {

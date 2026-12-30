@@ -7,6 +7,7 @@ use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Jobs\DispatchMetaPageOutboundMessage;
 use App\Domain\Chatbot\Models\PlatformConnection;
+use App\Domain\Chatbot\Services\ChatbotAutomationGate;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
@@ -23,10 +24,13 @@ use Throwable;
  */
 class MetaPageMessagingOutboundDispatcher
 {
+    private const HUMAN_CONTROL_REASON = 'Automatic reply cancelled — conversation is under human control or resolved.';
+
     public function __construct(
         private readonly MetaPageMessagingApiClient $client,
         private readonly MetaPageMessagingWindow $window,
         private readonly ModuleEntitlementService $entitlements,
+        private readonly ChatbotAutomationGate $automationGate,
     ) {}
 
     public function queueIfApplicable(Message $message, bool $async = true): Message
@@ -80,6 +84,10 @@ class MetaPageMessagingOutboundDispatcher
             MessageDeliveryStatus::Cancelled,
         ], true)) {
             return $message;
+        }
+
+        if ($this->automaticSendBlocked($message, (int) $conversation->business_id)) {
+            return $this->markCancelled($message, ChatbotAutomationGate::CANCEL_REASON);
         }
 
         if (! $this->window->isOpen($conversation)) {
@@ -165,6 +173,21 @@ class MetaPageMessagingOutboundDispatcher
                 ];
             }
 
+            if ($conversation !== null
+                && $this->automaticSendBlocked($message, (int) $conversation->business_id)) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markCancelled($message, ChatbotAutomationGate::CANCEL_REASON),
+                ];
+            }
+
+            if ($this->takenOverByHuman($message)) {
+                return [
+                    'skip' => true,
+                    'message' => $this->markCancelled($message, self::HUMAN_CONTROL_REASON),
+                ];
+            }
+
             if ($conversation === null || $connection === null || ! $connection->allowsOutboundDispatch()) {
                 return [
                     'skip' => true,
@@ -206,6 +229,7 @@ class MetaPageMessagingOutboundDispatcher
                 'snapshot' => [
                     'message_id' => $message->id,
                     'connection_id' => $connection->id,
+                    'business_id' => (int) $conversation->business_id,
                     'recipient' => $recipient,
                     'body' => (string) $message->content,
                 ],
@@ -214,12 +238,25 @@ class MetaPageMessagingOutboundDispatcher
     }
 
     /**
-     * @param  array{message_id: int, connection_id: int, recipient: string, body: string}  $snapshot
+     * @param  array{message_id: int, connection_id: int, business_id: int, recipient: string, body: string}  $snapshot
      */
     private function performProviderSend(array $snapshot): Message
     {
         /** @var PlatformConnection $connection */
         $connection = PlatformConnection::query()->whereKey($snapshot['connection_id'])->firstOrFail();
+        /** @var Message $message */
+        $message = Message::query()->whereKey($snapshot['message_id'])->firstOrFail();
+
+        // Last check before provider HTTP: the chatbot may have been paused, or staff may have
+        // taken over, since prepareSubmit. Nothing has reached Meta yet, so a submitted
+        // message can safely be cancelled.
+        if ($this->automaticSendBlocked($message, $snapshot['business_id'])) {
+            return $this->markCancelled($message, ChatbotAutomationGate::CANCEL_REASON);
+        }
+
+        if ($this->takenOverByHuman($message)) {
+            return $this->markCancelled($message, self::HUMAN_CONTROL_REASON);
+        }
 
         try {
             $result = $this->client->sendText(
@@ -265,6 +302,24 @@ class MetaPageMessagingOutboundDispatcher
 
             return $locked->refresh();
         });
+    }
+
+    /**
+     * Automatic messages need an active chatbot; manual staff replies never do.
+     */
+    private function automaticSendBlocked(Message $message, int $businessId): bool
+    {
+        return (bool) $message->auto_reply
+            && ! $this->automationGate->allowsAutomaticMessages($businessId);
+    }
+
+    /**
+     * Automatic messages stop once staff own the conversation. Reads the current status.
+     */
+    private function takenOverByHuman(Message $message): bool
+    {
+        return (bool) $message->auto_reply
+            && Conversation::query()->find($message->conversation_id)?->allowsAutomaticAiReplies() !== true;
     }
 
     private function markCancelled(Message $message, string $reason): Message

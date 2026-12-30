@@ -136,6 +136,8 @@ class GeminiProvider implements AIProviderInterface
             );
         }
 
+        // Read usage first: incomplete or empty answers are still billed.
+        $usage = $this->extractTokenUsage($json);
         $status = $json['status'] ?? null;
         if (is_string($status) && $status !== '' && ! in_array($status, ['completed', 'ok'], true)) {
             throw new AiGatewayException(
@@ -145,11 +147,11 @@ class GeminiProvider implements AIProviderInterface
                 httpStatus: $response->status(),
                 provider: $this->name(),
                 model: $model,
+                usage: $usage,
             );
         }
 
-        $text = $this->extractAssistantText($json, $model);
-        $usage = $this->extractTokenUsage($json);
+        $text = $this->extractAssistantText($json, $model, $usage);
         $providerRequestId = $this->extractProviderRequestId($json);
         $resolvedModel = is_string($json['model'] ?? null) && $json['model'] !== ''
             ? (string) $json['model']
@@ -220,7 +222,7 @@ class GeminiProvider implements AIProviderInterface
         ];
 
         $attachments = $options['attachments'] ?? [];
-        if (is_array($attachments) && $this->supportsVision()) {
+        if (is_array($attachments)) {
             foreach ($attachments as $attachment) {
                 if (! is_array($attachment)) {
                     continue;
@@ -230,17 +232,20 @@ class GeminiProvider implements AIProviderInterface
                 $mime = strtolower((string) ($attachment['mime_type'] ?? ''));
                 $base64 = (string) ($attachment['base64'] ?? '');
 
-                if ($type !== 'image' || $base64 === '' || $mime === '') {
+                $allowed = match ($type) {
+                    'image' => $this->supportsVision()
+                        && in_array($mime, (array) config('sellora.media.inbound_image_mimes', []), true),
+                    'audio' => str_starts_with($mime, 'audio/'),
+                    default => false,
+                };
+
+                if (! $allowed || $base64 === '') {
                     continue;
                 }
 
-                if (! in_array($mime, (array) config('sellora.media.inbound_image_mimes', []), true)) {
-                    continue;
-                }
-
-                // Gemini Interactions inline image part (no remote URL fetching).
+                // Gemini Interactions inline media part (no remote URL fetching).
                 $content[] = [
-                    'type' => 'image',
+                    'type' => $type,
                     'mime_type' => $mime,
                     'data' => $base64,
                 ];
@@ -258,7 +263,7 @@ class GeminiProvider implements AIProviderInterface
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function extractAssistantText(array $payload, string $model): string
+    private function extractAssistantText(array $payload, string $model, AiTokenUsage $usage): string
     {
         $steps = $payload['steps'] ?? null;
 
@@ -269,6 +274,7 @@ class GeminiProvider implements AIProviderInterface
                 retryable: false,
                 provider: $this->name(),
                 model: $model,
+                usage: $usage,
             );
         }
 
@@ -303,6 +309,7 @@ class GeminiProvider implements AIProviderInterface
                 retryable: false,
                 provider: $this->name(),
                 model: $model,
+                usage: $usage,
             );
         }
 
@@ -316,6 +323,7 @@ class GeminiProvider implements AIProviderInterface
                 retryable: false,
                 provider: $this->name(),
                 model: $model,
+                usage: $usage,
             );
         }
 
@@ -388,6 +396,10 @@ class GeminiProvider implements AIProviderInterface
                     ?? $usage['candidatesTokenCount']
                     ?? null,
                 'total' => $usage['total_tokens'] ?? $usage['totalTokenCount'] ?? null,
+                'cached' => $usage['total_cached_tokens'] ?? $usage['cachedContentTokenCount'] ?? null,
+                'thinking' => $usage['total_thought_tokens'] ?? $usage['thoughtsTokenCount'] ?? null,
+                'audio' => $this->audioTokens($usage['input_tokens_by_modality'] ?? null, 'tokens'),
+                'cached_audio' => $this->audioTokens($usage['cached_tokens_by_modality'] ?? null, 'tokens'),
             ]);
 
             if ($reported->isProviderReported()) {
@@ -401,10 +413,33 @@ class GeminiProvider implements AIProviderInterface
                 'input' => $meta['promptTokenCount'] ?? $meta['prompt_token_count'] ?? $meta['input_tokens'] ?? null,
                 'output' => $meta['candidatesTokenCount'] ?? $meta['candidates_token_count'] ?? $meta['output_tokens'] ?? null,
                 'total' => $meta['totalTokenCount'] ?? $meta['total_token_count'] ?? $meta['total_tokens'] ?? null,
+                'cached' => $meta['cachedContentTokenCount'] ?? $meta['cached_content_token_count'] ?? null,
+                'thinking' => $meta['thoughtsTokenCount'] ?? $meta['thoughts_token_count'] ?? null,
+                'audio' => $this->audioTokens($meta['promptTokensDetails'] ?? null, 'tokenCount'),
+                'cached_audio' => $this->audioTokens($meta['cacheTokensDetails'] ?? null, 'tokenCount'),
             ]);
         }
 
         return AiTokenUsage::unavailable();
+    }
+
+    /**
+     * Audio share of a per-modality token breakdown, or null when no breakdown was reported.
+     */
+    private function audioTokens(mixed $breakdown, string $countKey): ?int
+    {
+        if (! is_array($breakdown) || $breakdown === []) {
+            return null;
+        }
+
+        $tokens = 0;
+        foreach ($breakdown as $entry) {
+            if (is_array($entry) && strtolower((string) ($entry['modality'] ?? '')) === 'audio') {
+                $tokens += (int) ($entry[$countKey] ?? 0);
+            }
+        }
+
+        return $tokens;
     }
 
     /**

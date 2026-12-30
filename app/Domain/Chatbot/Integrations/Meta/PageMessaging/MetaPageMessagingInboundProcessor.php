@@ -11,6 +11,7 @@ use App\Domain\Chatbot\Integrations\Services\MetaWebhookAccountSplitter;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformWebhookEvent;
+use App\Domain\Chatbot\Services\ChatbotAutomationGate;
 use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
@@ -35,6 +36,7 @@ class MetaPageMessagingInboundProcessor
         private readonly MetaPageMessagingOutboundDispatcher $outbound,
         private readonly HumanHandoverService $handover,
         private readonly ModuleEntitlementService $entitlements,
+        private readonly ChatbotAutomationGate $automationGate,
     ) {}
 
     public function processInboundMessages(
@@ -174,7 +176,9 @@ class MetaPageMessagingInboundProcessor
         ])->save();
 
         $chatbotModuleEnabled = $this->entitlements->isEnabled((int) $connection->business_id, BusinessModule::Chatbot);
+        $chatbotActive = $this->automationGate->allowsAutomaticMessages((int) $connection->business_id);
         $canAutoReply = $chatbotModuleEnabled
+            && $chatbotActive
             && $conversation->allowsAutomaticAiReplies()
             && $connection->allowsOutboundDispatch();
 
@@ -187,6 +191,7 @@ class MetaPageMessagingInboundProcessor
                 extraMeta: [
                     'ai_suppressed' => true,
                     'chatbot_module_disabled' => ! $chatbotModuleEnabled,
+                    'chatbot_not_active' => ! $chatbotActive,
                     'conversation_status' => $conversation->status?->value,
                     'outbound_enabled' => $connection->allowsOutboundDispatch(),
                     'ai_processing_complete' => true,
@@ -354,6 +359,17 @@ class MetaPageMessagingInboundProcessor
         int $webhookEventId,
         array $extraMeta = [],
     ): Message {
+        // An AI retry reaches this after the message was already saved (e.g. paused in between).
+        $existing = $providerMessageId !== null
+            ? $this->findPersistedInbound($providerMessageId, (int) $conversation->business_id)
+            : null;
+        if ($existing !== null) {
+            $existing->metadata = array_merge($existing->metadata ?? [], $extraMeta);
+            $existing->save();
+
+            return $existing;
+        }
+
         try {
             return $conversation->messages()->create([
                 'role' => 'customer',

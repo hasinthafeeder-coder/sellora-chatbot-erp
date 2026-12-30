@@ -23,8 +23,12 @@ class MockAudioTranscriptionService implements AudioTranscriptionInterface
         return true;
     }
 
-    public function transcribe(StoredMediaAsset $asset, ?int $businessId = null): TranscriptionResult
-    {
+    public function transcribe(
+        StoredMediaAsset $asset,
+        ?int $businessId = null,
+        ?int $conversationId = null,
+        ?string $replyKey = null,
+    ): TranscriptionResult {
         if (! str_starts_with($asset->mimeType, 'audio/')) {
             throw MediaException::unsupportedMime($asset->mimeType);
         }
