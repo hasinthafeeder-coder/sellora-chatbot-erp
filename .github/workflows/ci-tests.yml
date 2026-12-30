@@ -1,12 +1,8 @@
-# Isolated PHPUnit CI for Sellora. Does not deploy or touch production.
-# Uses an in-memory SQLite test database (phpunit.xml); never the app DB.
-
 name: CI tests
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -18,40 +14,53 @@ permissions:
   contents: read
 
 jobs:
-  phpunit:
-    name: PHPUnit (SQLite)
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: sellora_testing
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: shivammathur/setup-php@bf6b4fbd49ca58e4608c9c89fba0b8d90bd2a39f # 2.35.5
         with:
           php-version: "8.3"
-          extensions: mbstring, pdo, pdo_sqlite, sqlite3, bcmath, ctype, fileinfo, json, openssl, tokenizer, xml, curl
+          extensions: mbstring, pdo, pdo_sqlite, sqlite3, pdo_pgsql, pgsql, bcmath, ctype, fileinfo, json, openssl, tokenizer, xml, curl
           coverage: none
           tools: composer:v2
-
-      - name: Cache Composer dependencies
-        uses: actions/cache@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          path: vendor
-          key: composer-${{ runner.os }}-php8.3-${{ hashFiles('composer.lock') }}
-          restore-keys: |
-            composer-${{ runner.os }}-php8.3-
-
-      - name: Install Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-
-      - name: Prepare Laravel test environment
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
         run: |
-          set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
+          npm ci
+      - name: Build frontend
+        run: npm run build
+      - name: Run tests
+        run: |
           cp .env.example .env
           php artisan key:generate --force
-          # phpunit.xml forces sqlite :memory: — do not migrate a shared app database.
-
-      - name: Run PHPUnit
-        run: vendor/bin/phpunit --colors=always
+          php -d memory_limit=512M vendor/bin/phpunit --colors=never
+      - name: Run PostgreSQL concurrency tests
+        env:
+          RUN_POSTGRES_TESTS: "1"
+          DB_HOST: 127.0.0.1
+          DB_PORT: "5432"
+          DB_USERNAME: postgres
+          DB_PASSWORD: ""
+        run: php -d memory_limit=512M vendor/bin/phpunit --group postgres --fail-on-skipped --colors=never
+      - name: Test release script
+        run: bash scripts/deploy/tests/test_bizbot_release.sh

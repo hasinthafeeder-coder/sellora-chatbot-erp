@@ -1,199 +1,172 @@
-# Deploy Sellora to the Virtualmin VPS on pushes to main.
-# Requires repository secrets documented in docs/DEPLOYMENT_RUNBOOK_V1.md.
-#
-# This workflow never prints .env contents or private keys.
-# It refuses to run for any branch other than main.
-#
-# Push-triggered deploys stay disabled until repository variable
-# SELLORA_ENABLE_PUSH_DEPLOY=true is set (after VPS READY + dry-run).
-
-name: Deploy production
+name: Deploy BizBot production
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
-      ref:
-        description: Optional commit SHA to deploy (must be on main)
+      commit_sha:
+        description: Full approved commit SHA on main
+        required: true
+        type: string
+      action:
+        description: Stage a release or activate a previously staged release
+        required: true
+        type: choice
+        options:
+          - stage
+          - activate
+      release_id:
+        description: Release ID printed by the stage run (required for activate)
         required: false
         type: string
-      dry_run:
-        description: Run remote deploy in dry-run mode
-        required: false
-        type: boolean
-        default: false
-      skip_migrate:
-        description: Skip database backup and migrations
-        required: false
-        type: boolean
-        default: false
-
-concurrency:
-  group: sellora-production-deploy
-  cancel-in-progress: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: bizbot-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
-    name: Deploy to Virtualmin VPS
-    if: github.event_name == 'workflow_dispatch' || vars.SELLORA_ENABLE_PUSH_DEPLOY == 'true'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     environment: production
-
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_DB: sellora_testing
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
+      COMMIT_SHA: ${{ inputs.commit_sha }}
+      DEPLOY_ACTION: ${{ inputs.action }}
+      INPUT_RELEASE_ID: ${{ inputs.release_id }}
+      DEPLOY_ROOT: ${{ secrets.BIZBOT_DEPLOY_ROOT }}
       SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_PORT: ${{ secrets.SSH_PORT }}
       SSH_USER: ${{ secrets.SSH_USER }}
       SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-      SSH_PORT: ${{ secrets.SSH_PORT }}
-      SELLORA_APP_PATH: ${{ secrets.SELLORA_APP_PATH }}
-
     steps:
-      - name: Verify deployment branch
+      - name: Validate inputs
         run: |
           set -euo pipefail
-          echo "github.ref=${GITHUB_REF}"
-          echo "github.sha=${GITHUB_SHA}"
-          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
-            echo "Refusing deploy from non-main ref: ${GITHUB_REF}"
-            exit 1
+          [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "A full lowercase commit SHA is required"; exit 1; }
+          [[ "$DEPLOY_ACTION" == stage || "$DEPLOY_ACTION" == activate ]] || exit 1
+          if [[ "$DEPLOY_ACTION" == activate ]]; then
+            [[ "$INPUT_RELEASE_ID" =~ ^[0-9a-f]{40}-[0-9]+-[0-9]+$ && "$INPUT_RELEASE_ID" == "$COMMIT_SHA"-* ]] || {
+              echo "Release ID must match the approved commit"; exit 1;
+            }
           fi
+          [[ "$DEPLOY_ROOT" =~ ^(/[A-Za-z0-9._-]+)+$ && "$DEPLOY_ROOT" != /home/sellora/app ]] || {
+            echo "Invalid dedicated deployment root"; exit 1;
+          }
+          [[ ! "$DEPLOY_ROOT" =~ (^|/)\.\.?(/|$) && "$DEPLOY_ROOT" != /home/sellora/app/* ]] || {
+            echo "Invalid dedicated deployment root"; exit 1;
+          }
+          [[ "$SSH_HOST" =~ ^[A-Za-z0-9.-]+$ && "$SSH_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ && "$SSH_PORT" =~ ^[0-9]+$ ]] || {
+            echo "Invalid SSH connection settings"; exit 1;
+          }
+          [[ -n "$SSH_PRIVATE_KEY" && -n "$SSH_KNOWN_HOSTS" ]] || { echo "SSH key or verified host keys missing"; exit 1; }
 
-      - name: Check required secrets
-        run: |
-          set -euo pipefail
-          missing=0
-          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS; do
-            eval "val=\${$name}"
-            if [ -z "${val}" ]; then
-              echo "Missing required secret: ${name}"
-              missing=1
-            else
-              echo "Secret present: ${name}"
-            fi
-          done
-          if [ "${missing}" -ne 0 ]; then
-            exit 1
-          fi
-          if [ "${SSH_USER}" != "sellora" ]; then
-            echo "SSH_USER must be 'sellora' (got a non-empty value that does not match)."
-            exit 1
-          fi
-          if [ -z "${SSH_PORT}" ]; then
-            echo "SSH_PORT=22" >> "${GITHUB_ENV}"
-            echo "SSH_PORT defaulting to 22"
-          else
-            echo "SSH_PORT=${SSH_PORT}" >> "${GITHUB_ENV}"
-          fi
-          if [ -z "${SELLORA_APP_PATH}" ]; then
-            echo "SELLORA_APP_PATH=/home/sellora/app" >> "${GITHUB_ENV}"
-            echo "SELLORA_APP_PATH defaulting to /home/sellora/app"
-          elif [ "${SELLORA_APP_PATH}" != "/home/sellora/app" ]; then
-            echo "SELLORA_APP_PATH must be /home/sellora/app for this Virtualmin layout."
-            exit 1
-          else
-            echo "SELLORA_APP_PATH=${SELLORA_APP_PATH}" >> "${GITHUB_ENV}"
-          fi
-
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: ${{ inputs.commit_sha }}
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Resolve deploy commit
+      - name: Verify commit belongs to main
         run: |
           set -euo pipefail
-          git fetch origin main:main
-          REQUESTED_REF="${{ github.event.inputs.ref }}"
-          if [ -n "${REQUESTED_REF}" ]; then
-            git checkout --detach "${REQUESTED_REF}"
-          fi
-          COMMIT="$(git rev-parse HEAD)"
-          if ! git merge-base --is-ancestor "${COMMIT}" origin/main \
-            && [ "$(git rev-parse origin/main)" != "${COMMIT}" ]; then
-            echo "Commit ${COMMIT} is not on origin/main"
-            exit 1
-          fi
-          echo "Deploying commit ${COMMIT}"
-          echo "DEPLOY_COMMIT=${COMMIT}" >> "${GITHUB_ENV}"
+          [[ "$(git rev-parse HEAD)" == "$COMMIT_SHA" ]]
+          git merge-base --is-ancestor "$COMMIT_SHA" refs/remotes/origin/main
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: shivammathur/setup-php@bf6b4fbd49ca58e4608c9c89fba0b8d90bd2a39f # 2.35.5
+        with:
+          php-version: "8.3"
+          extensions: mbstring, pdo, pdo_sqlite, sqlite3, pdo_pgsql, pgsql, bcmath, ctype, fileinfo, json, openssl, tokenizer, xml, curl
+          coverage: none
+          tools: composer:v2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
 
-      - name: Build frontend assets
+      - name: Test and build approved commit
         run: |
           set -euo pipefail
+          composer install --no-interaction --prefer-dist --no-progress
           npm ci
           npm run build
           test -f public/build/manifest.json
-          tar -C public -czf /tmp/sellora-build.tgz build
+          cp .env.example .env
+          php artisan key:generate --force
+          php -d memory_limit=512M vendor/bin/phpunit --colors=never
+          bash scripts/deploy/tests/test_bizbot_release.sh
 
-      - name: Configure SSH
+      - name: Run PostgreSQL concurrency tests
+        env:
+          RUN_POSTGRES_TESTS: "1"
+          DB_HOST: 127.0.0.1
+          DB_PORT: "5432"
+          DB_USERNAME: postgres
+          DB_PASSWORD: ""
+        run: php -d memory_limit=512M vendor/bin/phpunit --group postgres --fail-on-skipped --colors=never
+
+      - name: Configure SSH with independently verified host keys
         run: |
           set -euo pipefail
+          umask 077
           mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "${SSH_KNOWN_HOSTS}" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
-          printf '%s\n' "${SSH_PRIVATE_KEY}" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_bizbot
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           {
-            printf 'Host sellora-vps\n'
-            printf '  HostName %s\n' "${SSH_HOST}"
-            printf '  User %s\n' "${SSH_USER}"
-            printf '  Port %s\n' "${SSH_PORT}"
-            printf '  IdentityFile ~/.ssh/id_deploy\n'
-            printf '  IdentitiesOnly yes\n'
-            printf '  BatchMode yes\n'
-            printf '  StrictHostKeyChecking yes\n'
-            printf '  UserKnownHostsFile ~/.ssh/known_hosts\n'
-            printf '  GlobalKnownHostsFile /dev/null\n'
+            printf 'Host bizbot-deploy\n'
+            printf '  HostName %s\n  User %s\n  Port %s\n' "$SSH_HOST" "$SSH_USER" "$SSH_PORT"
+            printf '  IdentityFile ~/.ssh/id_bizbot\n  IdentitiesOnly yes\n  BatchMode yes\n'
+            printf '  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/known_hosts\n  GlobalKnownHostsFile /dev/null\n'
           } > ~/.ssh/config
-          chmod 600 ~/.ssh/config
 
-      - name: Upload assets archive
+      - name: Package and upload staged release
+        if: inputs.action == 'stage'
         run: |
           set -euo pipefail
-          REMOTE_ARCHIVE="/tmp/sellora-build-${DEPLOY_COMMIT}.tgz"
-          echo "REMOTE_ARCHIVE=${REMOTE_ARCHIVE}" >> "${GITHUB_ENV}"
-          scp /tmp/sellora-build.tgz "sellora-vps:${REMOTE_ARCHIVE}"
-
-      - name: Run remote preflight
-        run: |
+          RELEASE_ID="${COMMIT_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "RELEASE_ID=$RELEASE_ID" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/bizbot-package"
+          git archive "$COMMIT_SHA" app artisan bootstrap config database public resources routes composer.json composer.lock |
+            tar -xf - -C "$RUNNER_TEMP/bizbot-package"
+          cp -a public/build "$RUNNER_TEMP/bizbot-package/public/build"
+          mkdir -p "$RUNNER_TEMP/bizbot-package/public/.well-known"
+          printf '%s\n' "$RELEASE_ID" > "$RUNNER_TEMP/bizbot-package/public/.well-known/bizbot-release.txt"
+          tar -czf "$RUNNER_TEMP/bizbot-release.tgz" -C "$RUNNER_TEMP/bizbot-package" .
+          PACKAGE_SHA256="$(sha256sum "$RUNNER_TEMP/bizbot-release.tgz" | cut -d' ' -f1)"
+          echo "PACKAGE_SHA256=$PACKAGE_SHA256" >> "$GITHUB_ENV"
+          ssh bizbot-deploy "bash -s -- '$DEPLOY_ROOT' '$RELEASE_ID'" <<'REMOTE'
           set -euo pipefail
-          ssh sellora-vps "cd $(printf '%q' "${SELLORA_APP_PATH}") && test -f scripts/deploy/preflight.sh && bash scripts/deploy/preflight.sh"
-
-      - name: Deploy on VPS
-        run: |
-          set -euo pipefail
-          ARGS=(--ref "${DEPLOY_COMMIT}" --assets-archive "${REMOTE_ARCHIVE}")
-          if [ "${{ github.event.inputs.dry_run || false }}" = "true" ]; then
-            ARGS+=(--dry-run)
-          fi
-          if [ "${{ github.event.inputs.skip_migrate || false }}" = "true" ]; then
-            ARGS+=(--skip-migrate)
-          fi
-          REMOTE_CMD=$(printf 'cd %q && bash scripts/deploy/deploy.sh' "${SELLORA_APP_PATH}")
-          for arg in "${ARGS[@]}"; do
-            REMOTE_CMD+=" $(printf '%q' "${arg}")"
+          root="$1"
+          release_id="$2"
+          [[ "$(realpath -e -- "$root")" == "$root" && -f "$root/.bizbot-deploy-root" && ! -L "$root/.bizbot-deploy-root" ]]
+          for dir in incoming releases shared; do
+            [[ -d "$root/$dir" && ! -L "$root/$dir" && "$(realpath -e -- "$root/$dir")" == "$root/$dir" ]]
           done
-          echo "Running remote deploy for commit ${DEPLOY_COMMIT}"
-          ssh sellora-vps "${REMOTE_CMD}"
+          [[ ! -e "$root/incoming/$release_id.tgz" && ! -L "$root/incoming/$release_id.tgz" ]]
+          REMOTE
+          ssh bizbot-deploy "umask 077; set -C; cat > '$DEPLOY_ROOT/incoming/$RELEASE_ID.tgz'" < "$RUNNER_TEMP/bizbot-release.tgz"
 
-      - name: Show deployed revision
-        if: always()
+      - name: Stage or activate
         run: |
           set -euo pipefail
-          ssh sellora-vps "if [ -f $(printf '%q' "${SELLORA_APP_PATH}/storage/app/deploy/REVISION") ]; then cat $(printf '%q' "${SELLORA_APP_PATH}/storage/app/deploy/REVISION"); else echo 'REVISION file not present'; fi; git -C $(printf '%q' "${SELLORA_APP_PATH}") rev-parse HEAD || true"
-
-      - name: Cleanup local SSH key
-        if: always()
-        run: rm -f ~/.ssh/id_deploy ~/.ssh/config ~/.ssh/known_hosts /tmp/sellora-build.tgz
+          if [[ "$DEPLOY_ACTION" == activate ]]; then RELEASE_ID="$INPUT_RELEASE_ID"; fi
+          ssh bizbot-deploy "bash -s -- '$DEPLOY_ROOT' '$DEPLOY_ACTION' '$RELEASE_ID' '${PACKAGE_SHA256:-none}'" < scripts/deploy/bizbot-release.sh
+          echo "Release ID: $RELEASE_ID"
