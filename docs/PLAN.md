@@ -1,76 +1,161 @@
-BizBot completion plan
-වැඩ කරන විදිහ
-මේ file එක BizBot repo එකේ docs/PLAN.md විදිහට තියන්න.
-පහළ Rules කොටස .cursor/rules/bizbot.mdc විදිහට save කරන්න.
-එක task එකකට අලුත් Cursor chat එකක්. Task prompt එක paste කරන්න.
-Cursor plan එක පෙන්නුවම බලන්න (සැක නම් Claude ට paste කරන්න), ඊට පස්සේ "OK" කියන්න.
-Staging එකේ ඔයාම test කරන්න. හරි නම් commit / merge කරලා checklist එක tick කරන්න.
-Task 0: පටන් ගන්න කලින් (ඔයා කරන්න)
-[ ] දැනට git status එකේ තියෙන uncommitted changes බලලා commit කරන්න
-[ ] වෙනම staging server එකක් සහ staging database එකක්
-[ ] Production database backup එකක් ගන්න, restore වෙනවද බලන්න
-[ ] BizBot සහ Feeder secrets rotate කරන්න
-Rules (.cursor/rules/bizbot.mdc)
+# BizBot completion plan (updated 31 Dec 2026)
+
+## How to work (වැඩ කරන විදිහ)
+
+1. එක task එකකට අලුත් Cursor chat එකක්. මේක විතරක් type කරන්න: `Read docs/PLAN.md and do task <ID> only.`
+2. Cursor plan එක පෙන්නුවම බලලා OK කියන්න.
+3. Tests pass වුණාම commit කරලා box එක tick කරන්න.
+
+## Rules for every task
+
+- Read AUDIT_BIZBOT.md, this file and the .cursor rules before working.
+- Work only on the task asked. First check what already exists. Show a plan and files, then wait for OK.
+- Every query, job and webhook is scoped to the business. Test that business A cannot touch business B.
+- Show migrations and wait for OK. Never delete data, deploy or touch production without asking.
+- Never print or commit secrets.
+- For Meta and Gemini APIs, check current official docs.
+- Every new page follows the owner / manager / agent permissions.
+- Finish with tests and build, and report what you could not verify.
+
+## Done
+
+- [x] T1 Webhook tenant routing
+- [x] T2 Pause stops automatic replies
+- [x] T2b Human takeover re-check (Messenger/Instagram)
+- [x] T3 Deactivated tenants
+- [x] T4 AI credits and limits
+- [x] T5 Password reset
+- [x] T6 Roles and invites
+- [x] T7 Bank transfer billing
+- [x] T7b Missed-while-paused marker
+- [x] T8 Meta deletion and deauthorize callbacks
+- [x] T9 WhatsApp Embedded Signup
+- [x] T10 Facebook and Instagram messaging
+- [x] T11 WhatsApp message cost
+- [x] T12 Ad and lead attribution
+- [x] T13 Order cancel and return
 
 ---
 
-## alwaysApply: true
+# Part A: Implementation
 
-- Read AUDIT_BIZBOT.md and docs/PLAN.md before working.
-- Work only on the task asked. No unrelated refactoring.
-- First show a short plan and the files to change, then wait for OK.
-- Every query and job must be scoped to the tenant. Add a test proving tenant A cannot touch tenant B.
-- Ask before any database migration. Migrations must not delete data.
-- Never print or commit secrets. Never deploy or touch the production database.
-- For Meta APIs, check the current official documentation; do not rely on memory.
-- Finish by running tests and build, and report what you could not verify.
-- The product is pre-launch with no active businesses. Backward compatibility with old data is not required; prefer the clean design. Schema changes are allowed, but show the migration and wait for OK. Never delete data or deploy without asking.
-  Milestone 1: Safety
-  [x] T1 Fix webhook routing: one delivery can contain several tenants. Route every entry, change and message to its own tenant; log and ignore unknown accounts. Add a two-tenant test.
-  [x] T2 Make "Pause chatbot" and the not-yet-activated state stop all automatic replies and follow-ups. Still save incoming messages.
-  [x] T2b Messenger/Instagram sender must re-check human takeover right before sending, like WhatsApp.
-  [x] T3 Deactivated tenants must get no replies, no follow-ups and no AI cost.
-  [x] T4 Explain how AI credits, renewals, top-up and limits work now. Then make renewal grant the plan's credits, enable limits by default, block AI after expiry, and warn the tenant when credits are low.
-  ඔයා තීරණය කරන්න: renewal එකකට credits කීයද?
-  Milestone 2: SaaS basics
-  [x] T5 Add secure password reset by email: single-use expiring token, rate limited, no account enumeration.
-  [x] T6 Add team invites and roles (owner, manager, agent). Enforce permissions on the server for all routes, using the route appendix in the audit.
-  [x] T7 Complete manual bank-transfer billing: payment request, super-admin approval, activation, renewal, expiry reminders, payment history, audit log.
-  [x] T7b Show messages received while the bot was paused as needs attention.
-  Milestone 3: Meta (අනිත් tenants ලට අවශ්‍යයි)
-  [x] T8 Add Meta data deletion and deauthorize callbacks, verify signatures, and check the privacy policy and terms pages cover the data we use.
-  [x] T9 Implement WhatsApp Embedded Signup as a Tech Provider: connect, token storage encrypted, webhook subscribe, disconnect.
-  [x] T10 Complete Facebook Page and Instagram connection and messaging end to end, with human handover.
-  [x] T11 Reduce billed WhatsApp messages: combine replies to one customer message into one where possible, respect the 24-hour window, record message cost per tenant.
-  [x] T12 Save ctwa_clid, ad referral data and leadgen_id on the first contact and link them to the order.
-  ඔයා කරන්න: Meta Business Verification, T8–T10 හරි ගියාම App Review submit කරන්න (screen recordings එක්ක).
-  Milestone 4: Orders
-  [ ] T13 Add order cancel and return with stock restore and a clear state machine.
-  [ ] T14 Auto-place orders after the customer confirms in chat, with a per-tenant setting: auto-confirm or staff review (default: staff review). Prevent duplicate orders and overselling.
-  [ ] T15 Add invoices for orders (print and PDF).
-  ➜ Pilot launch මෙතන
+## [ ] C1 Check earlier items (first)
 
-Feeder resellers 3–5 දෙනෙක් එක්ක. App Review approve වෙනකම් Meta app එකේ role එකක් දීපු අයට විතරයි connect කරන්න පුළුවන්.
+Report DONE / PARTIAL / MISSING with file evidence, then fix only what I approve:
 
-Milestone 5: Feeder integration
+- Credits: 1,000 per month for LKR 2,990, no rollover; top-ups 500 (LKR 1,750) and 1,000 (LKR 3,000); trial 50; every AI reply = 1.
+- Voice and image replies on WhatsApp, Messenger and Instagram. Voice in Sinhala/Singlish/English. Images match only this business's products. A payment slip never marks an order paid.
+- Price and stock filtering done in code, not by the model (benchmark showed a 15,900 item listed as under 15,000).
+- Replies use the customer's language and script. Tamil is allowed only when the customer writes Tamil. Kannada never. If a reply fails the check, regenerate once, then hand to staff. Do not strip characters. Product names stay as they are.
+- Retry on 503/timeouts, then a configurable fallback model, without double replies or charges.
 
-Feeder repo එකේ (එකටත් ඉහළ rules එකම දාන්න, file නම් වෙනස් කරලා):
+## [ ] T14 Auto orders from chat
 
-[ ] F0 Roadmap file එකේ Prompt B (security සහ money bugs)
-[ ] F1 Extend the existing signed integration API with stock, image URLs and the reseller's selling price. Never expose supplier cost. Only assigned products.
-[ ] F2 Add an idempotent create-order endpoint that reserves stock and creates the order as pending confirmation.
-[ ] F3 Add signed status webhooks with an outbox and retries, hooked into OrderStatusService::transition.
+- Flow: collect items, variant, name, phone, address > show summary with delivery fee > customer confirms > create order.
+- Per-business setting: auto-confirm or staff review (default staff review).
+- Prices and stock come from the database. Reserve stock in a transaction.
+- Same confirmation or retried webhook never creates a second order.
+- Unclear answers or changes go back to the summary or to a human.
 
-BizBot repo එකේ:
+## [ ] T19 Many accounts per business
 
-[ ] B1 Using Feeder's API contract (I will paste it), send confirmed orders to Feeder and apply status webhooks safely (signature check, duplicates, out-of-order).
-Milestone 6: Meta quality feedback
-[ ] T16 Send order and Delivered events to Meta: Conversions API for Business Messaging for click-to-message ads, and Conversions API for CRM for Instant Form leads. Deduplicate, retry, per-tenant dataset. Check current Meta docs for allowed events and time limits first.
-Milestone 7: Ads manager (launch එකට පස්සේ)
-[ ] T17 Add pause/resume and budget edit for existing campaigns, with confirmation and audit log.
-[ ] T18 Add campaign creation for click-to-WhatsApp and lead form ads. New ads are created paused.
-Paid launch එකට කලින්
-[ ] Do a security review of tenant isolation, webhooks, file uploads and rate limits. Report only, then fix what I approve.
-[ ] Error monitoring, daily backups, uptime alert
-[ ] App Review approved
-[ ] Sign up → pay → connect → chat → order → delivered: අලුත් account එකකින් සම්පූර්ණයෙන් test කරන්න
+- Any number of Facebook Pages, Instagram accounts and WhatsApp numbers.
+- Report where code or database assumes one per channel, then fix.
+- Replies always go from the account that received the message.
+- Per-account on/off, inbox filter and attribution. One account belongs to one business only.
+
+## [ ] T16 Send order outcomes to Meta
+
+- Instant Form leads: Conversions API for CRM with lead stages, successful and unsuccessful.
+- Click-to-WhatsApp/Messenger/Instagram: Conversions API for Business Messaging. Send only supported events; tell me if unsuccessful outcomes cannot be sent.
+- Triggered by order status changes, including changes that will come from an external system later.
+- Dataset per business/account, deduplication, retries, Meta time limits, sent/failed log.
+
+## [ ] T17 Ads manager: view and control
+
+- Ad accounts, campaigns, ad sets, ads with spend, results and delivered orders.
+- Pause, resume and budget edit with confirmation and audit log. Owner/manager only.
+
+## [ ] T18 Ads manager: create
+
+- Click-to-WhatsApp, click-to-Messenger and lead form campaigns: audience, budget, schedule, creative.
+- Always created paused; user activates after a review screen showing the budget.
+- Show Meta rejection errors clearly.
+
+## [ ] T20 Comment moderation (Facebook and Instagram, including ad comments)
+
+- Off by default, settings per account.
+- Free rules first (banned words, links, phone numbers), AI only for the rest.
+- Default action is hide (reversible); delete only if the business enables it.
+- Complaints that are not abusive are never hidden; flag for staff.
+- Action log with undo. Ignore our own comments. Test Sinhala and Singlish examples.
+
+## [ ] T21 Automatic comment replies
+
+- Keyword rules with fixed text, optional AI reply using real product data.
+- Optional one private message to the commenter within Meta's time limit.
+- No duplicates, rate limited, stops when paused or out of credits.
+
+## [ ] T22 Credits for every AI feature
+
+- One credit service for every AI call; log feature, tokens, cost, credits.
+- Customer reply (text/voice/image) 1; AI comment check 0.1; AI comment reply 1; AI ad text 2; rules, failures and manual replies 0.
+- Editable by super-admin. Usage breakdown for the business. A test fails if an AI call bypasses the service.
+
+## [ ] T15 Invoices
+
+- Order invoices: print and PDF, per-business name, logo and numbering.
+
+## [ ] S1 Security review
+
+- Report only: tenant isolation, webhooks, permissions, uploads, rate limits, secrets. Run PostgreSQL test group. Then fix what I approve.
+
+---
+
+# Part B: Feeder connection
+
+## [ ] F0 (Feeder repo, can be done any time)
+
+Read AUDIT_FEEDER.md. Fix only: committed env files (list variable names to rotate, do not rewrite history); password reset code shown on screen; courier file marking unknown statuses as Returned; phone lookup showing other resellers' orders. Explain the invoice double deduction and write a read-only check, no code change. Plan first, tests, no deploy.
+
+## [ ] F-doc (BizBot repo)
+
+Owner first copies AUDIT_FEEDER.md to docs/integrations/AUDIT_FEEDER.md.
+Write docs/integrations/FEEDER_INTEGRATION.md for a Cursor agent in the Feeder repo:
+
+- Reseller connects by API key/secret issued in the Feeder reseller portal; one reseller = one BizBot business.
+- Extend the existing signed integration API (check whether "Sellora" there means this product).
+- Endpoints: products, variants, stock, images, reseller selling price (never supplier cost, only assigned products), idempotent create order with stock reservation, order lookup.
+- Signed status webhooks with outbox and retries from OrderStatusService::transition; include delivery time.
+- Errors, sample requests and responses, Feeder files and migrations to change, acceptance tests.
+- Mark anything not confirmed from the audit.
+
+## [ ] F1 (Feeder repo)
+
+Owner copies FEEDER_INTEGRATION.md into the Feeder repo. Compare it with the real code, list mismatches, show a plan, wait for OK, then implement with tests. No deploy.
+
+## [ ] B1 (BizBot repo)
+
+Build the BizBot side of FEEDER_INTEGRATION.md (updated with F1's changes): connect screen, product/stock sync, send confirmed orders, receive status webhooks (signature, duplicates, out of order), trigger T16. Test with a fake Feeder.
+
+## [ ] B2 End to end (local or staging for both)
+
+Connect one reseller > sync products > chat order > appears in Feeder > mark delivered > BizBot updates > Meta event queued. Then returned and cancelled cases.
+
+---
+
+# Part C: Meta test app
+
+## [ ] M1 Guide
+
+Write docs/META_TEST_GUIDE.md: create the test app, products, permissions, webhook fields, HTTPS staging URL, .env names, test accounts, and a checklist for every feature above.
+
+## [ ] M2 Test (owner)
+
+Several accounts, chat order, voice, image, lead form, Events Manager test events, paused campaign, hidden comment, credit deductions, two-business isolation, Feeder order. Fix one bug per chat.
+
+## Before public launch
+
+- [ ] Staging, backups (restore tested), secrets rotated, error monitoring, working mail
+- [ ] Meta Business Verification and App Review
+- [ ] Onboarding wizard, help pages, landing and pricing page

@@ -10,6 +10,7 @@ use App\Domain\AI\Services\PromptLoader;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Data\SalesAssistantResult;
 use App\Domain\Chatbot\Data\SalesContext;
+use App\Domain\Chatbot\Support\CustomerReplyLanguage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -30,6 +31,7 @@ class SalesAssistantService
         private readonly PromptLoader $prompts,
         private readonly SalesContextService $salesContext,
         private readonly FaqLearningService $faqLearning,
+        private readonly CustomerReplyLanguage $replyLanguage,
     ) {}
 
     /**
@@ -41,11 +43,16 @@ class SalesAssistantService
         array $history = [],
         ?int $conversationId = null,
         ?string $replyKey = null,
+        ?string $languageSource = null,
     ): SalesAssistantResult {
         $requestId = (string) Str::uuid();
         $model = (string) config('ai.gemini.model');
         $context = $this->salesContext->buildForBusiness($business);
         $systemPrompt = $this->buildSystemPrompt($context);
+        $catalogNames = $this->replyLanguage->catalogNames($context);
+        $customerLanguageText = $languageSource !== null && trim($languageSource) !== ''
+            ? $languageSource
+            : $customerMessage;
 
         $attributionBase = [
             'business_id' => (int) $business->id,
@@ -117,15 +124,113 @@ class SalesAssistantService
         }
 
         $parsed = $this->faqLearning->parseKnowledgeGapMarker($result->text);
+        $reply = $parsed['reply'];
+        $attribution = array_merge($attributionBase, $result->attribution(), [
+            'business_id' => (int) $business->id,
+            'conversation_id' => $conversationId,
+            'knowledge_gap' => $parsed['knowledge_gap'],
+            'answer_source' => 'ai_generated',
+            'language_regenerated' => false,
+        ]);
+
+        if ($this->replyLanguage->passes($customerLanguageText, $reply, $catalogNames)) {
+            return new SalesAssistantResult(
+                success: true,
+                reply: $reply,
+                attribution: $attribution,
+            );
+        }
+
+        $regenerated = $this->regenerateForLanguage(
+            business: $business,
+            customerMessage: $customerMessage,
+            history: $history,
+            conversationId: $conversationId,
+            replyKey: $replyKey,
+            model: $model,
+            systemPrompt: $systemPrompt,
+            customerLanguageText: $customerLanguageText,
+            catalogNames: $catalogNames,
+            attributionBase: $attributionBase,
+        );
+
+        if ($regenerated !== null) {
+            return $regenerated;
+        }
+
+        return new SalesAssistantResult(
+            success: false,
+            reply: 'A human teammate will continue this conversation. Automated AI replies are paused.',
+            attribution: array_merge($attribution, [
+                'outcome' => CustomerReplyLanguage::OUTCOME,
+                'retryable' => false,
+                'language_regenerated' => true,
+            ]),
+        );
+    }
+
+    /**
+     * One extra sales call after a language/script mismatch. Null means the
+     * second reply also failed the check, or the provider failed.
+     *
+     * @param  list<array{role: string, text: string}>  $history
+     * @param  list<string>  $catalogNames
+     * @param  array<string, mixed>  $attributionBase
+     */
+    private function regenerateForLanguage(
+        Business $business,
+        string $customerMessage,
+        array $history,
+        ?int $conversationId,
+        ?string $replyKey,
+        string $model,
+        string $systemPrompt,
+        string $customerLanguageText,
+        array $catalogNames,
+        array $attributionBase,
+    ): ?SalesAssistantResult {
+        $requestId = (string) Str::uuid();
+
+        try {
+            $result = $this->gateway->generate(new AiGatewayRequest(
+                systemPrompt: $systemPrompt."\n\nThe previous reply used the wrong language or script. Reply again in the customer's language and script. Keep product names, variant names, and SKUs exactly as listed. Do not use Kannada. Use Tamil only if the customer wrote Tamil.",
+                userMessage: $customerMessage,
+                history: $history,
+                model: $model,
+                correlationId: $requestId,
+                businessId: (int) $business->id,
+                conversationId: $conversationId,
+                replyKey: $replyKey,
+                purpose: 'sales_reply',
+            ));
+        } catch (Throwable $e) {
+            Log::warning('chat.sales_assistant.language_regenerate_failed', [
+                'business_id' => (int) $business->id,
+                'conversation_id' => $conversationId,
+                'request_id' => $requestId,
+                'error_class' => class_basename($e),
+            ]);
+
+            return null;
+        }
+
+        $parsed = $this->faqLearning->parseKnowledgeGapMarker($result->text);
+        $reply = $parsed['reply'];
+
+        if (! $this->replyLanguage->passes($customerLanguageText, $reply, $catalogNames)) {
+            return null;
+        }
 
         return new SalesAssistantResult(
             success: true,
-            reply: $parsed['reply'],
+            reply: $reply,
             attribution: array_merge($attributionBase, $result->attribution(), [
                 'business_id' => (int) $business->id,
                 'conversation_id' => $conversationId,
+                'request_id' => $requestId,
                 'knowledge_gap' => $parsed['knowledge_gap'],
                 'answer_source' => 'ai_generated',
+                'language_regenerated' => true,
             ]),
         );
     }

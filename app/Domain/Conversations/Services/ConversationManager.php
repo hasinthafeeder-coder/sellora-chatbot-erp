@@ -11,6 +11,8 @@ use App\Domain\Businesses\Models\Business;
 use App\Domain\Chatbot\Services\ChatOrderProposalPipeline;
 use App\Domain\Chatbot\Services\FaqLearningService;
 use App\Domain\Chatbot\Services\SalesAssistantService;
+use App\Domain\Chatbot\Services\SalesContextService;
+use App\Domain\Chatbot\Support\CustomerReplyLanguage;
 use App\Domain\Conversations\Enums\HandoverReason;
 use App\Domain\Conversations\Enums\MessageVisibility;
 use App\Domain\Conversations\Models\Conversation;
@@ -41,6 +43,8 @@ class ConversationManager
         private readonly FaqLearningService $faqLearning,
         private readonly SecurityAuditLogger $securityAudit,
         private readonly ConversationFollowUpService $followUps,
+        private readonly CustomerReplyLanguage $replyLanguage,
+        private readonly SalesContextService $salesContext,
     ) {}
 
     /**
@@ -113,15 +117,22 @@ class ConversationManager
         // High-confidence owner-approved FAQ match: reply without calling the AI provider.
         $faqMatch = $this->faqLearning->matchActiveFaq($business, $content);
         if ($faqMatch->matched() && $faqMatch->faq !== null) {
-            return $this->persistApprovedFaqReply(
-                $conversation,
-                $customerMessage,
-                $business,
-                $faqMatch->faq->id,
-                $faqMatch->faq->answer,
-                $faqMatch->method,
-                $faqMatch->score,
+            $catalogNames = $this->replyLanguage->catalogNames(
+                $this->salesContext->buildForBusiness($business),
             );
+            $languageSource = $this->replyLanguage->languageSource($content, $inboundMeta);
+
+            if ($this->replyLanguage->passes($languageSource, (string) $faqMatch->faq->answer, $catalogNames)) {
+                return $this->persistApprovedFaqReply(
+                    $conversation,
+                    $customerMessage,
+                    $business,
+                    $faqMatch->faq->id,
+                    $faqMatch->faq->answer,
+                    $faqMatch->method,
+                    $faqMatch->score,
+                );
+            }
         }
 
         /*
@@ -227,13 +238,20 @@ class ConversationManager
 
         $geminiHistory = $this->mapHistoryForGemini($history);
 
+        $languageSource = $this->replyLanguage->languageSource($content, $inboundMeta);
+
         $result = $this->salesAssistant->generateReply(
             $business,
             $content,
             $geminiHistory,
             (int) $conversation->id,
             AiReplyKey::for($customerMessage->provider_message_id, (int) $customerMessage->id),
+            $languageSource,
         );
+
+        if ($result->failed() && ($result->attribution['outcome'] ?? null) === CustomerReplyLanguage::OUTCOME) {
+            return $this->persistLanguageHandover($conversation, $customerMessage);
+        }
 
         // Credits or the subscription ran out after the first check: pause like that check
         // does, instead of handing the chat to staff as a provider failure.
@@ -608,6 +626,30 @@ class ConversationManager
                 'error_class' => class_basename($captureError),
             ]);
         }
+    }
+
+    private function persistLanguageHandover(Conversation $conversation, Message $customerMessage): Message
+    {
+        if ($conversation->fresh()?->allowsAutomaticAiReplies()) {
+            $this->handover->requestHandover(
+                $conversation->fresh(),
+                HandoverReason::AiUncertain,
+                note: 'Assistant reply failed the language and script check after one regenerate.',
+            );
+        }
+
+        return $conversation->messages()->create([
+            'role' => 'system',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'A human teammate will continue this conversation. Automated AI replies are paused.',
+            'metadata' => [
+                'ai_suppressed' => true,
+                'language_mismatch' => true,
+                'in_reply_to_message_id' => $customerMessage->id,
+                'conversation_status' => $conversation->fresh()->status?->value,
+                'outcome' => CustomerReplyLanguage::OUTCOME,
+            ],
+        ]);
     }
 
     private function customerRequestedHuman(string $content): bool
