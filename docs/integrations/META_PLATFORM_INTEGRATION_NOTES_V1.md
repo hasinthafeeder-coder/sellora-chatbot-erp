@@ -25,7 +25,7 @@ Send endpoint: `POST https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/mess
 
 ## WhatsApp messaging policy (Sellora decisions)
 
-1. **Customer service window:** Free-form (service) text may be sent only while the window is open. Sellora opens/resets the window from `conversations.last_customer_inbound_at` for **24 hours** (`META_WHATSAPP_SERVICE_WINDOW_HOURS`, default 24), matching Meta’s documented customer service window.
+1. **Customer service window:** Free-form (service) text may be sent only while the window is open. Sellora opens/resets the window from `conversations.last_customer_inbound_at` for **24 hours** (`META_WHATSAPP_SERVICE_WINDOW_HOURS`, default 24), matching Meta’s documented customer service window. Config may shorten the window; it cannot lengthen it past 24 hours.
 2. **Outside the window:** Only a **configured** approved template may be sent (`META_WHATSAPP_FALLBACK_TEMPLATE_NAME` + language). If unset, Sellora **does not** send free-form text; the message is persisted as `action_required` with a clear agent-visible reason.
 3. **No invented templates / no marketing bulk sends** in this task.
 4. **Provider HTTP acceptance ≠ delivery.** `accepted` means Meta returned a `wamid`. `sent` / `delivered` / `read` come only from status webhooks.
@@ -40,7 +40,8 @@ Send endpoint: `POST https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/mess
 4. Text inbound messages are idempotent on `messages.provider_message_id`.
 5. If connection outbound-enabled **and** conversation `allowsAutomaticAiReplies()`, `ConversationManager` + `SalesAssistantService` generate a reply; otherwise inbound is stored with AI suppressed.
 6. Auto replies are marked `auto_reply=true`, queued (`delivery_status=queued`), then `DispatchWhatsAppOutboundMessage` sends via Cloud API.
-7. Status webhooks update the matching outbound row by `provider_message_id`.
+7. Status webhooks update the matching outbound row by `provider_message_id`. When Meta includes a `pricing` object, Sellora records billable/category/type for that tenant in `whatsapp_message_costs`. Meta does not send a money amount in the status webhook.
+8. **Combined replies:** If a customer asks for a product photo and the assistant reply fits the WhatsApp image caption limit (1024 characters), Sellora sends one image with that caption. A missing-photo notice is appended to the same text reply when it fits the 4096-character text limit. Longer replies still send a second message so text is not dropped.
 
 ## Delivery status mapping
 

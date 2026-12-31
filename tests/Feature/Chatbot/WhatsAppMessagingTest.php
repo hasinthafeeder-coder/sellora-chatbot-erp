@@ -9,6 +9,7 @@ use App\Domain\Businesses\Services\BusinessService;
 use App\Domain\Chatbot\Enums\PlatformConnectionStatus;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
+use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppMessagingWindow;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppOutboundDispatcher;
 use App\Domain\Chatbot\Jobs\DispatchWhatsAppOutboundMessage;
 use App\Domain\Chatbot\Jobs\ProcessPlatformWebhookEvent;
@@ -216,6 +217,28 @@ class WhatsAppMessagingTest extends TestCase
 
         $reply = app(ConversationAgentService::class)->addHumanReply($conversation, $user, 'Late reply');
 
+        $this->assertSame(MessageDeliveryStatus::ActionRequired, $reply->delivery_status);
+        $this->assertStringContainsString('service window is closed', (string) $reply->delivery_error);
+        Http::assertNothingSent();
+    }
+
+    public function test_configured_window_cannot_exceed_twenty_four_hours(): void
+    {
+        config(['meta.whatsapp.customer_service_window_hours' => 48]);
+
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a-window-cap');
+        $connection = $this->connectWhatsApp($business, 'phone-1');
+        $conversation = app(PlatformConversationResolver::class)
+            ->findOrCreateForInbound($connection, '94771112222');
+        $conversation->forceFill([
+            'last_customer_inbound_at' => now()->subHours(25),
+        ])->save();
+
+        Http::fake();
+
+        $reply = app(ConversationAgentService::class)->addHumanReply($conversation, $user, 'Still here?');
+
+        $this->assertSame(24, app(WhatsAppMessagingWindow::class)->hours());
         $this->assertSame(MessageDeliveryStatus::ActionRequired, $reply->delivery_status);
         $this->assertStringContainsString('service window is closed', (string) $reply->delivery_error);
         Http::assertNothingSent();

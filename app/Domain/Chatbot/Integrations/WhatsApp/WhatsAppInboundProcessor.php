@@ -82,11 +82,14 @@ class WhatsAppInboundProcessor
                         $errorMessage = (string) ($errors[0]['title'] ?? $errors[0]['message'] ?? 'Provider failed status');
                     }
 
+                    $pricing = $status['pricing'] ?? null;
+
                     $this->outbound->applyProviderStatus(
                         $connection,
                         (string) $status['id'],
                         (string) $status['status'],
                         $errorMessage,
+                        is_array($pricing) ? $pricing : null,
                     );
                 }
             }
@@ -423,17 +426,36 @@ class WhatsAppInboundProcessor
             && $assistant->visibility === MessageVisibility::Customer) {
             $assistant->auto_reply = true;
             $assistant->save();
-            $dispatched = $this->outbound->queueIfApplicable($assistant->fresh());
-            $this->clearMissedMarkerIfAnswered($conversation, $dispatched);
 
             // Image-vision turns use synthetic text that contains "photo" and may name
             // catalog products — that must not be treated as a customer photo request.
-            if (! $this->shouldSkipProductImageOutboundForMediaTurn($providerMessageId, (int) $connection->business_id, $extraInboundMeta)) {
-                $this->productImageOutbound->maybeQueueProductImageReply(
+            $skipPhoto = $this->shouldSkipProductImageOutboundForMediaTurn(
+                $providerMessageId,
+                (int) $connection->business_id,
+                $extraInboundMeta,
+            );
+            $extraPhotoMessage = null;
+            if (! $skipPhoto) {
+                $extraPhotoMessage = $this->productImageOutbound->attachToAssistantReply(
                     $connection,
                     $conversation->fresh(),
                     trim((string) $text),
                     $assistant->fresh(),
+                );
+            }
+
+            $dispatched = $this->outbound->queueIfApplicable($assistant->fresh());
+            $this->clearMissedMarkerIfAnswered($conversation, $dispatched);
+
+            if ($extraPhotoMessage !== null) {
+                $this->outbound->queueIfApplicable($extraPhotoMessage->fresh());
+            }
+
+            if (! $skipPhoto) {
+                $this->productImageOutbound->handoverIfUnmatchedPhotoRequest(
+                    $connection,
+                    $conversation->fresh(),
+                    trim((string) $text),
                 );
             }
         }
@@ -743,8 +765,30 @@ class WhatsAppInboundProcessor
             $assistant->save();
         }
 
+        $customerText = trim((string) $inbound->content);
+        $extraPhotoMessage = null;
+        $conversation = $inbound->conversation ?? $assistant->conversation;
+        if ($conversation !== null
+            && $customerText !== ''
+            && ! $this->shouldSkipProductImageOutboundForMediaTurn(
+                $inbound->provider_message_id,
+                (int) $connection->business_id,
+                is_array($inbound->metadata) ? $inbound->metadata : [],
+            )) {
+            $extraPhotoMessage = $this->productImageOutbound->attachToAssistantReply(
+                $connection,
+                $conversation,
+                $customerText,
+                $assistant->fresh(),
+            );
+        }
+
         // queueIfApplicable preserves ambiguous-submission / already-accepted safeguards.
         $this->outbound->queueIfApplicable($assistant->fresh());
+
+        if ($extraPhotoMessage !== null) {
+            $this->outbound->queueIfApplicable($extraPhotoMessage->fresh());
+        }
     }
 
     private function inboundAiProcessingComplete(Message $inbound): bool

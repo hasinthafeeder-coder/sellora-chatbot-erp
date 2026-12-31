@@ -8,6 +8,7 @@ use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Jobs\DispatchWhatsAppOutboundMessage;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Services\ChatbotAutomationGate;
+use App\Domain\Chatbot\Services\WhatsAppMessageCostRecorder;
 use App\Domain\Conversations\Enums\ConversationStatus;
 use App\Domain\Conversations\Enums\MessageDeliveryStatus;
 use App\Domain\Conversations\Enums\MessageVisibility;
@@ -32,6 +33,7 @@ class WhatsAppOutboundDispatcher
         private readonly WhatsAppMessagingWindow $window,
         private readonly ModuleEntitlementService $entitlements,
         private readonly ChatbotAutomationGate $automationGate,
+        private readonly WhatsAppMessageCostRecorder $messageCosts,
     ) {}
 
     public function queueIfApplicable(Message $message, bool $async = true): Message
@@ -493,19 +495,22 @@ class WhatsAppOutboundDispatcher
 
     /**
      * Applies a provider status only to a message owned by the connection's business.
+     *
+     * @param  array<string, mixed>|null  $pricing
      */
     public function applyProviderStatus(
         PlatformConnection $connection,
         string $providerMessageId,
         string $providerStatus,
         ?string $errorMessage = null,
+        ?array $pricing = null,
     ): ?Message {
         $next = MessageDeliveryStatus::fromProviderStatus($providerStatus);
         if ($next === null) {
             return null;
         }
 
-        return DB::transaction(function () use ($connection, $providerMessageId, $next, $errorMessage): ?Message {
+        $updated = DB::transaction(function () use ($connection, $providerMessageId, $next, $errorMessage): ?Message {
             /** @var Message|null $message */
             $message = Message::query()
                 ->where('provider_message_id', $providerMessageId)
@@ -554,6 +559,12 @@ class WhatsAppOutboundDispatcher
 
             return $message->refresh();
         });
+
+        if ($updated !== null) {
+            $this->messageCosts->recordFromStatus($connection, $updated, $providerStatus, $pricing);
+        }
+
+        return $updated;
     }
 
     private function markLocalOnly(Message $message, string $reason): Message

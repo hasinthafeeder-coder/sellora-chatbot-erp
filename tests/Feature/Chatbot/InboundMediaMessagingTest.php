@@ -1031,9 +1031,9 @@ class InboundMediaMessagingTest extends TestCase
 
         Http::fake([
             'graph.facebook.com/*/phone-media/media' => Http::response(['id' => 'wa-media-uploaded-1'], 200),
-            'graph.facebook.com/*/phone-media/messages' => Http::sequence()
-                ->push(['messages' => [['id' => 'wamid.OUT.TEXT']]], 200)
-                ->push(['messages' => [['id' => 'wamid.OUT.IMAGE']]], 200),
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.IMAGE']],
+            ], 200),
         ]);
 
         $event = $this->makeWebhookEvent(
@@ -1044,6 +1044,8 @@ class InboundMediaMessagingTest extends TestCase
 
         app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
 
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+
         $imageMessage = Message::query()
             ->where('role', 'assistant')
             ->where('metadata->outbound_media->kind', 'image')
@@ -1051,8 +1053,59 @@ class InboundMediaMessagingTest extends TestCase
 
         $this->assertNotNull($imageMessage);
         $this->assertSame($product->id, (int) data_get($imageMessage->metadata, 'outbound_media.product_id'));
+        $this->assertSame('Here is Demo Mug from our catalog.', $imageMessage->content);
+        $this->assertSame('Here is Demo Mug from our catalog.', data_get($imageMessage->metadata, 'outbound_media.caption'));
         $this->assertSame(MessageDeliveryStatus::Accepted, $imageMessage->delivery_status);
         $this->assertSame('wamid.OUT.IMAGE', $imageMessage->provider_message_id);
+        $this->assertSame(1, collect(Http::recorded())->filter(
+            fn ($pair) => str_contains($pair[0]->url(), '/phone-media/messages')
+        )->count());
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/phone-media/messages')
+            && data_get($request->data(), 'type') === 'image'
+            && data_get($request->data(), 'image.caption') === 'Here is Demo Mug from our catalog.');
+    }
+
+    public function test_missing_product_photo_notice_is_combined_into_the_assistant_reply(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop-missing-photo');
+        $connection = $this->connectWhatsApp($business, 'phone-media');
+
+        Product::query()->create([
+            'business_id' => $business->id,
+            'sku' => 'MUG-1',
+            'name' => 'Demo Mug',
+            'description' => 'Ceramic mug',
+            'is_active' => true,
+        ]);
+
+        $this->mockVisionAi('Here is Demo Mug from our catalog.');
+
+        Http::fake([
+            'graph.facebook.com/*/phone-media/messages' => Http::response([
+                'messages' => [['id' => 'wamid.OUT.NOTICE']],
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            $this->inboundTextPayload('wamid.IN.PHOTO.MISSING', 'Please send a photo of Demo Mug'),
+        );
+
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(1, Message::query()->where('role', 'assistant')->count());
+        $assistant = Message::query()->where('role', 'assistant')->first();
+        $this->assertNotNull($assistant);
+        $this->assertTrue((bool) data_get($assistant->metadata, 'product_image_missing'));
+        $this->assertStringContainsString('Here is Demo Mug from our catalog.', (string) $assistant->content);
+        $this->assertStringContainsString('a photo is not available yet', (string) $assistant->content);
+        $this->assertSame(1, collect(Http::recorded())->filter(
+            fn ($pair) => str_contains($pair[0]->url(), '/phone-media/messages')
+        )->count());
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/phone-media/messages')
+            && data_get($request->data(), 'type') === 'text'
+            && str_contains((string) data_get($request->data(), 'text.body'), 'a photo is not available yet'));
     }
 
     public function test_product_image_outbound_rejects_cross_tenant_path(): void

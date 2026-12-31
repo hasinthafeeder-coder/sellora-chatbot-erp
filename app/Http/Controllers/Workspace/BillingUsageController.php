@@ -9,6 +9,7 @@ use App\Domain\Billing\Services\SubscriptionEnquiryService;
 use App\Domain\Billing\Services\SubscriptionStatusService;
 use App\Domain\Billing\Services\TenantCreditDashboardService;
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Chatbot\Services\WhatsAppMessageCostRecorder;
 use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -32,6 +33,7 @@ class BillingUsageController extends Controller
         private readonly BillingOwnerService $billingOwners,
         private readonly SubscriptionEnquiryService $enquiries,
         private readonly SubscriptionStatusService $subscriptionStatus,
+        private readonly WhatsAppMessageCostRecorder $whatsAppMessageCosts,
     ) {}
 
     public function index(Request $request): View
@@ -62,6 +64,7 @@ class BillingUsageController extends Controller
             'refreshSeconds' => 30,
             'subscriptionEnquiries' => $this->enquiries->recentForBusiness($business),
             'subscriptionStatus' => $this->subscriptionStatus->forBusiness($business),
+            'whatsAppMessageCosts' => $this->whatsAppMessageCosts->overviewForBusiness($business),
         ]);
     }
 }

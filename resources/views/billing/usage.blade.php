@@ -331,6 +331,39 @@
                 </x-forms.form-section>
             </x-ui.card>
 
+            <x-ui.card>
+                <x-forms.form-section
+                    title="WhatsApp message charges"
+                    description="Counts from Meta delivery status webhooks for this business only. Meta reports whether a delivered message is billable and its category. A money amount is not included in those webhooks."
+                >
+                    <dl class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" data-testid="whatsapp-message-cost-summary">
+                        <div>
+                            <dt class="text-helper">Recorded deliveries</dt>
+                            <dd class="font-medium text-foreground" data-testid="whatsapp-cost-recorded">{{ (int) ($whatsAppMessageCosts['recorded'] ?? 0) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-helper">Billable</dt>
+                            <dd class="font-medium text-foreground" data-testid="whatsapp-cost-billable">{{ (int) ($whatsAppMessageCosts['billable'] ?? 0) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-helper">Free</dt>
+                            <dd class="font-medium text-foreground" data-testid="whatsapp-cost-free">{{ (int) ($whatsAppMessageCosts['free'] ?? 0) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="text-helper">Unclassified</dt>
+                            <dd class="font-medium text-foreground" data-testid="whatsapp-cost-unknown">{{ (int) ($whatsAppMessageCosts['unknown'] ?? 0) }}</dd>
+                        </div>
+                    </dl>
+                    @if (! empty($whatsAppMessageCosts['by_category']))
+                        <ul class="mt-4 space-y-1 text-sm text-muted-foreground" data-testid="whatsapp-cost-categories">
+                            @foreach ($whatsAppMessageCosts['by_category'] as $category => $count)
+                                <li>{{ $category }} — {{ (int) $count }}</li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </x-forms.form-section>
+            </x-ui.card>
+
             @if (! $overview['configured'])
                 <x-ui.card>
                     <x-feedback.empty-state

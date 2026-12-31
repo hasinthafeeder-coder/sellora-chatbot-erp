@@ -17,7 +17,11 @@ class WhatsAppMessagingWindow
 {
     public function hours(): int
     {
-        return max(1, (int) config('meta.whatsapp.customer_service_window_hours', 24));
+        $configured = (int) config('meta.whatsapp.customer_service_window_hours', 24);
+
+        // Meta's customer service window is 24 hours. Config may shorten it for tests,
+        // but must never lengthen it past the provider window.
+        return min(24, max(1, $configured));
     }
 
     public function isOpen(Conversation $conversation, ?CarbonInterface $now = null): bool
