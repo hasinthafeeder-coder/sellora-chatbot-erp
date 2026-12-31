@@ -57,6 +57,11 @@ class OrderPolicy extends BusinessScopedPolicy
         return $this->allowsFor($user, BusinessPermission::OrdersCorrect, $order->business_id);
     }
 
+    public function receiveReturn(User $user, Order $order): bool
+    {
+        return $this->allowsFor($user, BusinessPermission::OrdersCorrect, $order->business_id);
+    }
+
     public function reviewPayment(User $user, Order $order): bool
     {
         return $this->allowsFor($user, BusinessPermission::OrdersCorrect, $order->business_id);

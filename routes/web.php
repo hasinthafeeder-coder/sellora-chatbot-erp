@@ -52,6 +52,7 @@ use App\Http\Controllers\Workspace\OrderController;
 use App\Http\Controllers\Workspace\OrderDeliveryController;
 use App\Http\Controllers\Workspace\OrderPaymentController;
 use App\Http\Controllers\Workspace\OrderQuantityResolutionController;
+use App\Http\Controllers\Workspace\OrderReturnReceiptController;
 use App\Http\Controllers\Workspace\PayHereSubscriptionController;
 use App\Http\Controllers\Workspace\ProductController;
 use App\Http\Controllers\Workspace\ProductImageController;
@@ -547,6 +548,9 @@ Route::middleware('auth')->group(function () {
             ->name('orders.deliveries.redeliver');
         Route::post('/orders/{order}/quantity-resolutions', [OrderQuantityResolutionController::class, 'store'])
             ->name('orders.quantity-resolutions.store');
+        Route::post('/orders/{order}/deliveries/{outcome}/return-receipts', [OrderReturnReceiptController::class, 'store'])
+            ->whereNumber('outcome')
+            ->name('orders.return-receipts.store');
 
         // Task 32 Phase C — staff-only payment recording/review. No customer/chatbot route can mark paid.
         Route::post('/orders/{order}/payments/cod-collect', [OrderPaymentController::class, 'codCollect'])

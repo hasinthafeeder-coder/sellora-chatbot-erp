@@ -32,8 +32,12 @@ class DeliveryLedger
             if ($row['delivered'] !== (int) $item->delivered_quantity
                 || $row['failed'] !== (int) $item->failed_delivery_quantity
                 || $row['resolved'] !== (int) $item->resolved_unfulfilled_quantity
+                || $row['returned'] !== (int) $item->returned_quantity
+                || $row['sellable_returned'] !== (int) $item->sellable_returned_quantity
+                || $row['returned'] > $row['failed']
                 || $row['issued_batches'] !== (int) $item->fulfilled_quantity
-                || $row['issued_stock'] !== (int) $item->fulfilled_quantity) {
+                || $row['issued_stock'] !== (int) $item->fulfilled_quantity
+                || $row['restocked'] !== $row['sellable_returned']) {
                 throw new DeliveryOutcomeException(
                     'ledger_mismatch',
                     'Delivery, fulfilment and stock records for line #'.$itemId.' do not reconcile. Staff review is required before any correction.',
@@ -44,13 +48,22 @@ class DeliveryLedger
 
     /**
      * @param  Collection<int, OrderItem>  $items
-     * @return array<int, array{delivered: int, failed: int, resolved: int, issued_batches: int, issued_stock: int}>
+     * @return array<int, array{delivered: int, failed: int, resolved: int, returned: int, sellable_returned: int, restocked: int, issued_batches: int, issued_stock: int}>
      */
     private function fromRecords(Order $order, Collection $items): array
     {
         $result = [];
         foreach ($items as $itemId => $item) {
-            $result[(int) $itemId] = ['delivered' => 0, 'failed' => 0, 'resolved' => 0, 'issued_batches' => 0, 'issued_stock' => 0];
+            $result[(int) $itemId] = [
+                'delivered' => 0,
+                'failed' => 0,
+                'resolved' => 0,
+                'returned' => 0,
+                'sellable_returned' => 0,
+                'restocked' => 0,
+                'issued_batches' => 0,
+                'issued_stock' => 0,
+            ];
         }
 
         $outcomes = OrderDeliveryOutcome::query()
@@ -105,8 +118,26 @@ class DeliveryLedger
             ->selectRaw('fulfilment_batch_lines.order_item_id as item_id, SUM(fulfilment_batch_lines.quantity) as batch_qty, SUM(-COALESCE(stock_movements.quantity_delta, 0)) as stock_qty')
             ->get();
 
+        $returned = DB::table('order_return_receipt_lines')
+            ->join('order_return_receipts', 'order_return_receipts.id', '=', 'order_return_receipt_lines.order_return_receipt_id')
+            ->leftJoin('stock_movements', 'stock_movements.id', '=', 'order_return_receipt_lines.stock_movement_id')
+            ->where('order_return_receipts.business_id', $order->business_id)
+            ->where('order_return_receipts.order_id', $order->id)
+            ->groupBy('order_return_receipt_lines.order_item_id')
+            ->selectRaw('order_return_receipt_lines.order_item_id as item_id, SUM(order_return_receipt_lines.received_quantity) as received_qty, SUM(order_return_receipt_lines.sellable_quantity) as sellable_qty, SUM(COALESCE(stock_movements.quantity_delta, 0)) as restock_qty')
+            ->get();
+
         foreach ($result as $itemId => $_) {
             $result[$itemId]['resolved'] = (int) ($resolved[$itemId] ?? 0);
+        }
+
+        foreach ($returned as $row) {
+            $itemId = (int) $row->item_id;
+            if (isset($result[$itemId])) {
+                $result[$itemId]['returned'] = (int) $row->received_qty;
+                $result[$itemId]['sellable_returned'] = (int) $row->sellable_qty;
+                $result[$itemId]['restocked'] = (int) $row->restock_qty;
+            }
         }
 
         foreach ($batches as $row) {

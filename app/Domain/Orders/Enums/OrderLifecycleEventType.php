@@ -15,6 +15,7 @@ enum OrderLifecycleEventType: string
     case DeliveryRecorded = 'order.delivery_recorded';
     case DeliveryCorrected = 'order.delivery_corrected';
     case QuantityResolved = 'order.quantity_resolved';
+    case ReturnReceived = 'order.return_received';
 
     /**
      * @return list<string>

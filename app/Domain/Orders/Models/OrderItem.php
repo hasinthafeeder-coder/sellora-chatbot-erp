@@ -21,6 +21,8 @@ class OrderItem extends Model
         'delivered_quantity',
         'failed_delivery_quantity',
         'resolved_unfulfilled_quantity',
+        'returned_quantity',
+        'sellable_returned_quantity',
         'unit_price',
         'is_negotiated',
         'list_unit_price',
@@ -35,6 +37,8 @@ class OrderItem extends Model
             'delivered_quantity' => 'integer',
             'failed_delivery_quantity' => 'integer',
             'resolved_unfulfilled_quantity' => 'integer',
+            'returned_quantity' => 'integer',
+            'sellable_returned_quantity' => 'integer',
             'unit_price' => 'decimal:2',
             'is_negotiated' => 'boolean',
             'list_unit_price' => 'decimal:2',
@@ -67,6 +71,14 @@ class OrderItem extends Model
     public function awaitingDeliveryOutcomeQuantity(): int
     {
         return max(0, (int) $this->fulfilled_quantity - (int) $this->delivered_quantity - (int) $this->failed_delivery_quantity);
+    }
+
+    /**
+     * Failed units that have not yet been physically received back.
+     */
+    public function returnableFailedQuantity(): int
+    {
+        return max(0, (int) $this->failed_delivery_quantity - (int) $this->returned_quantity);
     }
 
     /**

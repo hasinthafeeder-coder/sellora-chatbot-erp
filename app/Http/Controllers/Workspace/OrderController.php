@@ -121,6 +121,9 @@ class OrderController extends Controller
             'quantityResolutions' => fn ($query) => $query->orderByDesc('id'),
             'quantityResolutions.lines.orderItem',
             'quantityResolutions.resolvedByUser',
+            'returnReceipts' => fn ($query) => $query->orderByDesc('id'),
+            'returnReceipts.lines.orderItem',
+            'returnReceipts.recordedByUser',
         ]);
 
         $user = request()->user();
@@ -134,6 +137,7 @@ class OrderController extends Controller
             'canRecordDelivery' => $isConfirmed && ($user?->can('recordDelivery', $order) ?? false),
             'canCorrectDelivery' => $isConfirmed && ($user?->can('correctDelivery', $order) ?? false),
             'canResolveQuantity' => $isConfirmed && ($user?->can('resolveQuantity', $order) ?? false),
+            'canReceiveReturn' => $isConfirmed && ($user?->can('receiveReturn', $order) ?? false),
             'canRecordPayment' => $isConfirmed && ($user?->can('recordPayment', $order) ?? false),
             'canReviewPayment' => $isConfirmed && ($user?->can('reviewPayment', $order) ?? false),
             'paidAmount' => $this->payments->paidAmount($order),

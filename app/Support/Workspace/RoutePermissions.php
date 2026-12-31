@@ -61,6 +61,7 @@ final class RoutePermissions
             'orders.deliveries.void',
             'orders.deliveries.redeliver',
             'orders.quantity-resolutions.store',
+            'orders.return-receipts.store',
             'payments.decide',
             'payments.evidence',
         ],

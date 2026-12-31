@@ -467,6 +467,8 @@
             @php
                 $deliveredUnits = $order->totalDeliveredQuantity();
                 $failedUnits = (int) $order->items->sum('failed_delivery_quantity');
+                $returnedUnits = (int) $order->items->sum('returned_quantity');
+                $sellableReturnedUnits = (int) $order->items->sum('sellable_returned_quantity');
                 $awaitingOutcome = $order->totalAwaitingDeliveryOutcomeQuantity();
                 $deliveryTimezone = $order->business?->timezone ?: config('app.timezone');
                 $deliveryNow = now()->timezone($deliveryTimezone);
@@ -482,8 +484,8 @@
                         <x-ui.badge tone="neutral">No outcome recorded</x-ui.badge>
                     @endif
                     <span class="text-helper">
-                        {{ $deliveredUnits }} delivered · {{ $failedUnits }} failed · {{ $awaitingOutcome }} issued and awaiting an outcome.
-                        Delivery does not change stock, order status, or payment.
+                        {{ $deliveredUnits }} delivered · {{ $failedUnits }} failed · {{ $returnedUnits }} returned · {{ $sellableReturnedUnits }} sellable restocked · {{ $awaitingOutcome }} issued and awaiting an outcome.
+                        Delivery does not change stock, order status, or payment. After a failed delivery, only goods physically received and approved as sellable return to stock.
                     </span>
                 </div>
 
@@ -592,6 +594,9 @@
                 @if ($errors->has('delivery_correction'))
                     <x-feedback.alert tone="danger" class="mt-4" role="alert">{{ $errors->first('delivery_correction') }}</x-feedback.alert>
                 @endif
+                @if ($errors->has('return_receipt'))
+                    <x-feedback.alert tone="danger" class="mt-4" role="alert">{{ $errors->first('return_receipt') }}</x-feedback.alert>
+                @endif
 
                 @if ($order->deliveryOutcomes->isNotEmpty())
                     @php
@@ -609,17 +614,24 @@
                                 $activeRedeliveries = $order->deliveryOutcomes->filter(fn ($other) => $other->outcome === \App\Domain\Delivery\Enums\DeliveryOutcome::Redelivered
                                     && (int) $other->corrects_outcome_id === (int) $deliveryOutcome->id
                                     && ! in_array((int) $other->id, $voidedOutcomeIds, true));
+                                $outcomeReceipts = $order->returnReceipts->where('order_delivery_outcome_id', $deliveryOutcome->id);
                                 $redeliverable = [];
+                                $returnable = [];
                                 if ($deliveryOutcome->outcome === \App\Domain\Delivery\Enums\DeliveryOutcome::Failed && ! $isVoided) {
                                     foreach ($deliveryOutcome->lines as $failedLine) {
                                         $done = $activeRedeliveries->flatMap->lines->where('order_item_id', $failedLine->order_item_id)->sum('quantity');
-                                        $left = min((int) $failedLine->quantity - (int) $done, (int) ($failedLine->orderItem?->failed_delivery_quantity ?? 0));
+                                        $returned = $outcomeReceipts->flatMap->lines->where('order_item_id', $failedLine->order_item_id)->sum('received_quantity');
+                                        $left = min(
+                                            (int) $failedLine->quantity - (int) $done - (int) $returned,
+                                            (int) ($failedLine->orderItem?->returnableFailedQuantity() ?? 0),
+                                        );
                                         if ($left > 0) {
                                             $redeliverable[] = ['line' => $failedLine, 'left' => $left];
+                                            $returnable[] = ['line' => $failedLine, 'left' => $left];
                                         }
                                     }
                                 }
-                                $canVoid = ! $isVoid && ! $isVoided && $activeRedeliveries->isEmpty();
+                                $canVoid = ! $isVoid && ! $isVoided && $activeRedeliveries->isEmpty() && $outcomeReceipts->isEmpty();
                             @endphp
                             <li class="rounded-lg border border-border bg-secondary-50/30 px-3 py-2.5" id="delivery-outcome-{{ $deliveryOutcome->id }}">
                                 <div class="flex flex-wrap items-center gap-2">
@@ -679,9 +691,63 @@
                                                     </div>
                                                 </form>
                                             @endif
-                                            <p class="text-helper">Corrections are added as new records; this outcome stays in the history. Stock is not changed and returns are not received.</p>
+                                            <p class="text-helper">Corrections are added as new records; this outcome stays in the history. Corrections do not change stock.</p>
                                         </div>
                                     </details>
+                                @endif
+
+                                @if (($canReceiveReturn ?? false) && $returnable !== [])
+                                    <details class="mt-2" @if ($errors->has('return_receipt')) open @endif>
+                                        <summary class="cursor-pointer text-helper">Record return receipt</summary>
+                                        <form method="post" action="{{ route('orders.return-receipts.store', [$order, $deliveryOutcome->id]) }}" class="mt-2 space-y-2">
+                                            @csrf
+                                            <input type="hidden" name="idempotency_key" value="{{ (string) str()->uuid() }}">
+                                            @foreach ($returnable as $index => $entry)
+                                                <div class="grid gap-2 md:grid-cols-[1fr_auto_auto] md:items-center">
+                                                    <label class="text-sm" for="return-received-{{ $deliveryOutcome->id }}-{{ $entry['line']->order_item_id }}">{{ $entry['line']->orderItem?->product_name }} <span class="text-helper">({{ $entry['left'] }} failed, not yet returned)</span></label>
+                                                    <x-forms.input type="number" min="0" max="{{ $entry['left'] }}" step="1" class="max-w-24 text-right" name="lines[{{ $index }}][received_quantity]" id="return-received-{{ $deliveryOutcome->id }}-{{ $entry['line']->order_item_id }}" value="{{ $entry['left'] }}" aria-label="Received quantity for {{ $entry['line']->orderItem?->product_name }}" />
+                                                    <x-forms.input type="number" min="0" max="{{ $entry['left'] }}" step="1" class="max-w-24 text-right" name="lines[{{ $index }}][sellable_quantity]" id="return-sellable-{{ $deliveryOutcome->id }}-{{ $entry['line']->order_item_id }}" value="{{ $entry['left'] }}" aria-label="Sellable quantity for {{ $entry['line']->orderItem?->product_name }}" />
+                                                    <input type="hidden" name="lines[{{ $index }}][order_item_id]" value="{{ $entry['line']->order_item_id }}">
+                                                </div>
+                                            @endforeach
+                                            <p class="text-helper">Received is the quantity physically back. Sellable is the quantity approved to return to stock. Unsellable received units stay out of available stock.</p>
+                                            <x-forms.input type="datetime-local" name="occurred_at" aria-label="Return receipt date and time" min="{{ $deliveryNow->copy()->subDays(\App\Domain\Delivery\Services\OrderDeliveryService::MAX_BACKDATE_DAYS)->format('Y-m-d\TH:i') }}" max="{{ $deliveryNow->format('Y-m-d\TH:i') }}" value="{{ $deliveryNow->format('Y-m-d\TH:i') }}" />
+                                            <x-forms.input type="text" name="reason" maxlength="120" required placeholder="Reason for the return receipt" aria-label="Reason for the return receipt" />
+                                            <x-forms.textarea name="notes" maxlength="500" rows="2" placeholder="Condition notes (optional)" aria-label="Return receipt notes">{{ old('notes') }}</x-forms.textarea>
+                                            <div class="flex justify-end">
+                                                <x-ui.button type="submit" variant="secondary">Record return receipt</x-ui.button>
+                                            </div>
+                                        </form>
+                                    </details>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+
+                @if ($order->returnReceipts->isNotEmpty())
+                    <ul class="mt-6 space-y-2 text-sm">
+                        @foreach ($order->returnReceipts as $receipt)
+                            <li class="rounded-lg border border-border bg-secondary-50/30 px-3 py-2.5">
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <x-ui.badge tone="neutral">Return receipt</x-ui.badge>
+                                    <span class="text-helper">
+                                        #{{ $receipt->id }}
+                                        · failed delivery #{{ $receipt->order_delivery_outcome_id }}
+                                        · {{ $receipt->occurred_at?->timezone($deliveryTimezone)->format('Y-m-d H:i') }}
+                                        @if ($receipt->recordedByUser) · {{ $receipt->recordedByUser->name }} @endif
+                                    </span>
+                                </div>
+                                <p class="mt-1 text-helper">
+                                    @foreach ($receipt->lines as $receiptLine)
+                                        {{ $receiptLine->orderItem?->product_name }} received × {{ $receiptLine->received_quantity }}, sellable × {{ $receiptLine->sellable_quantity }}@unless ($loop->last); @endunless
+                                    @endforeach
+                                </p>
+                                @if ($receipt->reason)
+                                    <p class="mt-1 text-helper">Reason: {{ $receipt->reason }}</p>
+                                @endif
+                                @if ($receipt->notes)
+                                    <p class="mt-1 text-helper">Note: {{ $receipt->notes }}</p>
                                 @endif
                             </li>
                         @endforeach

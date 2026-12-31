@@ -9,6 +9,7 @@ use App\Domain\Delivery\Enums\DeliverySource;
 use App\Domain\Delivery\Exceptions\DeliveryOutcomeException;
 use App\Domain\Delivery\Models\OrderDeliveryOutcome;
 use App\Domain\Delivery\Models\OrderDeliveryOutcomeLine;
+use App\Domain\Delivery\Models\OrderReturnReceipt;
 use App\Domain\Orders\Enums\OrderLifecycleEventType;
 use App\Domain\Orders\Enums\OrderStatus;
 use App\Domain\Orders\Models\Order;
@@ -529,6 +530,10 @@ class OrderDeliveryService
             throw new DeliveryOutcomeException('void_redeliveries_first', 'Units of this failed outcome were re-delivered. Void the re-delivery first.');
         }
 
+        if ($target->outcome === DeliveryOutcome::Failed && $this->hasReturnReceipts($target)) {
+            throw new DeliveryOutcomeException('void_returns_first', 'Units of this failed delivery were received back. This failed outcome cannot be voided.');
+        }
+
         [$deliveredEffect, $failedEffect] = $target->outcome->counterEffect();
         $deltas = [];
         foreach ($target->lines as $line) {
@@ -559,28 +564,26 @@ class OrderDeliveryService
         }
 
         $failedPerItem = $target->lines->mapWithKeys(fn (OrderDeliveryOutcomeLine $line): array => [(int) $line->order_item_id => (int) $line->quantity])->all();
-        $alreadyRedelivered = [];
-        foreach ($this->activeRedeliveries($target) as $redelivery) {
-            foreach ($redelivery->lines as $line) {
-                $alreadyRedelivered[(int) $line->order_item_id] = ($alreadyRedelivered[(int) $line->order_item_id] ?? 0) + (int) $line->quantity;
-            }
-        }
+        $alreadyRedelivered = $this->activeRedeliveredQuantities($target);
+        $alreadyReturned = $this->returnedQuantitiesForFailedOutcome($target);
 
         $deltas = [];
         foreach ($requested as $itemId => $quantity) {
-            $remaining = ($failedPerItem[$itemId] ?? 0) - ($alreadyRedelivered[$itemId] ?? 0);
+            $remaining = ($failedPerItem[$itemId] ?? 0) - ($alreadyRedelivered[$itemId] ?? 0) - ($alreadyReturned[$itemId] ?? 0);
             $item = $items->get($itemId);
 
             if ($item === null || ! isset($failedPerItem[$itemId])) {
                 throw new DeliveryOutcomeException('line_not_in_outcome', "Order line #{$itemId} was not part of this failed delivery.");
             }
 
-            if ($quantity > $remaining || $quantity > (int) $item->failed_delivery_quantity) {
+            $stillFailed = $item === null ? 0 : $item->returnableFailedQuantity();
+
+            if ($quantity > $remaining || $quantity > $stillFailed) {
                 throw new DeliveryOutcomeException('quantity_exceeds_failed', sprintf(
                     'Cannot re-deliver %d for line #%d: only %d unit(s) of this failed delivery remain.',
                     $quantity,
                     $itemId,
-                    max(0, min($remaining, (int) $item->failed_delivery_quantity)),
+                    max(0, min($remaining, $stillFailed)),
                 ));
             }
 
@@ -588,6 +591,27 @@ class OrderDeliveryService
         }
 
         return $deltas;
+    }
+
+    public function isFailedOutcomeVoided(OrderDeliveryOutcome $outcome): bool
+    {
+        return $this->isVoided($outcome);
+    }
+
+    /**
+     * @return array<int, int> order_item_id => re-delivered quantity
+     */
+    public function activeRedeliveredQuantities(OrderDeliveryOutcome $failed): array
+    {
+        $quantities = [];
+        foreach ($this->activeRedeliveries($failed) as $redelivery) {
+            foreach ($redelivery->lines as $line) {
+                $itemId = (int) $line->order_item_id;
+                $quantities[$itemId] = ($quantities[$itemId] ?? 0) + (int) $line->quantity;
+            }
+        }
+
+        return $quantities;
     }
 
     private function isVoided(OrderDeliveryOutcome $outcome): bool
@@ -598,6 +622,37 @@ class OrderDeliveryService
             ->where('outcome', DeliveryOutcome::Voided->value)
             ->where('corrects_outcome_id', $outcome->id)
             ->exists();
+    }
+
+    private function hasReturnReceipts(OrderDeliveryOutcome $failed): bool
+    {
+        return OrderReturnReceipt::query()
+            ->where('business_id', $failed->business_id)
+            ->where('order_id', $failed->order_id)
+            ->where('order_delivery_outcome_id', $failed->id)
+            ->exists();
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function returnedQuantitiesForFailedOutcome(OrderDeliveryOutcome $failed): array
+    {
+        $rows = DB::table('order_return_receipt_lines')
+            ->join('order_return_receipts', 'order_return_receipts.id', '=', 'order_return_receipt_lines.order_return_receipt_id')
+            ->where('order_return_receipts.business_id', $failed->business_id)
+            ->where('order_return_receipts.order_id', $failed->order_id)
+            ->where('order_return_receipts.order_delivery_outcome_id', $failed->id)
+            ->groupBy('order_return_receipt_lines.order_item_id')
+            ->selectRaw('order_return_receipt_lines.order_item_id as item_id, SUM(order_return_receipt_lines.received_quantity) as qty')
+            ->pluck('qty', 'item_id');
+
+        $returned = [];
+        foreach ($rows as $itemId => $qty) {
+            $returned[(int) $itemId] = (int) $qty;
+        }
+
+        return $returned;
     }
 
     /**

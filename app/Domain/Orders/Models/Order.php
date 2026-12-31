@@ -6,6 +6,7 @@ use App\Domain\Businesses\Models\Business;
 use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Customers\Models\Customer;
 use App\Domain\Delivery\Models\OrderDeliveryOutcome;
+use App\Domain\Delivery\Models\OrderReturnReceipt;
 use App\Domain\Fulfilment\Enums\OrderFulfilmentState;
 use App\Domain\Fulfilment\Models\FulfilmentBatch;
 use App\Domain\Orders\Enums\OrderStatus;
@@ -105,6 +106,11 @@ class Order extends Model
     public function quantityResolutions(): HasMany
     {
         return $this->hasMany(OrderQuantityResolution::class);
+    }
+
+    public function returnReceipts(): HasMany
+    {
+        return $this->hasMany(OrderReturnReceipt::class);
     }
 
     public function totalResolvedUnfulfilledQuantity(): int
