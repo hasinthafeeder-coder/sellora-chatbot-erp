@@ -20,6 +20,7 @@ class PlatformConnectionVerificationService
 {
     public function __construct(
         private readonly MetaGraphClient $graph,
+        private readonly PageWebhookSubscriptionService $pageSubscriptions,
     ) {}
 
     /**
@@ -50,7 +51,22 @@ class PlatformConnectionVerificationService
         try {
             $this->probe($connection, $token);
 
-            return DB::transaction(function () use ($connection): array {
+            $subscriptionNote = null;
+            if (in_array($connection->platform, [PlatformIdentifier::FacebookMessenger, PlatformIdentifier::Instagram], true)
+                && ! $connection->webhook_subscribed) {
+                $subscription = $this->pageSubscriptions->subscribe($connection);
+                $connection->webhook_subscribed = $subscription['subscribed'];
+                $subscriptionNote = $subscription['note'];
+                $metadata = is_array($connection->provider_metadata) ? $connection->provider_metadata : [];
+                if (is_string($subscription['note'])) {
+                    $metadata['webhook_note'] = $subscription['note'];
+                }
+                $metadata['messaging_ready'] = $subscription['subscribed'];
+                $connection->provider_metadata = $metadata;
+                $connection->save();
+            }
+
+            return DB::transaction(function () use ($connection, $subscriptionNote): array {
                 /** @var PlatformConnection $locked */
                 $locked = PlatformConnection::query()->whereKey($connection->id)->lockForUpdate()->firstOrFail();
 
@@ -66,10 +82,15 @@ class PlatformConnectionVerificationService
 
                 $locked->save();
 
+                $message = 'Provider assets responded successfully. No customer message was sent.';
+                if (is_string($subscriptionNote) && $subscriptionNote !== '') {
+                    $message .= ' '.$subscriptionNote;
+                }
+
                 return [
                     'connection' => $locked->refresh(),
                     'ok' => true,
-                    'message' => 'Provider assets responded successfully. No customer message was sent.',
+                    'message' => $message,
                 ];
             });
         } catch (MetaGraphException $e) {

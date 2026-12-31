@@ -79,6 +79,7 @@ class ConversationInboxController extends Controller
                 ->values(),
             'handoverReasons' => HandoverReason::cases(),
             'whatsappTransportReady' => $this->agents->whatsappTransportReady($conversation),
+            'externalTransportReady' => $this->agents->externalTransportReady($conversation),
             'chatbotEnabled' => $this->entitlements->isEnabled((int) $conversation->business_id, BusinessModule::Chatbot),
         ]);
     }
@@ -184,9 +185,9 @@ class ConversationInboxController extends Controller
 
         $delivery = $reply->delivery_status?->value;
         $flash = match ($delivery) {
-            'queued', 'submitted', 'accepted' => 'Reply queued for WhatsApp delivery. Provider acceptance is not the same as device delivery.',
-            'action_required', 'failed' => 'Reply saved but WhatsApp delivery needs attention: '.($reply->delivery_error ?: 'see delivery status.'),
-            'local_only' => 'Reply saved locally (no external WhatsApp transport for this conversation).',
+            'queued', 'submitted', 'accepted' => 'Reply queued for delivery. Provider acceptance is not the same as device delivery.',
+            'action_required', 'failed' => 'Reply saved but delivery needs attention: '.($reply->delivery_error ?: 'see delivery status.'),
+            'local_only' => 'Reply saved locally (no external messaging transport for this conversation).',
             default => 'Reply saved.',
         };
 

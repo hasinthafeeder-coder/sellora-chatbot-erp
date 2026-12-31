@@ -110,12 +110,12 @@
                             @csrf
                             <x-forms.form-section
                                 title="Manual reply"
-                                description="{{ $whatsappTransportReady ? 'Sent through the connected WhatsApp Cloud API when the customer service window (or an approved template) allows it.' : 'Stored in history only unless a WhatsApp connection with outbound enabled is linked to this conversation.' }}"
+                                description="{{ $externalTransportReady ? ($whatsappTransportReady ? 'Sent through the connected WhatsApp Cloud API when the customer service window (or an approved template) allows it.' : 'Sent through the connected Messenger or Instagram Page when the standard messaging window allows it.') : 'Stored in history only unless a connected messaging channel with outbound enabled is linked to this conversation.' }}"
                             >
                                 <x-forms.form-field label="Reply" htmlFor="reply-content" :error="$errors->first('content')">
                                     <x-forms.textarea id="reply-content" name="content" rows="3" required>{{ old('content') }}</x-forms.textarea>
                                 </x-forms.form-field>
-                                <x-ui.button type="submit">{{ $whatsappTransportReady ? 'Send reply' : 'Save reply' }}</x-ui.button>
+                                <x-ui.button type="submit">{{ $externalTransportReady ? 'Send reply' : 'Save reply' }}</x-ui.button>
                             </x-forms.form-section>
                         </form>
                     </x-ui.card>

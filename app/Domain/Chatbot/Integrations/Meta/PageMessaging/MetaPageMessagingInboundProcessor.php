@@ -67,8 +67,13 @@ class MetaPageMessagingInboundProcessor
                     continue;
                 }
 
-                // Echo of our own outbound — ignore to avoid loops.
+                if ($this->handleStatusEvent($item, $connection)) {
+                    continue;
+                }
+
                 if (data_get($item, 'message.is_echo') === true) {
+                    $this->handlePageEcho($event, $connection, $item);
+
                     continue;
                 }
 
@@ -79,7 +84,6 @@ class MetaPageMessagingInboundProcessor
 
                 $message = $item['message'] ?? null;
                 if (! is_array($message)) {
-                    // delivery/read receipts etc. — not handled in this pass
                     continue;
                 }
 
@@ -153,11 +157,22 @@ class MetaPageMessagingInboundProcessor
                     continue;
                 }
 
+                if ($hasAttachments) {
+                    $this->handleAttachmentInbound(
+                        $event,
+                        $connection,
+                        $conversation,
+                        $providerMessageId,
+                    );
+
+                    continue;
+                }
+
                 $this->persistUnsupportedInbound(
                     $conversation,
                     $event,
                     $providerMessageId,
-                    $hasAttachments ? 'attachment' : 'unsupported',
+                    'unsupported',
                 );
             }
         }
@@ -246,15 +261,7 @@ class MetaPageMessagingInboundProcessor
 
         $this->ensureProviderMessageIdLinked($conversation, $providerMessageId);
 
-        if ($assistant->role === 'assistant'
-            && $assistant->visibility === MessageVisibility::Customer) {
-            $assistant->auto_reply = true;
-            $assistant->save();
-            $dispatched = $this->outbound->queueIfApplicable($assistant->fresh());
-            if (! $dispatched->delivery_status?->isTerminalFailure()) {
-                $this->missedWhilePaused->clear($conversation);
-            }
-        }
+        $this->dispatchCustomerVisibleReply($assistant, $conversation);
     }
 
     private function ensureOutboundForCompletedInbound(Message $inbound, PlatformConnection $connection): void
@@ -263,17 +270,52 @@ class MetaPageMessagingInboundProcessor
             return;
         }
 
-        $assistant = $this->findSuccessfulAssistantReply($inbound);
+        $assistant = $this->findSuccessfulAssistantReply($inbound)
+            ?? $this->findCustomerVisibleNotice($inbound);
         if ($assistant === null || ! $connection->allowsOutboundDispatch()) {
             return;
         }
 
-        if (! $assistant->auto_reply) {
-            $assistant->auto_reply = true;
-            $assistant->save();
+        $this->dispatchCustomerVisibleReply($assistant, $inbound->conversation ?? $assistant->conversation);
+    }
+
+    private function dispatchCustomerVisibleReply(Message $message, ?Conversation $conversation): void
+    {
+        if ($conversation === null) {
+            return;
         }
 
-        $this->outbound->queueIfApplicable($assistant->fresh());
+        $customerVisible = $message->visibility === MessageVisibility::Customer
+            && in_array($message->role, ['assistant', 'system'], true);
+
+        if (! $customerVisible) {
+            return;
+        }
+
+        // Assistant replies are automatic and must stop after pause or takeover.
+        // Handover / credit-block notices are sent because the conversation already
+        // left AI handling, so they must not be cancelled as auto-replies.
+        $shouldAutoReply = $message->role === 'assistant';
+        if ((bool) $message->auto_reply !== $shouldAutoReply) {
+            $message->auto_reply = $shouldAutoReply;
+            $message->save();
+        }
+
+        $dispatched = $this->outbound->queueIfApplicable($message->fresh());
+        if (! $dispatched->delivery_status?->isTerminalFailure()) {
+            $this->missedWhilePaused->clear($conversation);
+        }
+    }
+
+    private function findCustomerVisibleNotice(Message $customerMessage): ?Message
+    {
+        return Message::query()
+            ->where('conversation_id', $customerMessage->conversation_id)
+            ->where('role', 'system')
+            ->where('visibility', MessageVisibility::Customer->value)
+            ->where('metadata->in_reply_to_message_id', $customerMessage->id)
+            ->orderBy('id')
+            ->first();
     }
 
     private function inboundAiProcessingComplete(Message $inbound): bool
@@ -397,6 +439,203 @@ class MetaPageMessagingInboundProcessor
 
             throw $e;
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function handleStatusEvent(array $item, PlatformConnection $connection): bool
+    {
+        $deliveryMids = data_get($item, 'delivery.mids');
+        $deliveryWatermark = data_get($item, 'delivery.watermark');
+        $readMid = data_get($item, 'read.mid');
+        $readWatermark = data_get($item, 'read.watermark');
+
+        if (! is_array($deliveryMids) && $deliveryWatermark === null && $readMid === null && $readWatermark === null) {
+            return false;
+        }
+
+        if (is_array($deliveryMids)) {
+            foreach ($deliveryMids as $mid) {
+                if (is_string($mid) && $mid !== '') {
+                    $this->outbound->applyProviderStatus($connection, $mid, 'delivered');
+                }
+            }
+        }
+
+        if (is_string($readMid) && $readMid !== '') {
+            $this->outbound->applyProviderStatus($connection, $readMid, 'read');
+        }
+
+        $customerId = (string) data_get($item, 'sender.id', '');
+        $conversation = $customerId !== ''
+            ? $this->findConversationForStatus($connection, $customerId)
+            : null;
+
+        if ($conversation !== null && is_numeric($deliveryWatermark)) {
+            $this->outbound->applyWatermarkStatus($connection, $conversation, (int) $deliveryWatermark, 'delivered');
+        }
+
+        if ($conversation !== null && is_numeric($readWatermark)) {
+            $this->outbound->applyWatermarkStatus($connection, $conversation, (int) $readWatermark, 'read');
+        }
+
+        return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function handlePageEcho(
+        PlatformWebhookEvent $event,
+        PlatformConnection $connection,
+        array $item,
+    ): void {
+        $message = $item['message'] ?? null;
+        if (! is_array($message)) {
+            return;
+        }
+
+        $providerMessageId = isset($message['mid']) ? (string) $message['mid'] : null;
+        $customerId = (string) data_get($item, 'recipient.id', '');
+        if ($customerId === '') {
+            return;
+        }
+
+        if ($providerMessageId !== null
+            && $this->messageIdBelongsToAnotherBusiness($providerMessageId, (int) $connection->business_id)) {
+            Log::warning('meta_page_echo_message_id_tenant_conflict', [
+                'webhook_event_id' => $event->id,
+                'business_id' => $connection->business_id,
+                'platform_connection_id' => $connection->id,
+                'provider_message_id' => $providerMessageId,
+            ]);
+
+            return;
+        }
+
+        if ($providerMessageId !== null
+            && $this->findPersistedInbound($providerMessageId, (int) $connection->business_id) !== null) {
+            return;
+        }
+
+        if ($providerMessageId !== null && $this->echoMatchesOwnOutbound($providerMessageId, $connection)) {
+            return;
+        }
+
+        $conversation = $this->conversations->findOrCreateForInbound(
+            $connection,
+            externalThreadId: $customerId,
+        );
+
+        if ($conversation->isInternalStaffChannel()) {
+            return;
+        }
+
+        $text = isset($message['text']) ? trim((string) $message['text']) : '';
+        if ($text === '') {
+            $text = '[Staff replied from the Page or Instagram inbox]';
+        }
+
+        try {
+            $conversation->messages()->create([
+                'role' => 'human',
+                'visibility' => MessageVisibility::Customer,
+                'content' => $text,
+                'provider_message_id' => $providerMessageId,
+                'auto_reply' => false,
+                'metadata' => [
+                    'source' => 'meta_page_echo',
+                    'webhook_event_id' => $event->id,
+                    'native_inbox_reply' => true,
+                ],
+            ]);
+        } catch (QueryException) {
+            return;
+        }
+
+        if ($conversation->fresh()->status?->value !== 'resolved') {
+            $this->handover->requestHandover(
+                $conversation->fresh(),
+                HandoverReason::StaffTakeover,
+                note: 'Staff replied from the Facebook Page or Instagram inbox.',
+            );
+        }
+    }
+
+    private function handleAttachmentInbound(
+        PlatformWebhookEvent $event,
+        PlatformConnection $connection,
+        Conversation $conversation,
+        ?string $providerMessageId,
+    ): void {
+        $conversation->forceFill([
+            'last_customer_inbound_at' => now(),
+            'last_message_at' => now(),
+        ])->save();
+
+        $customer = $this->persistCustomerMessage(
+            $conversation,
+            '[Customer sent an attachment]',
+            $providerMessageId,
+            $event->id,
+            extraMeta: [
+                'unsupported_inbound_type' => 'attachment',
+                'ai_processing_complete' => true,
+            ],
+        );
+
+        $chatbotActive = $this->automationGate->allowsAutomaticMessages((int) $connection->business_id)
+            && $this->entitlements->isEnabled((int) $connection->business_id, BusinessModule::Chatbot);
+
+        if (! $chatbotActive) {
+            $this->missedWhilePaused->markIfChatbotInactive($conversation);
+
+            return;
+        }
+
+        if ($conversation->fresh()->allowsAutomaticAiReplies()) {
+            $this->handover->requestHandover(
+                $conversation->fresh(),
+                HandoverReason::AiUncertain,
+                note: 'Customer sent a Messenger or Instagram attachment that needs staff review.',
+            );
+        }
+
+        $notice = $conversation->messages()->create([
+            'role' => 'system',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'A human teammate will continue this conversation. Automated AI replies are paused.',
+            'auto_reply' => false,
+            'metadata' => [
+                'ai_suppressed' => true,
+                'in_reply_to_message_id' => $customer->id,
+                'conversation_status' => $conversation->fresh()->status?->value,
+            ],
+        ]);
+
+        $this->dispatchCustomerVisibleReply($notice, $conversation->fresh());
+    }
+
+    private function echoMatchesOwnOutbound(string $providerMessageId, PlatformConnection $connection): bool
+    {
+        return Message::query()
+            ->where('provider_message_id', $providerMessageId)
+            ->whereIn('role', ['assistant', 'human', 'system'])
+            ->whereHas('conversation', fn ($query) => $query
+                ->where('business_id', $connection->business_id)
+                ->where('platform_connection_id', $connection->id))
+            ->exists();
+    }
+
+    private function findConversationForStatus(PlatformConnection $connection, string $customerId): ?Conversation
+    {
+        return Conversation::query()
+            ->where('business_id', $connection->business_id)
+            ->where('platform_connection_id', $connection->id)
+            ->where('channel', $connection->platform->value)
+            ->where('external_id', $customerId)
+            ->first();
     }
 
     private function persistUnsupportedInbound(

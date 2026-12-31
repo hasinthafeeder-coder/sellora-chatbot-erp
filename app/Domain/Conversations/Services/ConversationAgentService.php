@@ -94,7 +94,17 @@ class ConversationAgentService
 
     public function whatsappTransportReady(Conversation $conversation): bool
     {
-        if ($conversation->channel !== PlatformIdentifier::WhatsappBusiness->value) {
+        return $conversation->channel === PlatformIdentifier::WhatsappBusiness->value
+            && $this->externalTransportReady($conversation);
+    }
+
+    public function externalTransportReady(Conversation $conversation): bool
+    {
+        if (! in_array($conversation->channel, [
+            PlatformIdentifier::WhatsappBusiness->value,
+            PlatformIdentifier::FacebookMessenger->value,
+            PlatformIdentifier::Instagram->value,
+        ], true)) {
             return false;
         }
 

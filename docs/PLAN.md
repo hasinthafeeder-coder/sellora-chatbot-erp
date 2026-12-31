@@ -39,8 +39,8 @@ Rules (.cursor/rules/bizbot.mdc)
   [x] T7b Show messages received while the bot was paused as needs attention.
   Milestone 3: Meta (අනිත් tenants ලට අවශ්‍යයි)
   [x] T8 Add Meta data deletion and deauthorize callbacks, verify signatures, and check the privacy policy and terms pages cover the data we use.
-  [ ] T9 Implement WhatsApp Embedded Signup as a Tech Provider: connect, token storage encrypted, webhook subscribe, disconnect.
-  [ ] T10 Complete Facebook Page and Instagram connection and messaging end to end, with human handover.
+  [x] T9 Implement WhatsApp Embedded Signup as a Tech Provider: connect, token storage encrypted, webhook subscribe, disconnect.
+  [x] T10 Complete Facebook Page and Instagram connection and messaging end to end, with human handover.
   [ ] T11 Reduce billed WhatsApp messages: combine replies to one customer message into one where possible, respect the 24-hour window, record message cost per tenant.
   [ ] T12 Save ctwa_clid, ad referral data and leadgen_id on the first contact and link them to the order.
   ඔයා කරන්න: Meta Business Verification, T8–T10 හරි ගියාම App Review submit කරන්න (screen recordings එක්ක).

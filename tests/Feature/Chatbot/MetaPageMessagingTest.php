@@ -33,7 +33,7 @@ use Tests\TestCase;
 /**
  * Messenger / Instagram Page Messaging inbound → AI → outbound (connection-backed).
  *
- * OAuth Page binding UI remains stubbed; these tests seed platform_connections directly.
+ * These tests seed platform_connections directly and mock Graph HTTP.
  */
 class MetaPageMessagingTest extends TestCase
 {
@@ -115,12 +115,13 @@ class MetaPageMessagingTest extends TestCase
             $business,
             PlatformIdentifier::Instagram,
             'ig-biz-1',
+            pageId: 'page-ig-1',
         );
 
         $this->mockAi('Thanks for messaging on Instagram.');
 
         Http::fake([
-            'graph.facebook.com/*/ig-biz-1/messages' => Http::response([
+            'graph.facebook.com/*/page-ig-1/messages' => Http::response([
                 'recipient_id' => 'igid-1',
                 'message_id' => 'mid.OUT.IG',
             ], 200),
@@ -145,6 +146,8 @@ class MetaPageMessagingTest extends TestCase
         $this->assertNotNull($assistant);
         $this->assertSame(MessageDeliveryStatus::Accepted, $assistant->delivery_status);
         $this->assertSame('mid.OUT.IG', $assistant->provider_message_id);
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/page-ig-1/messages')
+            && ! str_contains($request->url(), '/ig-biz-1/messages'));
     }
 
     public function test_messenger_inbound_is_tenant_scoped_by_page_connection(): void
@@ -338,22 +341,217 @@ class MetaPageMessagingTest extends TestCase
         $this->app->instance(AIProviderInterface::class, $provider);
     }
 
-    private function connectPage(Business $business, PlatformIdentifier $platform, string $pageId)
+    public function test_customer_human_request_sends_handover_notice_on_messenger(): void
+    {
+        [, $business] = $this->memberWithBusiness('Handover Shop', 'handover-shop');
+        $connection = $this->connectPage($business, PlatformIdentifier::FacebookMessenger, 'page-ho');
+
+        Http::fake([
+            'graph.facebook.com/*/page-ho/messages' => Http::response([
+                'recipient_id' => 'psid-ho',
+                'message_id' => 'mid.OUT.HO',
+            ], 200),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            PlatformIdentifier::FacebookMessenger,
+            $this->pageMessagingPayload('page-ho', 'psid-ho', 'mid.IN.HO', 'I want to speak to a human'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $conversation = Conversation::query()->where('business_id', $business->id)->first();
+        $this->assertNotNull($conversation);
+        $this->assertSame(ConversationStatus::NeedsHuman, $conversation->status);
+        $notice = Message::query()->where('role', 'system')->where('visibility', MessageVisibility::Customer)->first();
+        $this->assertNotNull($notice);
+        $this->assertSame(MessageDeliveryStatus::Accepted, $notice->delivery_status);
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/page-ho/messages'));
+    }
+
+    public function test_native_inbox_echo_takes_over_and_own_echo_is_ignored(): void
+    {
+        [, $business] = $this->memberWithBusiness('Echo Shop', 'echo-shop');
+        $connection = $this->connectPage($business, PlatformIdentifier::FacebookMessenger, 'page-echo');
+        $this->mockAi('Bot reply');
+        Http::fake([
+            'graph.facebook.com/*/page-echo/messages' => Http::response([
+                'recipient_id' => 'psid-echo',
+                'message_id' => 'mid.OUT.ECHO',
+            ], 200),
+        ]);
+
+        $inbound = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            PlatformIdentifier::FacebookMessenger,
+            $this->pageMessagingPayload('page-echo', 'psid-echo', 'mid.IN.ECHO', 'Hello'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($inbound->id), 'handle']);
+
+        $ownEcho = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            PlatformIdentifier::FacebookMessenger,
+            $this->echoPayload('page-echo', 'psid-echo', 'mid.OUT.ECHO', 'Bot reply'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($ownEcho->id), 'handle']);
+
+        $this->assertSame(ConversationStatus::AiHandling, Conversation::query()->first()?->status);
+        $this->assertSame(0, Message::query()->where('role', 'human')->count());
+
+        $staffEcho = $this->makeWebhookEvent(
+            $business->id,
+            $connection->id,
+            PlatformIdentifier::FacebookMessenger,
+            $this->echoPayload('page-echo', 'psid-echo', 'mid.STAFF.ECHO', 'Staff here'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($staffEcho->id), 'handle']);
+
+        $conversation = Conversation::query()->first();
+        $this->assertSame(ConversationStatus::NeedsHuman, $conversation?->status);
+        $this->assertSame('Staff here', Message::query()->where('role', 'human')->sole()->content);
+    }
+
+    public function test_attachment_inbound_hands_over_and_notifies_the_customer(): void
+    {
+        [, $business] = $this->memberWithBusiness('Media Shop', 'media-shop');
+        $connection = $this->connectPage($business, PlatformIdentifier::Instagram, 'ig-media', pageId: 'page-media');
+
+        Http::fake([
+            'graph.facebook.com/*/page-media/messages' => Http::response([
+                'recipient_id' => 'igid-media',
+                'message_id' => 'mid.OUT.MEDIA',
+            ], 200),
+        ]);
+
+        $payload = $this->pageMessagingPayload('ig-media', 'igid-media', 'mid.IN.MEDIA', '', object: 'instagram');
+        $payload['entry'][0]['messaging'][0]['message'] = [
+            'mid' => 'mid.IN.MEDIA',
+            'attachments' => [['type' => 'image', 'payload' => ['url' => 'https://example.test/image.jpg']]],
+        ];
+
+        $event = $this->makeWebhookEvent($business->id, $connection->id, PlatformIdentifier::Instagram, $payload);
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(ConversationStatus::NeedsHuman, Conversation::query()->first()?->status);
+        $this->assertSame('[Customer sent an attachment]', Message::query()->where('role', 'customer')->sole()->content);
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/page-media/messages'));
+    }
+
+    public function test_messenger_delivery_receipt_updates_only_the_owning_tenant(): void
+    {
+        [, $businessA] = $this->memberWithBusiness('Shop A', 'shop-a-rcpt');
+        [, $businessB] = $this->memberWithBusiness('Shop B', 'shop-b-rcpt');
+        $connectionA = $this->connectPage($businessA, PlatformIdentifier::FacebookMessenger, 'page-a-rcpt');
+        $connectionB = $this->connectPage($businessB, PlatformIdentifier::FacebookMessenger, 'page-b-rcpt');
+
+        $conversationA = app(PlatformConversationResolver::class)->findOrCreateForInbound($connectionA, 'psid-a');
+        $conversationB = app(PlatformConversationResolver::class)->findOrCreateForInbound($connectionB, 'psid-b');
+        $messageA = $conversationA->messages()->create([
+            'role' => 'assistant',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'A',
+            'provider_message_id' => 'mid.A',
+            'delivery_status' => MessageDeliveryStatus::Accepted,
+            'provider_accepted_at' => now(),
+        ]);
+        $messageB = $conversationB->messages()->create([
+            'role' => 'assistant',
+            'visibility' => MessageVisibility::Customer,
+            'content' => 'B',
+            'provider_message_id' => 'mid.B',
+            'delivery_status' => MessageDeliveryStatus::Accepted,
+            'provider_accepted_at' => now(),
+        ]);
+
+        $event = $this->makeWebhookEvent(
+            $businessA->id,
+            $connectionA->id,
+            PlatformIdentifier::FacebookMessenger,
+            [
+                'object' => 'page',
+                'entry' => [[
+                    'id' => 'page-a-rcpt',
+                    'messaging' => [[
+                        'sender' => ['id' => 'psid-a'],
+                        'recipient' => ['id' => 'page-a-rcpt'],
+                        'delivery' => ['mids' => ['mid.A', 'mid.B'], 'watermark' => now()->getTimestampMs()],
+                    ]],
+                ]],
+            ],
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(MessageDeliveryStatus::Delivered, $messageA->fresh()->delivery_status);
+        $this->assertSame(MessageDeliveryStatus::Accepted, $messageB->fresh()->delivery_status);
+    }
+
+    public function test_tenant_a_native_echo_does_not_touch_tenant_b(): void
+    {
+        [, $businessA] = $this->memberWithBusiness('Shop A', 'shop-a-echo');
+        [, $businessB] = $this->memberWithBusiness('Shop B', 'shop-b-echo');
+        $connectionA = $this->connectPage($businessA, PlatformIdentifier::FacebookMessenger, 'page-a-echo');
+        $connectionB = $this->connectPage($businessB, PlatformIdentifier::FacebookMessenger, 'page-b-echo');
+        app(PlatformConversationResolver::class)->findOrCreateForInbound($connectionB, 'psid-b');
+
+        $event = $this->makeWebhookEvent(
+            $businessA->id,
+            $connectionA->id,
+            PlatformIdentifier::FacebookMessenger,
+            $this->echoPayload('page-a-echo', 'psid-a', 'mid.STAFF.A', 'Hello from A'),
+        );
+        app()->call([new ProcessPlatformWebhookEvent($event->id), 'handle']);
+
+        $this->assertSame(1, Conversation::query()->where('business_id', $businessA->id)->count());
+        $this->assertSame(ConversationStatus::AiHandling, Conversation::query()->where('business_id', $businessB->id)->first()?->status);
+        $this->assertSame(0, Message::query()->whereHas('conversation', fn ($q) => $q->where('business_id', $businessB->id))->count());
+    }
+
+    private function connectPage(Business $business, PlatformIdentifier $platform, string $accountId, ?string $pageId = null)
     {
         $this->activateChatbot($business);
 
         return app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => $platform,
-            'external_account_id' => $pageId,
-            'display_name' => $platform->label().' '.$pageId,
+            'external_account_id' => $accountId,
+            'display_name' => $platform->label().' '.$accountId,
             'status' => PlatformConnectionStatus::Connected,
             'credentials' => [
                 'page_access_token' => 'EAAG-page-token',
-                'page_id' => $pageId,
+                'page_id' => $pageId ?? $accountId,
+            ],
+            'provider_metadata' => [
+                'page_id' => $pageId ?? $accountId,
             ],
             'webhook_subscribed' => true,
             'outbound_enabled' => true,
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function echoPayload(string $pageId, string $customerId, string $mid, string $text): array
+    {
+        return [
+            'object' => 'page',
+            'entry' => [[
+                'id' => $pageId,
+                'time' => time() * 1000,
+                'messaging' => [[
+                    'sender' => ['id' => $pageId],
+                    'recipient' => ['id' => $customerId],
+                    'timestamp' => time() * 1000,
+                    'message' => [
+                        'mid' => $mid,
+                        'text' => $text,
+                        'is_echo' => true,
+                    ],
+                ]],
+            ]],
+        ];
     }
 
     /**

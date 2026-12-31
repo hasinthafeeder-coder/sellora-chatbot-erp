@@ -8,6 +8,7 @@ use App\Domain\Chatbot\Integrations\Support\MessagingProviderRegistry;
 use App\Domain\Chatbot\Models\ChatbotSetting;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Services\ChatbotControlCenterService;
+use App\Domain\Chatbot\Services\PageWebhookSubscriptionService;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Domain\Chatbot\Services\PlatformConnectionVerificationService;
 use App\Domain\Chatbot\Services\WhatsAppEmbeddedSignupService;
@@ -40,6 +41,7 @@ class ChatbotControlCenterController extends Controller
         private readonly MessagingProviderRegistry $providers,
         private readonly WhatsAppManualConnectionService $whatsAppManual,
         private readonly WhatsAppEmbeddedSignupService $whatsAppEmbeddedSignup,
+        private readonly PageWebhookSubscriptionService $pageSubscriptions,
         private readonly PlatformConnectionVerificationService $verification,
     ) {}
 
@@ -249,6 +251,19 @@ class ChatbotControlCenterController extends Controller
 
                 return $redirect->withErrors(['connection' => $exception->getMessage()]);
             }
+        } elseif ($confirmed && in_array($connection->platform, [
+            PlatformIdentifier::FacebookMessenger,
+            PlatformIdentifier::Instagram,
+        ], true)) {
+            try {
+                $unsubscribe = $this->pageSubscriptions->unsubscribeIfUnused($connection, $business);
+            } catch (InvalidArgumentException $exception) {
+                $redirect = IntegrationRegistry::find($platform) !== null
+                    ? redirect()->route('chatbot.platforms.setup', $platform)
+                    : redirect()->route('chatbot.index');
+
+                return $redirect->withErrors(['connection' => $exception->getMessage()]);
+            }
         }
 
         try {
@@ -266,9 +281,11 @@ class ChatbotControlCenterController extends Controller
             : redirect()->route('chatbot.index');
 
         $success = 'Local credentials removed for this channel. Outbound dispatch is stopped. Conversation history is preserved.';
-        if ($unsubscribe['unsubscribed']) {
+        if ($unsubscribe['unsubscribed'] && $connection->platform === PlatformIdentifier::WhatsappBusiness) {
             $success = 'WhatsApp webhook subscription removed and local credentials cleared. Outbound dispatch is stopped. Conversation history is preserved.';
-        } elseif ($unsubscribe['attempted'] && is_string($unsubscribe['note'])) {
+        } elseif ($unsubscribe['unsubscribed']) {
+            $success = 'Page webhook subscription removed and local credentials cleared. Outbound dispatch is stopped. Conversation history is preserved.';
+        } elseif (($unsubscribe['attempted'] || filled($unsubscribe['note'])) && is_string($unsubscribe['note'])) {
             $success .= ' '.$unsubscribe['note'];
         } else {
             $success .= ' Remote Meta assets were not revoked.';

@@ -32,7 +32,7 @@ final class IntegrationRegistry
                 'label' => PlatformIdentifier::FacebookMessenger->label(),
                 'oauth_ready' => self::messengerOAuthReady(),
                 'setup_note' => self::messengerOAuthReady()
-                    ? 'Messenger Page OAuth is enabled. Connected means Page authorization and token validation succeeded — webhook subscription remains separate.'
+                    ? 'Messenger Page OAuth is enabled. After authorization Sellora stores a long-lived Page token and installs the app on the selected Page.'
                     : 'Messenger inbound/outbound text adapters exist when a Page connection is present. Enable META_OAUTH_LIVE_ENABLED and META_MESSENGER_OAUTH_ENABLED with Meta app credentials to allow tenant Page authorization.',
             ],
             [
@@ -40,7 +40,7 @@ final class IntegrationRegistry
                 'label' => PlatformIdentifier::Instagram->label(),
                 'oauth_ready' => self::instagramOAuthReady(),
                 'setup_note' => self::instagramOAuthReady()
-                    ? 'Instagram Page-linked OAuth is enabled. Professional accounts linked to a Facebook Page can be authorized. Webhooks remain separate.'
+                    ? 'Instagram Page-linked OAuth is enabled. After authorization Sellora stores a long-lived Page token and installs the app on the linked Page. Instagram webhook fields stay on the Meta App Dashboard.'
                     : 'Instagram Page Messaging adapters exist when a connection is present. Enable META_OAUTH_LIVE_ENABLED and META_INSTAGRAM_OAUTH_ENABLED with Meta app credentials for Page-linked Professional account authorization.',
             ],
         ];

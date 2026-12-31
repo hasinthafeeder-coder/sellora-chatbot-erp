@@ -87,7 +87,7 @@ Endpoints:
 - Data deletion callback: `POST /integrations/meta/data-deletion` (returns confirmation JSON)
 - Data deletion status: `GET /integrations/meta/data-deletion/{confirmationCode}`
 
-Messenger and Instagram OAuth UI remain stubbed. Page Messaging adapters work when a connection row exists.
+Messenger and Instagram OAuth require `META_OAUTH_LIVE_ENABLED` and the per-platform flags. After authorization Sellora stores a long-lived Page token and attempts `POST /{PAGE_ID}/subscribed_apps`. Instagram webhook fields must also be subscribed on the Meta App Dashboard.
 
 ## 6. Production readiness gates
 

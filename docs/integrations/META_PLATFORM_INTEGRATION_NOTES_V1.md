@@ -120,14 +120,15 @@ Route: `POST /chatbot/platforms/whatsapp_business/manual-connect` (auth + active
 - Webhook object `page` → `facebook_messenger`; object `instagram` → `instagram`.
 - Inbound shape: `entry[].messaging[]` with `message.mid` / `message.text` (not WhatsApp `changes[].value.messages`).
 - Tenant resolution: `platform_connections.external_account_id` = Page ID (or IG business account id for `object=instagram`).
-- Outbound: `POST /{PAGE_ID}/messages` with Page access token (`credentials.page_access_token` or `access_token`), `messaging_type=RESPONSE`.
+- Outbound: `POST /{PAGE_ID}/messages` with Page access token (`credentials.page_access_token` or `access_token`), `messaging_type=RESPONSE`. Instagram send uses the linked Facebook Page ID, not the Instagram professional account id.
+- After Facebook Login, Sellora exchanges the user token for a long-lived token, stores the long-lived Page token encrypted, and calls `POST /{PAGE_ID}/subscribed_apps`. Messenger subscribes `messages`, `message_echoes`, `message_deliveries`, and `message_reads`. Instagram webhook fields stay on the Meta App Dashboard; the linked Page still has to install the app.
 - Standard messaging window enforced (default 24h). Outside the window free-form sends are `action_required` — no invented message tags.
-- OAuth Page/IG asset selection UI remains stubbed. Automated tests seed connections; live traffic still needs Meta permissions + credentials.
+- Customer-visible handover and credit-block notices are sent on Messenger and Instagram. Native Page/Instagram inbox echoes pause the bot. Attachments hand over to staff with a customer notice; vision/transcription is not in this path.
 - Without an active connection, Page Messaging events are `ignored` with an explicit “No active platform connection…” reason (never routed through WhatsApp).
 
 ## Known limitations
 
-- Messenger / Instagram OAuth completion still stubbed (adapters work when a connection row exists).
+- Messenger / Instagram live OAuth stays behind `META_OAUTH_LIVE_ENABLED` plus the per-platform flags. App Review and a reachable webhook are still required for customers without an app role.
 - WhatsApp Embedded Signup is implemented behind `META_WHATSAPP_EMBEDDED_SIGNUP_ENABLED`. Manual token/ID connect remains available.
 - WhatsApp OAuth (when configured) still selects the first available phone number asset (no multi-asset picker).
 - Template send uses configured name only; no template management UI.

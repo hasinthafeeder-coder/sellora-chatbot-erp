@@ -375,4 +375,105 @@ class MetaPageMessagingOutboundDispatcher
             return $locked->refresh();
         });
     }
+
+    public function cancelQueuedAutoReplies(Conversation $conversation): int
+    {
+        return Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('auto_reply', true)
+            ->where('delivery_status', MessageDeliveryStatus::Queued->value)
+            ->whereNull('provider_message_id')
+            ->update([
+                'delivery_status' => MessageDeliveryStatus::Cancelled->value,
+                'delivery_error' => 'Cancelled because the conversation left AI handling before dispatch.',
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
+     * Applies a provider status only to a message owned by the connection's business.
+     */
+    public function applyProviderStatus(
+        PlatformConnection $connection,
+        string $providerMessageId,
+        string $providerStatus,
+    ): ?Message {
+        $next = MessageDeliveryStatus::fromProviderStatus($providerStatus);
+        if ($next === null) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($connection, $providerMessageId, $next): ?Message {
+            /** @var Message|null $message */
+            $message = Message::query()
+                ->where('provider_message_id', $providerMessageId)
+                ->whereHas('conversation', fn ($query) => $query
+                    ->where('business_id', $connection->business_id)
+                    ->where('platform_connection_id', $connection->id))
+                ->lockForUpdate()
+                ->first();
+
+            if ($message === null) {
+                return null;
+            }
+
+            $current = $message->delivery_status instanceof MessageDeliveryStatus
+                ? $message->delivery_status
+                : MessageDeliveryStatus::tryFrom((string) $message->delivery_status);
+
+            if ($current !== null && ! $current->canAdvanceTo($next)) {
+                return $message;
+            }
+
+            $message->delivery_status = $next;
+
+            if ($next === MessageDeliveryStatus::Delivered) {
+                $message->delivered_at = $message->delivered_at ?? now();
+            }
+            if ($next === MessageDeliveryStatus::Read) {
+                $message->read_at = $message->read_at ?? now();
+                $message->delivered_at = $message->delivered_at ?? now();
+            }
+
+            $message->metadata = array_merge($message->metadata ?? [], [
+                'delivery' => $next->value,
+                'provider_status' => $next->value,
+            ]);
+            $message->save();
+
+            return $message->refresh();
+        });
+    }
+
+    public function applyWatermarkStatus(
+        PlatformConnection $connection,
+        Conversation $conversation,
+        int $watermarkMs,
+        string $providerStatus,
+    ): void {
+        if ((int) $conversation->business_id !== (int) $connection->business_id
+            || (int) $conversation->platform_connection_id !== (int) $connection->id) {
+            return;
+        }
+
+        $cutoff = now()->setTimestamp((int) floor($watermarkMs / 1000));
+
+        Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->whereNotNull('provider_message_id')
+            ->whereIn('role', ['assistant', 'human', 'system'])
+            ->where(function ($query) use ($cutoff): void {
+                $query->where('provider_accepted_at', '<=', $cutoff)
+                    ->orWhere(function ($inner) use ($cutoff): void {
+                        $inner->whereNull('provider_accepted_at')
+                            ->where('created_at', '<=', $cutoff);
+                    });
+            })
+            ->orderBy('id')
+            ->each(function (Message $message) use ($connection, $providerStatus): void {
+                if (filled($message->provider_message_id)) {
+                    $this->applyProviderStatus($connection, (string) $message->provider_message_id, $providerStatus);
+                }
+            });
+    }
 }

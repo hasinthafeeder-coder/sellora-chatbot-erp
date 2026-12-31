@@ -205,8 +205,12 @@ class MetaAccountConnectionTest extends TestCase
         $this->assertSame('meta-user-1', $connection->meta_user_id);
         $this->assertSame(PlatformConnectionStatus::Connected, $connection->status);
         $this->assertSame('EAAG-page-secret', $connection->credentials['page_access_token']);
-        $this->assertFalse($connection->webhook_subscribed);
+        $this->assertTrue($connection->webhook_subscribed);
+        $this->assertNull($connection->token_expires_at);
         $this->assertSame('assets_validated', $connection->verification_status);
+
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), 'grant_type=fb_exchange_token'));
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/page-100/subscribed_apps'));
 
         $raw = DB::table('platform_connections')->where('id', $connection->id)->value('credentials');
         $this->assertNotSame('EAAG-page-secret', $raw);
@@ -293,6 +297,7 @@ class MetaAccountConnectionTest extends TestCase
         $this->assertNotNull($connection);
         $this->assertSame('page-2', $connection->external_account_id);
         $this->assertSame('token-2', $connection->credentials['page_access_token']);
+        $this->assertTrue($connection->webhook_subscribed);
     }
 
     public function test_whatsapp_multi_phone_requires_selection_before_connected(): void
@@ -406,6 +411,7 @@ class MetaAccountConnectionTest extends TestCase
                 'username' => 'sellora_shop',
                 'name' => 'Sellora Shop',
             ], 200),
+            'graph.facebook.com/*/page-ig/subscribed_apps*' => Http::response(['success' => true], 200),
         ]);
 
         $this->actingAs($user)
@@ -421,7 +427,10 @@ class MetaAccountConnectionTest extends TestCase
         $this->assertSame(PlatformIdentifier::Instagram, $connection->platform);
         $this->assertSame('ig-biz-99', $connection->external_account_id);
         $this->assertSame('@sellora_shop', $connection->display_name);
-        $this->assertFalse((bool) data_get($connection->provider_metadata, 'messaging_ready'));
+        $this->assertSame('page-ig', $connection->credentials['page_id']);
+        $this->assertTrue($connection->webhook_subscribed);
+        $this->assertTrue((bool) data_get($connection->provider_metadata, 'messaging_ready'));
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/page-ig/subscribed_apps'));
     }
 
     public function test_existing_whatsapp_connection_preserved_when_oauth_connects_different_phone(): void
@@ -575,6 +584,10 @@ class MetaAccountConnectionTest extends TestCase
 
         $this->assertSame(PlatformConnectionStatus::Connected, $connection->fresh()->status);
 
+        Http::fake([
+            'graph.facebook.com/*/page-disc/subscribed_apps*' => Http::response(['success' => true], 200),
+        ]);
+
         $this->actingAs($user)
             ->withSession($this->businessSession($business))
             ->post(route('chatbot.connections.disconnect', $connection), [
@@ -585,6 +598,8 @@ class MetaAccountConnectionTest extends TestCase
         $connection->refresh();
         $this->assertSame(PlatformConnectionStatus::Disconnected, $connection->status);
         $this->assertNull($connection->credentials);
+        Http::assertSent(fn ($request): bool => $request->method() === 'DELETE'
+            && str_contains($request->url(), '/page-disc/subscribed_apps'));
     }
 
     public function test_credentials_are_encrypted_at_rest(): void
@@ -672,6 +687,91 @@ class MetaAccountConnectionTest extends TestCase
                 || str_contains($blob, 'auth-code-log')
                 || str_contains($blob, 'test-app-secret');
         });
+    }
+
+    public function test_tenant_cannot_bind_a_page_already_connected_to_another_business(): void
+    {
+        [, $businessA] = $this->memberWithBusiness('Shop A', 'shop-a-page');
+        [$userB, $businessB] = $this->memberWithBusiness('Shop B', 'shop-b-page');
+
+        app(PlatformConnectionService::class)->recordConnection($businessA, [
+            'platform' => PlatformIdentifier::FacebookMessenger,
+            'external_account_id' => 'page-shared',
+            'display_name' => 'Shared Page',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => ['page_access_token' => 'token-a', 'page_id' => 'page-shared'],
+        ]);
+
+        $state = app(OAuthStateService::class)->issue($businessB, $userB, PlatformIdentifier::FacebookMessenger);
+
+        Http::fake([
+            'graph.facebook.com/*/oauth/access_token*' => Http::response([
+                'access_token' => 'EAAG-user-b',
+                'expires_in' => 3600,
+            ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-b'], 200),
+            'graph.facebook.com/*/me/accounts*' => Http::response([
+                'data' => [[
+                    'id' => 'page-shared',
+                    'name' => 'Shared Page',
+                    'access_token' => 'EAAG-page-b',
+                ]],
+            ], 200),
+            'graph.facebook.com/*/page-shared*' => Http::response([
+                'id' => 'page-shared',
+                'name' => 'Shared Page',
+            ], 200),
+        ]);
+
+        $this->actingAs($userB)
+            ->withSession($this->businessSession($businessB))
+            ->get(route('integrations.meta.oauth.callback', [
+                'state' => $state->state,
+                'code' => 'auth-code-claim',
+            ]))
+            ->assertRedirect()
+            ->assertSessionHasErrors('oauth');
+
+        $this->assertSame(1, PlatformConnection::query()->where('external_account_id', 'page-shared')->count());
+        $this->assertSame(0, PlatformConnection::query()->where('business_id', $businessB->id)->count());
+        $this->assertSame('token-a', PlatformConnection::query()->where('business_id', $businessA->id)->first()?->credentials['page_access_token']);
+    }
+
+    public function test_disconnecting_messenger_keeps_page_subscription_when_instagram_still_uses_it(): void
+    {
+        [$user, $business] = $this->memberWithBusiness('Shop A', 'shop-a-keep');
+
+        $messenger = app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => PlatformIdentifier::FacebookMessenger,
+            'external_account_id' => 'page-keep',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => ['page_access_token' => 'page-token', 'page_id' => 'page-keep'],
+            'provider_metadata' => ['page_id' => 'page-keep'],
+            'webhook_subscribed' => true,
+        ]);
+
+        app(PlatformConnectionService::class)->recordConnection($business, [
+            'platform' => PlatformIdentifier::Instagram,
+            'external_account_id' => 'ig-keep',
+            'status' => PlatformConnectionStatus::Connected,
+            'credentials' => ['page_access_token' => 'page-token', 'page_id' => 'page-keep'],
+            'provider_metadata' => ['page_id' => 'page-keep'],
+            'webhook_subscribed' => true,
+        ]);
+
+        Http::fake();
+
+        $this->actingAs($user)
+            ->withSession($this->businessSession($business))
+            ->post(route('chatbot.connections.disconnect', $messenger), [
+                'confirm_disconnect' => '1',
+            ])
+            ->assertRedirect(route('chatbot.platforms.setup', 'facebook_messenger'));
+
+        Http::assertNotSent(fn ($request): bool => $request->method() === 'DELETE'
+            && str_contains($request->url(), '/page-keep/subscribed_apps'));
+        $this->assertSame(PlatformConnectionStatus::Disconnected, $messenger->fresh()->status);
+        $this->assertSame(PlatformConnectionStatus::Connected, PlatformConnection::query()->where('external_account_id', 'ig-keep')->first()?->status);
     }
 
     /**

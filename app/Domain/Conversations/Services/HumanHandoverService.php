@@ -4,6 +4,7 @@ namespace App\Domain\Conversations\Services;
 
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessService;
+use App\Domain\Chatbot\Integrations\Meta\PageMessaging\MetaPageMessagingOutboundDispatcher;
 use App\Domain\Chatbot\Integrations\WhatsApp\WhatsAppOutboundDispatcher;
 use App\Domain\Conversations\Enums\ConversationEventType;
 use App\Domain\Conversations\Enums\ConversationStatus;
@@ -26,6 +27,7 @@ class HumanHandoverService
         private readonly ConversationEventLogger $events,
         private readonly BusinessService $businesses,
         private readonly WhatsAppOutboundDispatcher $outbound,
+        private readonly MetaPageMessagingOutboundDispatcher $pageOutbound,
         private readonly MissedWhilePausedAttention $missedWhilePaused,
     ) {}
 
@@ -63,7 +65,7 @@ class HumanHandoverService
             $locked->resolved_at = null;
             $locked->save();
 
-            $cancelled = $this->outbound->cancelQueuedAutoReplies($locked);
+            $cancelled = $this->cancelQueuedAutoReplies($locked);
 
             $this->events->record($locked, ConversationEventType::HandoverRequested, $actor, [
                 'reason' => $reason->value,
@@ -108,7 +110,7 @@ class HumanHandoverService
             $locked->resolved_at = null;
             $locked->save();
 
-            $this->outbound->cancelQueuedAutoReplies($locked);
+            $this->cancelQueuedAutoReplies($locked);
 
             if (! $wasAlreadyAssignedToSame) {
                 $this->events->record($locked, ConversationEventType::AgentAssigned, $actor ?? $assignee, [
@@ -176,7 +178,7 @@ class HumanHandoverService
             $locked->missed_while_paused_at = null;
             $locked->save();
 
-            $cancelled = $this->outbound->cancelQueuedAutoReplies($locked);
+            $cancelled = $this->cancelQueuedAutoReplies($locked);
 
             $this->events->record($locked, ConversationEventType::ConversationResolved, $actor, [
                 'cancelled_queued_auto_replies' => $cancelled,
@@ -210,6 +212,12 @@ class HumanHandoverService
 
             return $locked->refresh();
         });
+    }
+
+    private function cancelQueuedAutoReplies(Conversation $conversation): int
+    {
+        return $this->outbound->cancelQueuedAutoReplies($conversation)
+            + $this->pageOutbound->cancelQueuedAutoReplies($conversation);
     }
 
     private function requireBusiness(Conversation $conversation): Business

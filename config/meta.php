@@ -118,7 +118,7 @@ return [
             'trim',
             explode(',', (string) env(
                 'META_INSTAGRAM_SCOPES',
-                'instagram_basic,instagram_manage_messages,pages_show_list,pages_messaging'
+                'instagram_basic,instagram_manage_messages,pages_show_list,pages_messaging,pages_manage_metadata'
             ))
         ))),
     ],

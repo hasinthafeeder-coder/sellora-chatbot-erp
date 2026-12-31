@@ -12,6 +12,7 @@ use App\Domain\Chatbot\Integrations\Meta\Support\MetaFacebookLogin;
 use App\Domain\Chatbot\Integrations\Services\PlatformOAuthPendingSelectionService;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformOAuthPendingSelection;
+use App\Domain\Chatbot\Services\PageWebhookSubscriptionService;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Models\User;
 use InvalidArgumentException;
@@ -30,6 +31,7 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
         private readonly MetaGraphClient $graph,
         private readonly PlatformConnectionService $connections,
         private readonly PlatformOAuthPendingSelectionService $pendingSelections,
+        private readonly PageWebhookSubscriptionService $pageSubscriptions,
     ) {}
 
     public function platform(): PlatformIdentifier
@@ -55,8 +57,8 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
             'Convert the Instagram account to Professional (Business or Creator) and link it to a Facebook Page you admin.',
             'Enable Instagram Messaging permissions on the Sellora Meta App. App Review is typically required for Live mode.',
             'Platform operators must set META_APP_ID, META_APP_SECRET, META_OAUTH_REDIRECT_URI, META_OAUTH_LIVE_ENABLED=true, and META_INSTAGRAM_OAUTH_ENABLED=true.',
-            'Webhook registration for Instagram messaging fields is a separate approval-gated step.',
-            'Account linking success does not mean live Instagram messaging is fully operational.',
+            'Subscribe Instagram messaging webhook fields on the Meta App Dashboard. Sellora installs the app on the linked Facebook Page.',
+            'Account linking success does not mean live Instagram messaging is fully operational until webhooks arrive.',
         ];
     }
 
@@ -91,8 +93,7 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
             MetaFacebookLogin::redirectUri()
         );
 
-        $userToken = (string) $tokenPayload['access_token'];
-        $expiresIn = isset($tokenPayload['expires_in']) ? (int) $tokenPayload['expires_in'] : null;
+        $userToken = (string) $this->graph->exchangeLongLivedUserToken((string) $tokenPayload['access_token'])['access_token'];
         $metaUserId = $this->graph->currentAppScopedUserId($userToken);
         $pages = $this->discoverEligiblePages($userToken);
 
@@ -103,12 +104,11 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
         }
 
         if (count($pages) === 1) {
-            return $this->bindInstagram($business, $pages[0], $expiresIn, $this->scopes(), $metaUserId);
+            return $this->bindInstagram($business, $pages[0], $this->scopes(), $metaUserId);
         }
 
         $pending = $this->pendingSelections->issue($business, $actor, $this->platform(), [
             'pages' => $pages,
-            'expires_in' => $expiresIn,
             'scopes' => $this->scopes(),
             'meta_user_id' => $metaUserId,
         ]);
@@ -136,7 +136,6 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
         return $this->bindInstagram(
             $business,
             $page,
-            isset($pending->assets['expires_in']) ? (int) $pending->assets['expires_in'] : null,
             is_array($pending->assets['scopes'] ?? null) ? $pending->assets['scopes'] : $this->scopes(),
             $metaUserId !== '' ? $metaUserId : null,
         );
@@ -204,7 +203,6 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
     private function bindInstagram(
         Business $business,
         array $page,
-        ?int $expiresIn,
         array $scopes,
         ?string $metaUserId = null,
     ): PlatformConnection {
@@ -223,7 +221,7 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
 
         $username = (string) ($verified['username'] ?? $page['instagram_username'] ?? 'Instagram');
 
-        return $this->connections->upsertActiveConnection($business, [
+        $connection = $this->connections->upsertActiveConnection($business, [
             'platform' => $this->platform(),
             'external_account_id' => $igId,
             'meta_user_id' => $metaUserId,
@@ -237,7 +235,7 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
                 'connection_method' => 'oauth_page_linked',
                 'scopes' => $scopes,
             ],
-            'token_expires_at' => $expiresIn ? now()->addSeconds($expiresIn) : null,
+            'token_expires_at' => null,
             'webhook_subscribed' => false,
             'last_checked_at' => now(),
             'last_verified_at' => now(),
@@ -252,11 +250,24 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
                 'instagram_business_account_id' => $igId,
                 'instagram_username' => $username,
                 'graph_version' => config('meta.graph_version'),
-                'webhook_note' => 'Instagram webhook subscription is not completed by OAuth. Configure Meta App webhooks separately before claiming live Instagram messaging.',
                 'messaging_ready' => false,
                 'api_path' => 'page_linked_instagram_messaging',
             ],
         ]);
+
+        $subscription = $this->pageSubscriptions->subscribe($connection);
+        $metadata = is_array($connection->provider_metadata) ? $connection->provider_metadata : [];
+        $metadata['webhook_note'] = $subscription['subscribed']
+            ? 'The linked Page installed this app. Instagram webhook fields must also be subscribed on the Meta App Dashboard.'
+            : ($subscription['note'] ?? 'Page webhook subscription did not complete.');
+        $metadata['messaging_ready'] = $subscription['subscribed'];
+
+        $connection->forceFill([
+            'webhook_subscribed' => $subscription['subscribed'],
+            'provider_metadata' => $metadata,
+        ])->save();
+
+        return $connection->refresh();
     }
 
     /**

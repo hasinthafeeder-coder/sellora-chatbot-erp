@@ -2,6 +2,7 @@
 
 namespace App\Domain\Chatbot\Integrations\Meta\PageMessaging;
 
+use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -97,9 +98,15 @@ class MetaPageMessagingApiClient
             throw new RuntimeException('Platform connection cannot send outbound Page messages.');
         }
 
-        $pageId = trim((string) ($connection->external_account_id ?? ''));
         $credentials = is_array($connection->credentials) ? $connection->credentials : [];
         $accessToken = trim((string) ($credentials['page_access_token'] ?? $credentials['access_token'] ?? ''));
+        $pageId = trim((string) ($credentials['page_id'] ?? data_get($connection->provider_metadata, 'page_id', '')));
+
+        // Messenger stores the Page ID as the connection account. Instagram stores the
+        // Instagram professional account ID there, so send must use the linked Page ID.
+        if ($pageId === '' && $connection->platform === PlatformIdentifier::FacebookMessenger) {
+            $pageId = trim((string) ($connection->external_account_id ?? ''));
+        }
 
         if ($pageId === '' || $accessToken === '') {
             throw new RuntimeException('Page messaging credentials are incomplete.');

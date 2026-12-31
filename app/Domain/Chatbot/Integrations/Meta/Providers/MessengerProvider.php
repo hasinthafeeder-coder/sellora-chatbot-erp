@@ -12,6 +12,7 @@ use App\Domain\Chatbot\Integrations\Meta\Support\MetaFacebookLogin;
 use App\Domain\Chatbot\Integrations\Services\PlatformOAuthPendingSelectionService;
 use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Models\PlatformOAuthPendingSelection;
+use App\Domain\Chatbot\Services\PageWebhookSubscriptionService;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Models\User;
 use InvalidArgumentException;
@@ -20,8 +21,7 @@ use RuntimeException;
 /**
  * Facebook Pages / Messenger OAuth + Page asset binding.
  *
- * Uses Facebook Login → /me/accounts → Page access token. Webhook Page
- * subscription remains a separately documented, approval-gated step.
+ * Uses Facebook Login → long-lived Page token → /me/accounts → Page subscribe.
  */
 class MessengerProvider implements MessagingPlatformProvider
 {
@@ -29,6 +29,7 @@ class MessengerProvider implements MessagingPlatformProvider
         private readonly MetaGraphClient $graph,
         private readonly PlatformConnectionService $connections,
         private readonly PlatformOAuthPendingSelectionService $pendingSelections,
+        private readonly PageWebhookSubscriptionService $pageSubscriptions,
     ) {}
 
     public function platform(): PlatformIdentifier
@@ -54,8 +55,8 @@ class MessengerProvider implements MessagingPlatformProvider
             'Enable the Messenger product on the Sellora Meta Developer App and complete any required App Review for pages_messaging.',
             'Use a Facebook Page you admin. Personal profiles cannot be connected.',
             'Platform operators must set META_APP_ID, META_APP_SECRET, META_OAUTH_REDIRECT_URI, META_OAUTH_LIVE_ENABLED=true, and META_MESSENGER_OAUTH_ENABLED=true.',
-            'Configure the Meta App webhook callback URL and Page messaging fields separately (not activated by OAuth alone).',
-            'Connected means Page authorization + token validation succeeded. It does not mean webhooks or live messaging are fully ready.',
+            'Configure the Meta App webhook callback URL and Page messaging fields. Sellora then installs the app on the selected Page.',
+            'Connected means Page authorization, token validation, and a Page subscription attempt. Live delivery still needs the Meta App webhook to be reachable.',
         ];
     }
 
@@ -90,8 +91,7 @@ class MessengerProvider implements MessagingPlatformProvider
             MetaFacebookLogin::redirectUri()
         );
 
-        $userToken = (string) $tokenPayload['access_token'];
-        $expiresIn = isset($tokenPayload['expires_in']) ? (int) $tokenPayload['expires_in'] : null;
+        $userToken = $this->longLivedUserToken((string) $tokenPayload['access_token']);
         $metaUserId = $this->graph->currentAppScopedUserId($userToken);
         $pages = $this->discoverPages($userToken);
 
@@ -102,12 +102,11 @@ class MessengerProvider implements MessagingPlatformProvider
         }
 
         if (count($pages) === 1) {
-            return $this->bindPage($business, $pages[0], $expiresIn, $this->scopes(), $metaUserId);
+            return $this->bindPage($business, $pages[0], $this->scopes(), $metaUserId);
         }
 
         $pending = $this->pendingSelections->issue($business, $actor, $this->platform(), [
             'pages' => $pages,
-            'expires_in' => $expiresIn,
             'scopes' => $this->scopes(),
             'meta_user_id' => $metaUserId,
         ]);
@@ -138,7 +137,6 @@ class MessengerProvider implements MessagingPlatformProvider
         return $this->bindPage(
             $business,
             $page,
-            isset($pending->assets['expires_in']) ? (int) $pending->assets['expires_in'] : null,
             is_array($pending->assets['scopes'] ?? null) ? $pending->assets['scopes'] : $this->scopes(),
             $metaUserId !== '' ? $metaUserId : null,
         );
@@ -177,6 +175,13 @@ class MessengerProvider implements MessagingPlatformProvider
         return $pages;
     }
 
+    private function longLivedUserToken(string $shortLivedUserToken): string
+    {
+        $payload = $this->graph->exchangeLongLivedUserToken($shortLivedUserToken);
+
+        return (string) $payload['access_token'];
+    }
+
     /**
      * @param  array{id: string, name: string, category: ?string, access_token: string, tasks?: list<string>}  $page
      * @param  list<string>  $scopes
@@ -184,7 +189,6 @@ class MessengerProvider implements MessagingPlatformProvider
     private function bindPage(
         Business $business,
         array $page,
-        ?int $expiresIn,
         array $scopes,
         ?string $metaUserId = null,
     ): PlatformConnection {
@@ -201,7 +205,7 @@ class MessengerProvider implements MessagingPlatformProvider
 
         $this->connections->assertNoConflictingActiveAccount($business, $this->platform(), $pageId);
 
-        return $this->connections->upsertActiveConnection($business, [
+        $connection = $this->connections->upsertActiveConnection($business, [
             'platform' => $this->platform(),
             'external_account_id' => $pageId,
             'meta_user_id' => $metaUserId,
@@ -214,7 +218,7 @@ class MessengerProvider implements MessagingPlatformProvider
                 'connection_method' => 'oauth',
                 'scopes' => $scopes,
             ],
-            'token_expires_at' => $expiresIn ? now()->addSeconds($expiresIn) : null,
+            'token_expires_at' => null,
             'webhook_subscribed' => false,
             'last_checked_at' => now(),
             'last_verified_at' => now(),
@@ -227,10 +231,23 @@ class MessengerProvider implements MessagingPlatformProvider
                 'page_id' => $pageId,
                 'page_category' => $page['category'] ?? null,
                 'graph_version' => config('meta.graph_version'),
-                'webhook_note' => 'Page webhook subscription is not completed by OAuth. Configure Meta App webhooks separately before claiming live Messenger delivery.',
                 'messaging_ready' => false,
             ],
         ]);
+
+        $subscription = $this->pageSubscriptions->subscribe($connection);
+        $metadata = is_array($connection->provider_metadata) ? $connection->provider_metadata : [];
+        $metadata['webhook_note'] = $subscription['subscribed']
+            ? 'Page app subscription succeeded. Live delivery still needs the Meta App webhook callback to be reachable.'
+            : ($subscription['note'] ?? 'Page webhook subscription did not complete.');
+        $metadata['messaging_ready'] = $subscription['subscribed'];
+
+        $connection->forceFill([
+            'webhook_subscribed' => $subscription['subscribed'],
+            'provider_metadata' => $metadata,
+        ])->save();
+
+        return $connection->refresh();
     }
 
     /**
