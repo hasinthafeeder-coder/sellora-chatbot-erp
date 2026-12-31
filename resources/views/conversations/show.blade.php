@@ -31,6 +31,10 @@
                     @if ($conversation->isInternalStaffChannel())
                         <x-ui.badge tone="neutral">Internal web chat</x-ui.badge>
                     @endif
+                    @if ($conversation->missed_while_paused_at)
+                        <x-ui.badge tone="warning">Missed while paused</x-ui.badge>
+                        <span class="text-helper">A customer message arrived at {{ $conversation->missed_while_paused_at->timezone($business->timezone)->format('Y-m-d H:i') }} while the chatbot was paused or not activated, and it has not been answered yet.</span>
+                    @endif
                     @if ($conversation->handover_reason)
                         <span class="text-helper">{{ $conversation->handover_reason->label() }}</span>
                     @endif

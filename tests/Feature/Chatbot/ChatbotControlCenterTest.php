@@ -104,7 +104,7 @@ class ChatbotControlCenterTest extends TestCase
             ->get(route('chatbot.index'))
             ->assertOk()
             ->assertSee('Conversations', false)
-            ->assertSee('Needs human', false);
+            ->assertSee('Needs attention', false);
 
         $response->assertSee('2', false);
         $response->assertSee('1', false);

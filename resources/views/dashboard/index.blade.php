@@ -183,7 +183,7 @@
                             <x-ui.stat-card title="Gateway failures" supporting-text="AI request events ≠ success">
                                 {{ number_format($ai['gateway_failed_requests']) }}
                             </x-ui.stat-card>
-                            <x-ui.stat-card title="Awaiting human" supporting-text="Current snapshot, not period-filtered">
+                            <x-ui.stat-card title="Awaiting human" supporting-text="Handover or missed while paused, not period-filtered">
                                 {{ number_format($ai['awaiting_human']) }}
                             </x-ui.stat-card>
                         </div>

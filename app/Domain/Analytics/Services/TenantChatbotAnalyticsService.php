@@ -140,7 +140,10 @@ class TenantChatbotAnalyticsService
         $base = Conversation::query()->where('business_id', $business->id);
 
         return [
-            'awaiting_human' => (clone $base)->where('needs_human', true)->count(),
+            'awaiting_human' => (clone $base)->where(function (Builder $inner): void {
+                $inner->where('needs_human', true)
+                    ->orWhereNotNull('missed_while_paused_at');
+            })->count(),
             'active_conversations' => (clone $base)
                 ->where('status', '!=', ConversationStatus::Resolved->value)
                 ->count(),
@@ -199,7 +202,7 @@ class TenantChatbotAnalyticsService
     {
         return [
             'conversations_created' => 'Period event: conversations rows created_at within the selected range.',
-            'awaiting_human' => 'Current-state snapshot: needs_human = true right now (not filtered by period).',
+            'awaiting_human' => 'Current-state snapshot: needs_human = true, or a customer message is still waiting after it arrived while the chatbot was paused or not activated (not filtered by period).',
             'active_conversations' => 'Current-state snapshot: status is not resolved.',
             'resolved_conversations' => 'Current-state snapshot: status = resolved.',
             'human_handovers' => 'Period event: conversation_events.event_type = handover_requested. Retries that stay in needs_human/assigned do not insert a second event.',

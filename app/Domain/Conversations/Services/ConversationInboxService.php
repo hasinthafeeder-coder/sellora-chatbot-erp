@@ -49,11 +49,17 @@ class ConversationInboxService
             $query->where('channel', $channel);
         }
 
+        // The attention filter includes handovers and chats whose customer wrote
+        // while the chatbot was paused or not activated.
         $needsHuman = $filters['needs_human'] ?? null;
         if ($needsHuman === true || $needsHuman === '1' || $needsHuman === 'true') {
-            $query->where('needs_human', true);
+            $query->where(function (Builder $inner): void {
+                $inner->where('needs_human', true)
+                    ->orWhereNotNull('missed_while_paused_at');
+            });
         } elseif ($needsHuman === false || $needsHuman === '0' || $needsHuman === 'false') {
-            $query->where('needs_human', false);
+            $query->where('needs_human', false)
+                ->whereNull('missed_while_paused_at');
         }
 
         return $query
@@ -78,7 +84,10 @@ class ConversationInboxService
 
         return [
             'total' => (clone $base)->count(),
-            'needs_human' => (clone $base)->where('needs_human', true)->count(),
+            'needs_human' => (clone $base)->where(function (Builder $inner): void {
+                $inner->where('needs_human', true)
+                    ->orWhereNotNull('missed_while_paused_at');
+            })->count(),
             'assigned' => (clone $base)->where('status', ConversationStatus::Assigned->value)->count(),
             'resolved' => (clone $base)->where('status', ConversationStatus::Resolved->value)->count(),
             'ai_handling' => (clone $base)->where('status', ConversationStatus::AiHandling->value)->count(),

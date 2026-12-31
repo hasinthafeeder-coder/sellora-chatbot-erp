@@ -182,9 +182,9 @@ class ChatbotControlCenterService
         if ($needsHuman > 0) {
             return [
                 'kind' => 'link',
-                'title' => $needsHuman === 1 ? '1 conversation needs a human' : $needsHuman.' conversations need a human',
-                'description' => 'Customers are waiting for staff to take over.',
-                'label' => 'Open handover queue',
+                'title' => $needsHuman === 1 ? '1 conversation needs attention' : $needsHuman.' conversations need attention',
+                'description' => 'Customers are waiting for staff, including messages that arrived while the chatbot was paused.',
+                'label' => 'Open attention queue',
                 'route' => 'conversations',
                 'params' => ['needs_human' => '1'],
             ];

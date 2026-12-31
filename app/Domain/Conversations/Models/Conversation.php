@@ -33,6 +33,7 @@ class Conversation extends Model
         'follow_up_opt_out',
         'resolved_at',
         'platform_connection_id',
+        'missed_while_paused_at',
     ];
 
     protected function casts(): array
@@ -48,6 +49,7 @@ class Conversation extends Model
             'follow_up_eligible_at' => 'datetime',
             'follow_up_opt_out' => 'boolean',
             'resolved_at' => 'datetime',
+            'missed_while_paused_at' => 'datetime',
         ];
     }
 

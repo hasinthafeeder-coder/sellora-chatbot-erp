@@ -277,7 +277,7 @@
                                 >
                                     <span class="flex items-center gap-2 text-sm font-medium">
                                         <x-ui.icon name="alert-circle" class="h-4 w-4" />
-                                        {{ number_format($needsHuman) }} {{ $needsHuman === 1 ? 'conversation needs' : 'conversations need' }} a human
+                                        {{ number_format($needsHuman) }} {{ $needsHuman === 1 ? 'conversation needs' : 'conversations need' }} attention
                                     </span>
                                     <span class="flex items-center gap-1 text-sm">
                                         Open queue
@@ -296,7 +296,7 @@
                                     </x-ui.stat-card>
                                 </a>
                                 <a href="{{ route('conversations', ['needs_human' => '1']) }}" class="block">
-                                    <x-ui.stat-card title="Needs human" supporting-text="Attention required">
+                                    <x-ui.stat-card title="Needs attention" supporting-text="Handover, or missed while paused">
                                         <x-slot:icon>
                                             <x-ui.icon name="alert-circle" class="h-4 w-4" />
                                         </x-slot:icon>

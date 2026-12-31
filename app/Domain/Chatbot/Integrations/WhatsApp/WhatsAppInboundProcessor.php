@@ -23,6 +23,7 @@ use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
 use App\Domain\Conversations\Services\ConversationManager;
 use App\Domain\Conversations\Services\HumanHandoverService;
+use App\Domain\Conversations\Services\MissedWhilePausedAttention;
 use App\Domain\Media\Exceptions\MediaException;
 use App\Domain\Media\Services\InboundMediaMessageService;
 use Illuminate\Database\QueryException;
@@ -50,6 +51,7 @@ class WhatsAppInboundProcessor
         private readonly ModuleEntitlementService $entitlements,
         private readonly ChatbotAutomationGate $automationGate,
         private readonly AiUsageEligibilityService $aiUsageEligibility,
+        private readonly MissedWhilePausedAttention $missedWhilePaused,
     ) {}
 
     /**
@@ -323,6 +325,7 @@ class WhatsAppInboundProcessor
                     'ai_processing_complete' => true,
                 ]),
             );
+            $this->missedWhilePaused->markIfChatbotInactive($conversation);
 
             Log::info('whatsapp_inbound_ai_suppressed', [
                 'conversation_id' => $conversation->id,
@@ -420,7 +423,8 @@ class WhatsAppInboundProcessor
             && $assistant->visibility === MessageVisibility::Customer) {
             $assistant->auto_reply = true;
             $assistant->save();
-            $this->outbound->queueIfApplicable($assistant->fresh());
+            $dispatched = $this->outbound->queueIfApplicable($assistant->fresh());
+            $this->clearMissedMarkerIfAnswered($conversation, $dispatched);
 
             // Image-vision turns use synthetic text that contains "photo" and may name
             // catalog products — that must not be treated as a customer photo request.
@@ -539,6 +543,7 @@ class WhatsAppInboundProcessor
                     'ai_processing_complete' => true,
                 ],
             );
+            $this->missedWhilePaused->markIfChatbotInactive($conversation);
 
             return;
         }
@@ -682,7 +687,19 @@ class WhatsAppInboundProcessor
         ]);
 
         if ($connection->allowsOutboundDispatch()) {
-            $this->outbound->queueIfApplicable($assistant->fresh());
+            $dispatched = $this->outbound->queueIfApplicable($assistant->fresh());
+            $this->clearMissedMarkerIfAnswered($conversation, $dispatched);
+        }
+    }
+
+    /**
+     * A bot reply answers messages that arrived while the chatbot was paused.
+     * A reply cancelled by a later pause, or one that failed to send, does not.
+     */
+    private function clearMissedMarkerIfAnswered(Conversation $conversation, Message $dispatched): void
+    {
+        if (! $dispatched->delivery_status?->isTerminalFailure()) {
+            $this->missedWhilePaused->clear($conversation);
         }
     }
 
@@ -894,6 +911,8 @@ class WhatsAppInboundProcessor
         } catch (QueryException) {
             // Duplicate provider id — ignore.
         }
+
+        $this->missedWhilePaused->markIfChatbotInactive($conversation);
     }
 
     private function ensureProviderMessageIdLinked(Conversation $conversation, ?string $providerMessageId): void

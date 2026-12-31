@@ -26,6 +26,7 @@ class HumanHandoverService
         private readonly ConversationEventLogger $events,
         private readonly BusinessService $businesses,
         private readonly WhatsAppOutboundDispatcher $outbound,
+        private readonly MissedWhilePausedAttention $missedWhilePaused,
     ) {}
 
     /**
@@ -137,7 +138,11 @@ class HumanHandoverService
             $locked = Conversation::query()->whereKey($conversation->id)->lockForUpdate()->firstOrFail();
 
             if ($locked->status === ConversationStatus::AiHandling) {
-                return $locked;
+                // Paused-bot chats stay on AI handling. Returning them to AI is
+                // how staff acknowledge the messages that arrived while paused.
+                $this->missedWhilePaused->clear($locked);
+
+                return $locked->refresh();
             }
 
             $locked->status = ConversationStatus::AiHandling;
@@ -146,6 +151,7 @@ class HumanHandoverService
             $locked->assigned_at = null;
             $locked->handover_reason = null;
             $locked->resolved_at = null;
+            $locked->missed_while_paused_at = null;
             $locked->save();
 
             $this->events->record($locked, ConversationEventType::AiResumed, $actor);
@@ -167,6 +173,7 @@ class HumanHandoverService
             $locked->status = ConversationStatus::Resolved;
             $locked->needs_human = false;
             $locked->resolved_at = now();
+            $locked->missed_while_paused_at = null;
             $locked->save();
 
             $cancelled = $this->outbound->cancelQueuedAutoReplies($locked);

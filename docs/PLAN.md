@@ -35,8 +35,8 @@ Rules (.cursor/rules/bizbot.mdc)
   Milestone 2: SaaS basics
   [x] T5 Add secure password reset by email: single-use expiring token, rate limited, no account enumeration.
   [x] T6 Add team invites and roles (owner, manager, agent). Enforce permissions on the server for all routes, using the route appendix in the audit.
-  [ ] T7 Complete manual bank-transfer billing: payment request, super-admin approval, activation, renewal, expiry reminders, payment history, audit log.
-  [ ] T7b Show messages received while the bot was paused as needs attention.
+  [x] T7 Complete manual bank-transfer billing: payment request, super-admin approval, activation, renewal, expiry reminders, payment history, audit log.
+  [x] T7b Show messages received while the bot was paused as needs attention.
   Milestone 3: Meta (අනිත් tenants ලට අවශ්‍යයි)
   [ ] T8 Add Meta data deletion and deauthorize callbacks, verify signatures, and check the privacy policy and terms pages cover the data we use.
   [ ] T9 Implement WhatsApp Embedded Signup as a Tech Provider: connect, token storage encrypted, webhook subscribe, disconnect.

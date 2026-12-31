@@ -31,7 +31,7 @@
                 </x-ui.stat-card>
             </a>
             <a href="{{ route('conversations', ['needs_human' => '1']) }}" class="block">
-                <x-ui.stat-card title="Needs human" supporting-text="Human attention required">
+                <x-ui.stat-card title="Needs attention" supporting-text="Handover, or missed while the bot was paused">
                     {{ number_format($counts['needs_human']) }}
                 </x-ui.stat-card>
             </a>
@@ -78,7 +78,7 @@
                 <x-forms.form-field label="Attention" htmlFor="needs_human" class="sm:w-44">
                     <x-forms.select id="needs_human" name="needs_human">
                         <option value="" @selected($needsHumanFilter === null || $needsHumanFilter === '')>Any</option>
-                        <option value="1" @selected((string) $needsHumanFilter === '1')>Needs human</option>
+                        <option value="1" @selected((string) $needsHumanFilter === '1')>Needs attention</option>
                         <option value="0" @selected((string) $needsHumanFilter === '0')>No attention flag</option>
                     </x-forms.select>
                 </x-forms.form-field>
@@ -142,6 +142,9 @@
                                 <x-ui.badge :tone="$tone">{{ $status?->label() ?? $conversation->getRawOriginal('status') }}</x-ui.badge>
                                 @if ($conversation->needs_human)
                                     <span class="text-helper ml-1">Attention</span>
+                                @endif
+                                @if ($conversation->missed_while_paused_at)
+                                    <x-ui.badge tone="warning">Missed while paused</x-ui.badge>
                                 @endif
                             </x-tables.table-cell>
                             <x-tables.table-cell>

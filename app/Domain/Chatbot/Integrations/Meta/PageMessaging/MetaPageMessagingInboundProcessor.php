@@ -18,6 +18,7 @@ use App\Domain\Conversations\Models\Conversation;
 use App\Domain\Conversations\Models\Message;
 use App\Domain\Conversations\Services\ConversationManager;
 use App\Domain\Conversations\Services\HumanHandoverService;
+use App\Domain\Conversations\Services\MissedWhilePausedAttention;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -37,6 +38,7 @@ class MetaPageMessagingInboundProcessor
         private readonly HumanHandoverService $handover,
         private readonly ModuleEntitlementService $entitlements,
         private readonly ChatbotAutomationGate $automationGate,
+        private readonly MissedWhilePausedAttention $missedWhilePaused,
     ) {}
 
     public function processInboundMessages(
@@ -197,6 +199,7 @@ class MetaPageMessagingInboundProcessor
                     'ai_processing_complete' => true,
                 ],
             );
+            $this->missedWhilePaused->markIfChatbotInactive($conversation);
 
             return;
         }
@@ -247,7 +250,10 @@ class MetaPageMessagingInboundProcessor
             && $assistant->visibility === MessageVisibility::Customer) {
             $assistant->auto_reply = true;
             $assistant->save();
-            $this->outbound->queueIfApplicable($assistant->fresh());
+            $dispatched = $this->outbound->queueIfApplicable($assistant->fresh());
+            if (! $dispatched->delivery_status?->isTerminalFailure()) {
+                $this->missedWhilePaused->clear($conversation);
+            }
         }
     }
 
@@ -421,6 +427,8 @@ class MetaPageMessagingInboundProcessor
         } catch (QueryException) {
             // Duplicate provider id — already recorded.
         }
+
+        $this->missedWhilePaused->markIfChatbotInactive($conversation);
     }
 
     private function ensureProviderMessageIdLinked(Conversation $conversation, ?string $providerMessageId): void

@@ -62,7 +62,7 @@
                     <p class="text-helper mt-1">Snapshot right now — not limited to conversations created in the selected period.</p>
                 </div>
                 <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                    <x-ui.stat-card title="Awaiting human" supporting-text="needs_human = true">
+                    <x-ui.stat-card title="Awaiting human" supporting-text="Handover, or missed while the bot was paused">
                         {{ number_format($current['awaiting_human']) }}
                     </x-ui.stat-card>
                     <x-ui.stat-card title="Active conversations" supporting-text="Not resolved">

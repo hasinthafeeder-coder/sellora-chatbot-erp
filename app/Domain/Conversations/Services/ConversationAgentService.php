@@ -23,6 +23,7 @@ class ConversationAgentService
     public function __construct(
         private readonly ConversationEventLogger $events,
         private readonly PlatformOutboundRouter $outbound,
+        private readonly MissedWhilePausedAttention $missedWhilePaused,
     ) {}
 
     public function addHumanReply(Conversation $conversation, User $actor, string $content): Message
@@ -50,6 +51,12 @@ class ConversationAgentService
         });
 
         $dispatched = $this->outbound->queueIfApplicable($message->fresh());
+
+        // A reply that failed to send does not answer the customer. Local-only
+        // replies (no transport on this conversation) still count as answered.
+        if (! $dispatched->delivery_status?->isTerminalFailure()) {
+            $this->missedWhilePaused->clear($conversation);
+        }
 
         $this->events->record($conversation, ConversationEventType::HumanReplyAdded, $actor, [
             'message_id' => $dispatched->id,
