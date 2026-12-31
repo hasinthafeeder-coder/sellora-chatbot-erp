@@ -2,6 +2,7 @@
 
 namespace App\Domain\Chatbot\Integrations\Meta\Support;
 
+use App\Domain\Chatbot\Support\IntegrationRegistry;
 use RuntimeException;
 
 /**
@@ -54,5 +55,10 @@ final class MetaFacebookLogin
     public static function oauthLiveEnabled(): bool
     {
         return (bool) config('meta.oauth_live_enabled', false);
+    }
+
+    public static function embeddedSignupReady(): bool
+    {
+        return IntegrationRegistry::whatsappEmbeddedSignupReady();
     }
 }

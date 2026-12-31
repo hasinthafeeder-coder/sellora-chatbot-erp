@@ -72,6 +72,14 @@ return [
         ))),
 
         /*
+        | WhatsApp Embedded Signup v4 (Tech Provider). Off until the Meta app
+        | has a Facebook Login for Business configuration id. The JS SDK also
+        | needs the page domain listed in the Meta app's allowed domains.
+        */
+        'embedded_signup_enabled' => filter_var(env('META_WHATSAPP_EMBEDDED_SIGNUP_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'embedded_signup_config_id' => env('META_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID'),
+
+        /*
         | Customer service window for free-form (service) messages.
         | Official default: 24 hours from the customer's last inbound message/call.
         | @see https://developers.facebook.com/docs/whatsapp/cloud-api/guides/send-messages

@@ -62,6 +62,64 @@ class MetaGraphClient
     }
 
     /**
+     * Exchange an Embedded Signup code for a business token.
+     *
+     * Official Tech Provider onboarding uses client_id, client_secret and code only.
+     * Do not send redirect_uri for this exchange.
+     *
+     * @see https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-customers-as-a-tech-provider
+     *
+     * @return array<string, mixed>
+     */
+    public function exchangeEmbeddedSignupCode(string $code): array
+    {
+        $appId = (string) config('meta.app_id');
+        $appSecret = (string) config('meta.app_secret');
+        $version = (string) config('meta.graph_version', 'v21.0');
+
+        if ($appId === '' || $appSecret === '') {
+            throw new RuntimeException('Meta app credentials are not configured.');
+        }
+
+        try {
+            $response = Http::acceptJson()
+                ->timeout((int) config('meta.http_timeout', 20))
+                ->get("https://graph.facebook.com/{$version}/oauth/access_token", [
+                    'client_id' => $appId,
+                    'client_secret' => $appSecret,
+                    'code' => $code,
+                ]);
+        } catch (ConnectionException $e) {
+            throw new MetaGraphException(
+                'Meta token exchange network error.',
+                retryable: true,
+                previous: $e,
+            );
+        } catch (Throwable $e) {
+            throw new MetaGraphException(
+                'Meta token exchange failed.',
+                retryable: true,
+                previous: $e,
+            );
+        }
+
+        if ($response->failed()) {
+            throw $this->failureFromResponse(
+                $response->status(),
+                is_array($response->json()) ? $response->json() : null,
+                'Meta token exchange rejected'
+            );
+        }
+
+        $json = $response->json();
+        if (! is_array($json) || blank($json['access_token'] ?? null)) {
+            throw new MetaGraphException('Meta token exchange returned no access_token.', retryable: false);
+        }
+
+        return $json;
+    }
+
+    /**
      * App-scoped Facebook user ID for the current user access token.
      *
      * @see https://developers.facebook.com/docs/graph-api/reference/user/
@@ -137,6 +195,50 @@ class MetaGraphClient
                 ->timeout((int) config('meta.http_timeout', 20))
                 ->withToken($accessToken)
                 ->post("https://graph.facebook.com/{$version}/{$path}", $payload);
+        } catch (ConnectionException $e) {
+            throw new MetaGraphException(
+                'Meta Graph network error. Check connectivity and try again.',
+                retryable: true,
+                previous: $e,
+            );
+        } catch (Throwable $e) {
+            throw new MetaGraphException(
+                'Meta Graph request failed.',
+                retryable: true,
+                previous: $e,
+            );
+        }
+
+        if ($response->failed()) {
+            throw $this->failureFromResponse(
+                $response->status(),
+                is_array($response->json()) ? $response->json() : null,
+                'Meta Graph request rejected'
+            );
+        }
+
+        $json = $response->json();
+        if (! is_array($json)) {
+            throw new MetaGraphException('Meta Graph returned malformed JSON.', retryable: false);
+        }
+
+        return $json;
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     * @return array<string, mixed>
+     */
+    public function delete(string $path, string $accessToken, array $query = []): array
+    {
+        $version = (string) config('meta.graph_version', 'v21.0');
+        $path = ltrim($path, '/');
+
+        try {
+            $response = Http::acceptJson()
+                ->timeout((int) config('meta.http_timeout', 20))
+                ->withToken($accessToken)
+                ->delete("https://graph.facebook.com/{$version}/{$path}", $query);
         } catch (ConnectionException $e) {
             throw new MetaGraphException(
                 'Meta Graph network error. Check connectivity and try again.',

@@ -146,6 +146,7 @@ final class RoutePermissions
         ],
         BusinessPermission::IntegrationsManage->value => [
             'chatbot.platforms.whatsapp.manual-connect',
+            'chatbot.platforms.whatsapp.embedded-signup',
             'chatbot.connections.disconnect',
             'chatbot.connections.verify',
             'integrations.meta.oauth.start',

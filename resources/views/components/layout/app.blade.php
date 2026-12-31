@@ -60,5 +60,6 @@
         </div>
 
         @include('layouts.partials.flash')
+        @stack('scripts')
     </body>
 </html>

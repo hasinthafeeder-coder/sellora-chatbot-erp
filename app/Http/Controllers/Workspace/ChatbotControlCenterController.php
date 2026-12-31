@@ -10,15 +10,18 @@ use App\Domain\Chatbot\Models\PlatformConnection;
 use App\Domain\Chatbot\Services\ChatbotControlCenterService;
 use App\Domain\Chatbot\Services\PlatformConnectionService;
 use App\Domain\Chatbot\Services\PlatformConnectionVerificationService;
+use App\Domain\Chatbot\Services\WhatsAppEmbeddedSignupService;
 use App\Domain\Chatbot\Services\WhatsAppManualConnectionService;
 use App\Domain\Chatbot\Support\IntegrationRegistry;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Chatbot\CompleteWhatsAppEmbeddedSignupRequest;
 use App\Http\Requests\Chatbot\ConnectWhatsAppManualRequest;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 use InvalidArgumentException;
+use RuntimeException;
 
 /**
  * Tenant Chatbot Control Center (foundation).
@@ -36,6 +39,7 @@ class ChatbotControlCenterController extends Controller
         private readonly PlatformConnectionService $connections,
         private readonly MessagingProviderRegistry $providers,
         private readonly WhatsAppManualConnectionService $whatsAppManual,
+        private readonly WhatsAppEmbeddedSignupService $whatsAppEmbeddedSignup,
         private readonly PlatformConnectionVerificationService $verification,
     ) {}
 
@@ -145,6 +149,16 @@ class ChatbotControlCenterController extends Controller
             'webhook_inbound' => IntegrationRegistry::webhookInboundConfigured(),
             'meta_app_configured' => IntegrationRegistry::metaAppConfigured(),
             'oauth_live_enabled' => (bool) config('meta.oauth_live_enabled', false),
+            'embedded_signup_ready' => $entry['id'] === PlatformIdentifier::WhatsappBusiness
+                && $this->whatsAppEmbeddedSignup->isReady(),
+            'embedded_signup' => $entry['id'] === PlatformIdentifier::WhatsappBusiness
+                ? [
+                    'app_id' => (string) config('meta.app_id'),
+                    'config_id' => (string) config('meta.whatsapp.embedded_signup_config_id'),
+                    'graph_version' => (string) config('meta.graph_version', 'v21.0'),
+                    'complete_url' => route('chatbot.platforms.whatsapp.embedded-signup'),
+                ]
+                : null,
             'integration' => $this->controlCenter->platformSetupSummary($business, $entry['id'], $connecting)['integration'],
             'connections' => $safeConnections,
             'connecting' => $connecting,
@@ -179,6 +193,38 @@ class ChatbotControlCenterController extends Controller
             ->with('success', $message);
     }
 
+    public function completeWhatsAppEmbeddedSignup(CompleteWhatsAppEmbeddedSignupRequest $request): RedirectResponse
+    {
+        $this->authorize('connect', PlatformConnection::class);
+
+        $business = $this->businessContext->business();
+        abort_unless($business !== null, 403);
+
+        $setupRoute = route('chatbot.platforms.setup', PlatformIdentifier::WhatsappBusiness->value);
+
+        try {
+            $connection = $this->whatsAppEmbeddedSignup->complete($business, $request->signupAttributes());
+        } catch (InvalidArgumentException|RuntimeException $exception) {
+            return redirect()
+                ->to($setupRoute)
+                ->withErrors(['embedded_signup' => $exception->getMessage()]);
+        }
+
+        $message = 'WhatsApp Embedded Signup completed. The business token is stored encrypted for this business.';
+        if (! $connection->webhook_subscribed) {
+            $message .= ' Webhook app subscription did not complete — inbound delivery may need a manual Meta webhook/app subscription step.';
+        }
+        if (! (bool) data_get($connection->provider_metadata, 'phone_registered', false)
+            && ! (bool) data_get($connection->provider_metadata, 'coexistence', false)) {
+            $message .= ' Cloud API phone registration did not complete — messaging may stay blocked until the number is registered.';
+        }
+        $message .= ' As a Tech Provider, the customer must add a payment method in WhatsApp Manager before messaging can start.';
+
+        return redirect()
+            ->to($setupRoute)
+            ->with('success', $message);
+    }
+
     public function disconnect(Request $request, PlatformConnection $connection): RedirectResponse
     {
         $this->authorize('disconnect', $connection);
@@ -191,6 +237,19 @@ class ChatbotControlCenterController extends Controller
             : (string) $connection->platform;
 
         $confirmed = $request->boolean('confirm_disconnect');
+
+        $unsubscribe = ['attempted' => false, 'unsubscribed' => false, 'note' => null];
+        if ($confirmed && $connection->platform === PlatformIdentifier::WhatsappBusiness) {
+            try {
+                $unsubscribe = $this->whatsAppEmbeddedSignup->unsubscribeWebhooks($connection, $business);
+            } catch (InvalidArgumentException $exception) {
+                $redirect = IntegrationRegistry::find($platform) !== null
+                    ? redirect()->route('chatbot.platforms.setup', $platform)
+                    : redirect()->route('chatbot.index');
+
+                return $redirect->withErrors(['connection' => $exception->getMessage()]);
+            }
+        }
 
         try {
             $this->connections->disconnect($connection, $business, $confirmed);
@@ -206,10 +265,16 @@ class ChatbotControlCenterController extends Controller
             ? redirect()->route('chatbot.platforms.setup', $platform)
             : redirect()->route('chatbot.index');
 
-        return $redirect->with(
-            'success',
-            'Local credentials removed for this channel. Outbound dispatch is stopped. Remote Meta assets were not revoked. Conversation history is preserved.'
-        );
+        $success = 'Local credentials removed for this channel. Outbound dispatch is stopped. Conversation history is preserved.';
+        if ($unsubscribe['unsubscribed']) {
+            $success = 'WhatsApp webhook subscription removed and local credentials cleared. Outbound dispatch is stopped. Conversation history is preserved.';
+        } elseif ($unsubscribe['attempted'] && is_string($unsubscribe['note'])) {
+            $success .= ' '.$unsubscribe['note'];
+        } else {
+            $success .= ' Remote Meta assets were not revoked.';
+        }
+
+        return $redirect->with('success', $success);
     }
 
     public function verify(PlatformConnection $connection): RedirectResponse

@@ -8,12 +8,15 @@
     $metaAppConfigured = (bool) ($meta_app_configured ?? false);
     $oauthLiveEnabled = (bool) ($oauth_live_enabled ?? false);
     $oauthAvailable = (bool) ($platform['oauth_ready'] && $provider_configured);
+    $embeddedSignupReady = (bool) ($embedded_signup_ready ?? false);
+    $embeddedSignup = is_array($embedded_signup ?? null) ? $embedded_signup : null;
     $connecting = (bool) ($connecting ?? false);
     $canManage = auth()->user()->can('integrations.manage');
 
     $liveConnections = collect($connections)->filter(fn ($c) => $c['status'] !== 'disconnected');
     $hasConnectedAccount = collect($connections)->contains(fn ($c) => $c['is_successfully_connected']);
     $hasFormErrors = $errors->has('waba_id') || $errors->has('phone_number_id') || $errors->has('access_token') || $errors->has('manual_connect');
+    $hasEmbeddedSignupErrors = $errors->has('embedded_signup') || $errors->has('code') || $errors->has('event');
 
     $setupStatus = match (true) {
         $connecting => ['Connecting…', 'info'],
@@ -50,14 +53,14 @@
                 },
             }"
         >
-            @if ($errors->has('oauth') || $errors->has('manual_connect') || $errors->has('connection'))
+            @if ($errors->has('oauth') || $errors->has('manual_connect') || $errors->has('embedded_signup') || $errors->has('connection'))
                 <x-feedback.alert tone="danger" class="mb-2">
-                    {{ $errors->first('oauth') ?: ($errors->first('manual_connect') ?: $errors->first('connection')) }}
+                    {{ $errors->first('oauth') ?: ($errors->first('embedded_signup') ?: ($errors->first('manual_connect') ?: $errors->first('connection'))) }}
                     Access tokens are never shown here after save.
                 </x-feedback.alert>
             @endif
 
-            @if ($errors->any() && ! $errors->has('oauth') && ! $errors->has('manual_connect') && ! $errors->has('connection'))
+            @if ($errors->any() && ! $errors->has('oauth') && ! $errors->has('manual_connect') && ! $errors->has('embedded_signup') && ! $errors->has('connection'))
                 <x-feedback.alert tone="danger" class="mb-2">
                     {{ $errors->first() }}
                 </x-feedback.alert>
@@ -140,7 +143,7 @@
                         <dd class="font-medium text-foreground">{{ $metaAppConfigured ? 'Configured' : 'Not configured' }}</dd>
                         <dd class="text-helper">
                             @if ($isWhatsapp)
-                                Optional. Manual connection does not need OAuth or Embedded Signup.
+                                Manual connection does not need OAuth. Embedded Signup uses the Meta app ID and Login for Business configuration on this server.
                             @else
                                 Does not enable {{ $platform['label'] }} by itself.
                             @endif
@@ -209,6 +212,37 @@
                 @if (! $canManage)
                     <p class="text-sm text-foreground">Only the business owner can connect or change this account.</p>
                 @elseif ($isWhatsapp)
+                    @if ($embeddedSignupReady && $embeddedSignup)
+                        <div
+                            id="embedded-signup"
+                            class="space-y-3 rounded-lg border border-border p-4"
+                            data-embedded-signup
+                            data-app-id="{{ $embeddedSignup['app_id'] }}"
+                            data-config-id="{{ $embeddedSignup['config_id'] }}"
+                            data-graph-version="{{ $embeddedSignup['graph_version'] }}"
+                            data-complete-url="{{ $embeddedSignup['complete_url'] }}"
+                        >
+                            <p class="text-sm font-semibold text-foreground">Connect with WhatsApp Embedded Signup</p>
+                            <p class="text-helper">
+                                Opens Meta’s official Embedded Signup v4 flow. Sellora exchanges the returned code on the server,
+                                stores the business token encrypted, subscribes this app to the WhatsApp account webhooks, and
+                                registers the phone number for Cloud API. Tokens are never shown after save.
+                            </p>
+                            <p class="text-helper" data-embedded-signup-status @if (! $hasEmbeddedSignupErrors) hidden @endif>
+                                @if ($hasEmbeddedSignupErrors)
+                                    {{ $errors->first('embedded_signup') ?: $errors->first() }}
+                                @endif
+                            </p>
+                            <x-ui.button type="button" data-embedded-signup-launch>
+                                {{ $hasConnectedAccount ? 'Reconnect with Embedded Signup' : 'Connect with Embedded Signup' }}
+                            </x-ui.button>
+                        </div>
+                    @else
+                        <p class="text-helper">
+                            Embedded Signup is not enabled on this server. Use the manual connection below, or ask a platform operator to configure the Meta Embedded Signup settings.
+                        </p>
+                    @endif
+
                     <details x-ref="manual" id="manual-connect" class="group rounded-lg border border-border" @if (! $hasConnectedAccount || $hasFormErrors) open @endif>
                         <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 [&::-webkit-details-marker]:hidden">
                             <span>
@@ -537,7 +571,7 @@
                                             <form
                                                 method="post"
                                                 action="{{ route('chatbot.connections.disconnect', $connection['id']) }}"
-                                                onsubmit="return confirm('Disconnect removes local credentials for this channel only. Remote Meta assets are not deleted. Conversation history is kept. Continue?')"
+                                                onsubmit="return confirm('{{ $isWhatsapp ? 'Disconnect removes local credentials, stops outbound sending, and unsubscribes this app from the WhatsApp account webhooks. Conversation history is kept. Continue?' : 'Disconnect removes local credentials for this channel only. Remote Meta assets are not deleted. Conversation history is kept. Continue?' }}')"
                                             >
                                                 @csrf
                                                 <input type="hidden" name="confirm_disconnect" value="1">
@@ -573,4 +607,150 @@
             </x-chatbot.setup-step>
         </div>
     </x-layout.content-container>
+    @if ($isWhatsapp && $canManage && $embeddedSignupReady && $embeddedSignup)
+        @push('scripts')
+            <script>
+                (function () {
+                    const root = document.querySelector('[data-embedded-signup]');
+                    const launch = document.querySelector('[data-embedded-signup-launch]');
+                    const statusEl = document.querySelector('[data-embedded-signup-status]');
+                    if (! root || ! launch) {
+                        return;
+                    }
+
+                    const completeUrl = root.getAttribute('data-complete-url');
+                    const appId = root.getAttribute('data-app-id');
+                    const configId = root.getAttribute('data-config-id');
+                    const graphVersion = root.getAttribute('data-graph-version');
+                    let sessionInfo = null;
+                    let authCode = null;
+                    let submitting = false;
+
+                    function csrfToken() {
+                        return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
+                    }
+
+                    function setStatus(message) {
+                        if (! statusEl) {
+                            return;
+                        }
+                        statusEl.hidden = ! message;
+                        statusEl.textContent = message || '';
+                    }
+
+                    function maybeComplete() {
+                        if (submitting || ! authCode || ! sessionInfo) {
+                            return;
+                        }
+                        if (! sessionInfo.waba_id || ! sessionInfo.phone_number_id || ! sessionInfo.event) {
+                            setStatus('Embedded Signup finished without a WABA ID or Phone Number ID. Try again.');
+                            return;
+                        }
+
+                        submitting = true;
+                        setStatus('Saving the WhatsApp connection…');
+
+                        const form = document.createElement('form');
+                        form.method = 'POST';
+                        form.action = completeUrl;
+                        form.style.display = 'none';
+
+                        const fields = {
+                            _token: csrfToken(),
+                            code: authCode,
+                            waba_id: sessionInfo.waba_id,
+                            phone_number_id: sessionInfo.phone_number_id,
+                            event: sessionInfo.event,
+                        };
+
+                        Object.entries(fields).forEach(([name, value]) => {
+                            const input = document.createElement('input');
+                            input.type = 'hidden';
+                            input.name = name;
+                            input.value = value;
+                            form.appendChild(input);
+                        });
+
+                        document.body.appendChild(form);
+                        form.submit();
+                    }
+
+                    window.addEventListener('message', (event) => {
+                        if (typeof event.origin !== 'string' || ! event.origin.endsWith('facebook.com')) {
+                            return;
+                        }
+                        try {
+                            const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+                            if (! data || data.type !== 'WA_EMBEDDED_SIGNUP') {
+                                return;
+                            }
+                            if (data.event === 'CANCEL') {
+                                setStatus('Embedded Signup was cancelled before it finished.');
+                                return;
+                            }
+                            if (data.event === 'ERROR') {
+                                setStatus(data.data?.error_message || 'Embedded Signup reported an error. Try again.');
+                                return;
+                            }
+                            if (data.event === 'FINISH' || data.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
+                                sessionInfo = {
+                                    waba_id: data.data?.waba_id,
+                                    phone_number_id: data.data?.phone_number_id,
+                                    event: data.event,
+                                };
+                                maybeComplete();
+                            }
+                        } catch (error) {
+                            // Ignore non-JSON messages from the Meta window.
+                        }
+                    });
+
+                    function launchSignup() {
+                        if (! window.FB) {
+                            setStatus('The Meta SDK is still loading. Try again in a moment.');
+                            return;
+                        }
+                        sessionInfo = null;
+                        authCode = null;
+                        submitting = false;
+                        setStatus('Complete the Meta window to connect WhatsApp.');
+                        window.FB.login(function (response) {
+                            if (response?.authResponse?.code) {
+                                authCode = response.authResponse.code;
+                                maybeComplete();
+                                return;
+                            }
+                            setStatus('Meta did not return an authorization code. Finish the flow and try again.');
+                        }, {
+                            config_id: configId,
+                            response_type: 'code',
+                            override_default_response_type: true,
+                            extras: { setup: {} },
+                        });
+                    }
+
+                    window.fbAsyncInit = function () {
+                        window.FB.init({
+                            appId: appId,
+                            autoLogAppEvents: true,
+                            xfbml: true,
+                            version: graphVersion,
+                        });
+                    };
+
+                    launch.addEventListener('click', launchSignup);
+
+                    if (! document.getElementById('facebook-jssdk')) {
+                        const script = document.createElement('script');
+                        script.id = 'facebook-jssdk';
+                        script.async = true;
+                        script.defer = true;
+                        script.crossOrigin = 'anonymous';
+                        script.src = 'https://connect.facebook.net/en_US/sdk.js';
+                        document.body.appendChild(script);
+                    }
+                })();
+            </script>
+        @endpush
+    @endif
 </x-layout.app>

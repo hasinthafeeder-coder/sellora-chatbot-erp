@@ -50,7 +50,8 @@ class RoutePermissionTest extends TestCase
     /** Closed to agents and managers. */
     private const OWNER_ROUTES = [
         'chatbot.knowledge.update', 'chatbot.knowledge.approve',
-        'chatbot.platforms.whatsapp.manual-connect', 'chatbot.connections.disconnect', 'chatbot.connections.verify',
+        'chatbot.platforms.whatsapp.manual-connect', 'chatbot.platforms.whatsapp.embedded-signup',
+        'chatbot.connections.disconnect', 'chatbot.connections.verify',
         'integrations.meta.oauth.start', 'integrations.meta.oauth.callback',
         'integrations.meta.oauth.select', 'integrations.meta.oauth.select.submit',
         'integrations.commerce.connect', 'integrations.commerce.disconnect', 'integrations.commerce.pull',

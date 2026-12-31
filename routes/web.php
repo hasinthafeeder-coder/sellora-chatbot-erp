@@ -447,6 +447,9 @@ Route::middleware('auth')->group(function () {
             Route::post('/chatbot/platforms/whatsapp_business/manual-connect', [ChatbotControlCenterController::class, 'connectWhatsAppManual'])
                 ->middleware('throttle:meta-oauth')
                 ->name('chatbot.platforms.whatsapp.manual-connect');
+            Route::post('/chatbot/platforms/whatsapp_business/embedded-signup', [ChatbotControlCenterController::class, 'completeWhatsAppEmbeddedSignup'])
+                ->middleware('throttle:meta-oauth')
+                ->name('chatbot.platforms.whatsapp.embedded-signup');
             Route::post('/chatbot/connections/{connection}/disconnect', [ChatbotControlCenterController::class, 'disconnect'])
                 ->middleware('throttle:meta-oauth')
                 ->name('chatbot.connections.disconnect');

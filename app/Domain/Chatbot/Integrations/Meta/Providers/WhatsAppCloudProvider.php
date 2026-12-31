@@ -24,7 +24,7 @@ use Throwable;
  * Uses Facebook Login for Business / OAuth code exchange, then discovers
  * WABA + phone number assets via Graph API. When multiple phones are eligible,
  * the tenant must explicitly select one — never silently bind the first.
- * Embedded Signup SDK is not implemented.
+ * Embedded Signup v4 is handled by WhatsAppEmbeddedSignupService when enabled.
  */
 class WhatsAppCloudProvider implements MessagingPlatformProvider
 {
@@ -59,7 +59,8 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             'Platform operators configure META_APP_SECRET and META_WEBHOOK_VERIFY_TOKEN server-side for webhook signature verification (not entered by tenants).',
             'Subscribe the Sellora webhook callback URL in the Meta App Dashboard so inbound messages reach this business.',
             'Optional OAuth: META_APP_ID / META_APP_SECRET / META_OAUTH_REDIRECT_URI plus META_OAUTH_LIVE_ENABLED=true. Manual connection does not require OAuth or Embedded Signup.',
-            'WhatsApp Embedded Signup (FB.login extras.setup) is not implemented in Sellora. Use manual IDs/token or Facebook Login OAuth when live OAuth is enabled.',
+            'Embedded Signup (Tech Provider): META_APP_ID / META_APP_SECRET / META_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID plus META_WHATSAPP_EMBEDDED_SIGNUP_ENABLED=true. The setup page domain must be HTTPS and listed in the Meta app allowed domains.',
+            'After Embedded Signup, the business customer must add a payment method in WhatsApp Manager. Sellora does not share a Solution Partner credit line.',
             'A business may connect multiple distinct phone number IDs. The same phone number cannot be claimed by another business while active.',
         ];
     }

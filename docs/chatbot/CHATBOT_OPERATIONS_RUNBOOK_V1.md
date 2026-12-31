@@ -65,6 +65,7 @@ Automated tests mock the provider. Live credentials are not required for CI.
 | `META_WEBHOOK_VERIFY_TOKEN` | GET hub challenge |
 | `META_OAUTH_REDIRECT_URI` | Must match Meta app settings when using OAuth |
 | `META_GRAPH_VERSION` | Default `v21.0` |
+| `META_WHATSAPP_EMBEDDED_SIGNUP_ENABLED` / `META_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID` | Tech Provider Embedded Signup v4. Default off. |
 | `META_WHATSAPP_SERVICE_WINDOW_HOURS` | Default 24 |
 | `META_WHATSAPP_FALLBACK_TEMPLATE_NAME` / `_LANGUAGE` | Optional outside-window template |
 
@@ -73,12 +74,13 @@ Automated tests mock the provider. Live credentials are not required for CI.
 1. Tenant opens `/chatbot/platforms/whatsapp_business`.
 2. Pastes WABA ID, Phone Number ID, and access token from Meta Developer / WhatsApp Manager.
 3. Sellora verifies assets via Graph, encrypts the token on `platform_connections`, and attempts WABA `subscribed_apps`.
-4. Disconnect clears credentials and sets `outbound_enabled=false`; conversation history and billing ledger rows remain.
+4. Disconnect attempts WhatsApp `DELETE /{WABA_ID}/subscribed_apps` when a WABA ID and token are stored, then clears credentials and sets `outbound_enabled=false`; conversation history and billing ledger rows remain.
 5. Queued outbound jobs re-check connection status before any Graph send.
 
 Endpoints:
 
 - Manual connect: `POST /chatbot/platforms/whatsapp_business/manual-connect`
+- Embedded Signup: `POST /chatbot/platforms/whatsapp_business/embedded-signup`
 - Webhook: `GET/POST /integrations/meta/webhook`
 - Optional OAuth: `POST /integrations/meta/oauth/{platform}/start`, `GET /integrations/meta/oauth/callback`
 - Deauthorize callback: `POST /integrations/meta/deauthorize` (Facebook Login for Business settings)

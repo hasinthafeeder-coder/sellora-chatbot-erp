@@ -2,7 +2,7 @@
 
 **Document type:** Implementation reference (not business-rules authority)
 **Checked on:** 2026-11-28
-**Scope:** Official WhatsApp Business Platform (Cloud API) end-to-end messaging; **manual tenant connection** (WABA ID + Phone Number ID + access token) plus optional OAuth; Messenger and Instagram Page Messaging text inbound/outbound adapters when a `platform_connections` row exists; OAuth Page/IG asset-binding UI remains stubbed. Embedded Signup is **not** implemented.
+**Scope:** Official WhatsApp Business Platform (Cloud API) end-to-end messaging; **manual tenant connection** (WABA ID + Phone Number ID + access token), optional OAuth, and **WhatsApp Embedded Signup v4** as a Tech Provider when enabled; Messenger and Instagram Page Messaging text inbound/outbound adapters when a `platform_connections` row exists.
 
 ## Official documentation URLs (checked 2026-11-27)
 
@@ -69,6 +69,24 @@ Send endpoint: `POST https://graph.facebook.com/{version}/{PHONE_NUMBER_ID}/mess
 - Run `php artisan queue:work` (or Horizon) so `ProcessPlatformWebhookEvent` and `DispatchWhatsAppOutboundMessage` execute.
 - PHPUnit uses `QUEUE_CONNECTION=sync` for deterministic tests.
 
+## WhatsApp Embedded Signup (Tech Provider)
+
+When `META_WHATSAPP_EMBEDDED_SIGNUP_ENABLED=true` and `META_WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID` is set:
+
+1. The business owner opens WhatsApp setup and launches Embedded Signup v4 (`FB.login` with `config_id`, `response_type=code`, `extras.setup`).
+2. The page sends the exchangeable code plus session `waba_id` and `phone_number_id` to `POST /chatbot/platforms/whatsapp_business/embedded-signup`. Business context comes from the active membership.
+3. Sellora exchanges the code with `GET /oauth/access_token` using `client_id`, `client_secret`, and `code` (no `redirect_uri`), then verifies the phone belongs to the WABA.
+4. The business token is stored encrypted on `platform_connections`. Sellora calls `POST /{WABA_ID}/subscribed_apps` and, unless the session event is WhatsApp Business app coexistence, `POST /{PHONE_NUMBER_ID}/register` with a generated two-step PIN stored in the encrypted credentials.
+5. Disconnect attempts `DELETE /{WABA_ID}/subscribed_apps`, then clears local credentials.
+
+Tech Provider customers must add a payment method in WhatsApp Manager. Sellora does not share a Solution Partner credit line. Live Meta Embedded Signup is not claimed by automated tests.
+
+Official references (checked 2026-12-31):
+
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-customers-as-a-tech-provider
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/manage-webhooks
+
 ## Manual WhatsApp connection (primary tenant path)
 
 Tenants connect from Chatbot Control Center → WhatsApp setup without Embedded Signup:
@@ -88,6 +106,7 @@ Route: `POST /chatbot/platforms/whatsapp_business/manual-connect` (auth + active
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/chatbot/platforms/whatsapp_business/manual-connect` | Manual WhatsApp connect / token replace |
+| POST | `/chatbot/platforms/whatsapp_business/embedded-signup` | Complete WhatsApp Embedded Signup v4 |
 | POST | `/integrations/meta/oauth/{platform}/start` | OAuth start (optional when Meta app configured) |
 | GET | `/integrations/meta/oauth/callback` | OAuth callback |
 | GET | `/integrations/meta/webhook` | Hub challenge |
@@ -109,7 +128,7 @@ Route: `POST /chatbot/platforms/whatsapp_business/manual-connect` (auth + active
 ## Known limitations
 
 - Messenger / Instagram OAuth completion still stubbed (adapters work when a connection row exists).
-- WhatsApp Embedded Signup is not implemented; manual token/ID connect is the supported tenant path.
+- WhatsApp Embedded Signup is implemented behind `META_WHATSAPP_EMBEDDED_SIGNUP_ENABLED`. Manual token/ID connect remains available.
 - WhatsApp OAuth (when configured) still selects the first available phone number asset (no multi-asset picker).
 - Template send uses configured name only; no template management UI.
 - Media/audio inbound: recorded as unsupported/pending — no download or transcription.

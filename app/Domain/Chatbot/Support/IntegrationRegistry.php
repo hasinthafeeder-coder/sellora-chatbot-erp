@@ -79,6 +79,14 @@ final class IntegrationRegistry
             && MetaFacebookLogin::oauthLiveEnabled();
     }
 
+    public static function whatsappEmbeddedSignupReady(): bool
+    {
+        return (bool) config('meta.whatsapp.embedded_signup_enabled', false)
+            && filled(config('meta.app_id'))
+            && filled(config('meta.app_secret'))
+            && filled(config('meta.whatsapp.embedded_signup_config_id'));
+    }
+
     public static function messengerOAuthReady(): bool
     {
         return MetaFacebookLogin::credentialsConfigured()
