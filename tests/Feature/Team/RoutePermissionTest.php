@@ -62,6 +62,7 @@ class RoutePermissionTest extends TestCase
         'billing.usage', 'billing.top-up', 'billing.checkout.subscription', 'billing.checkout.top-up',
         'billing.checkout.success', 'billing.checkout.cancel', 'billing.payhere.create', 'billing.payhere.start',
         'billing.payhere.return', 'billing.payhere.cancel', 'billing.payhere.cancel-auto-renewal',
+        'billing.bank-transfer', 'billing.bank-transfer.store', 'billing.bank-transfer.slip.store', 'billing.bank-transfer.slip',
         'team.index', 'team.invitations.store', 'team.invitations.revoke', 'team.members.update', 'team.members.remove',
     ];
 

@@ -379,8 +379,20 @@ return [
         'subscription_plan_code' => env('SELLORA_SUBSCRIPTION_PLAN_CODE', 'sellora_standard'),
 
         /*
-        | Days before the paid-through date when renewal / expiry reminders are
-        | recorded (and emailed when billing email is enabled).
+        | Platform bank account shown to tenants who pay by bank transfer. Tenants
+        | cannot create a payment request until name, account name and number are set.
+        */
+        'bank_transfer' => [
+            'bank_name' => env('SELLORA_BANK_NAME', ''),
+            'branch' => env('SELLORA_BANK_BRANCH', ''),
+            'account_name' => env('SELLORA_BANK_ACCOUNT_NAME', ''),
+            'account_number' => env('SELLORA_BANK_ACCOUNT_NUMBER', ''),
+        ],
+
+        /*
+        | Days before the paid-through date when the first renewal / expiry reminder
+        | is recorded (and emailed when billing email is enabled). Manual renewals
+        | also get one the day before and one after the period ends.
         */
         'renewal_reminder_days' => max(1, (int) env('SELLORA_RENEWAL_REMINDER_DAYS', 7)),
         'payment_topup_enabled' => (bool) env('SELLORA_PAYMENT_TOPUP_ENABLED', false),

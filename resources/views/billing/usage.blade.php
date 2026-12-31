@@ -27,6 +27,12 @@
             x-init="timer = setInterval(() => { if (!document.hidden) window.location.reload() }, {{ (int) ($refreshSeconds ?? 30) * 1000 }})"
             @page-hide.window="clearInterval(timer)"
         >
+            @if ($subscriptionStatus['renewal_due'] ?? false)
+                <x-feedback.alert tone="warning" title="Renew soon" data-testid="renewal-due">
+                    Your paid period ends on {{ $subscriptionStatus['paid_through']->timezone('Asia/Colombo')->format('Y-m-d H:i') }} (Asia/Colombo). Automatic AI replies stop then.
+                </x-feedback.alert>
+            @endif
+
             @if (($states['low_credit_warning'] ?? false) && ! ($states['exhausted'] ?? false))
                 <x-feedback.alert tone="warning" title="Low AI credits">
                     LKR {{ $balance['total_available'] ?? '0.00' }} of your AI credits are left. Automatic replies pause when they run out.
@@ -154,12 +160,12 @@
                                 @endif
                                 @if (($credit['subscription']['enquiry_available'] ?? false) && ! ($subscriptionStatus['auto_renews'] ?? false) && $subState !== 'pending')
                                     <x-ui.button
-                                        :href="route('subscription-enquiries.create', ['plan' => $credit['subscription']['plan']['plan_code'] ?? null])"
+                                        :href="$canManageBilling ? route('billing.bank-transfer') : route('subscription-enquiries.create', ['plan' => $credit['subscription']['plan']['plan_code'] ?? null])"
                                         size="sm"
                                         variant="secondary"
                                         data-testid="subscription-enquiry-cta"
                                     >
-                                        {{ ($credit['subscription']['eligible'] ?? false) ? 'Renew by bank transfer' : 'Pay by bank transfer (enquiry)' }}
+                                        {{ ($credit['subscription']['eligible'] ?? false) ? 'Renew by bank transfer' : 'Pay by bank transfer' }}
                                     </x-ui.button>
                                 @endif
                             @endif

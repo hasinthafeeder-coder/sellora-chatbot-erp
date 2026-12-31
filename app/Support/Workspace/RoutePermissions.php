@@ -181,6 +181,10 @@ final class RoutePermissions
             'billing.payhere.return',
             'billing.payhere.cancel',
             'billing.payhere.cancel-auto-renewal',
+            'billing.bank-transfer',
+            'billing.bank-transfer.store',
+            'billing.bank-transfer.slip.store',
+            'billing.bank-transfer.slip',
         ],
         BusinessPermission::TeamManage->value => [
             'team.index',

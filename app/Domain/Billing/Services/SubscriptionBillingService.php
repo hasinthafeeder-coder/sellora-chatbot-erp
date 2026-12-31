@@ -11,6 +11,7 @@ use App\Domain\Orders\Support\Money;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -290,6 +291,23 @@ class SubscriptionBillingService
     public function paidThroughFor(Business $business): ?CarbonImmutable
     {
         return $this->latestPaidThrough($this->billingOwners->resolveForBusiness($business));
+    }
+
+    /**
+     * Verified subscription payments of the business's billing owner, newest first.
+     *
+     * @return LengthAwarePaginator<int, BillingSubscription>
+     */
+    public function paymentHistory(Business $business, int $perPage = 12): LengthAwarePaginator
+    {
+        $owner = $this->billingOwners->resolveForBusiness($business);
+
+        return BillingSubscription::query()
+            ->with('business:id,name')
+            ->tap(fn ($q) => $this->billingOwners->applyOwnerPoolScope($q, $owner))
+            ->where('metadata->payment_verified', true)
+            ->orderByDesc('id')
+            ->paginate($perPage);
     }
 
     /**

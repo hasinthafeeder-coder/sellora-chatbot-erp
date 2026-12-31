@@ -42,6 +42,7 @@ class SubscriptionStatusService
      *     method: string|null,
      *     paid_through: CarbonImmutable|null,
      *     auto_renews: bool,
+     *     renewal_due: bool,
      *     next_charge_date: string|null,
      *     agreement: PayHereAgreement|null,
      *     can_cancel_auto_renewal: bool
@@ -70,6 +71,10 @@ class SubscriptionStatusService
             'method' => $method,
             'paid_through' => $paidThrough,
             'auto_renews' => false,
+            // The customer must act: the paid period ends soon and no card will be charged.
+            'renewal_due' => $hasPaidAccess
+                && $paidThrough->lessThanOrEqualTo($now->addDays(max(1, (int) config('sellora.billing.renewal_reminder_days', 7))))
+                && ! in_array($agreement?->status, [PayHereAgreementStatus::Active, PayHereAgreementStatus::PaymentFailed], true),
             'next_charge_date' => $agreement?->next_charge_date?->format('Y-m-d'),
             'agreement' => $agreement,
             'can_cancel_auto_renewal' => false,

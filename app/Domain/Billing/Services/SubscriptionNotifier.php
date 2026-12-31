@@ -62,10 +62,45 @@ class SubscriptionNotifier
             dedupeBase: 'enquiry:'.$enquiry->id.':'.$eventKey,
             email: $enquiry->email,
             subject: 'Update on your subscription enquiry ('.$enquiry->reference.')',
-            lines: [
+            lines: array_values(array_filter([
                 'Reference: '.$enquiry->reference,
                 'Status: '.$enquiry->status->customerLabel(),
+                $enquiry->customer_message,
+            ])),
+            actionUrl: $enquiry->submitted_business_id !== null ? route('billing.bank-transfer') : null,
+        );
+    }
+
+    public function transferSlipSubmitted(SubscriptionEnquiry $enquiry, string $eventKey): void
+    {
+        $dedupe = 'enquiry:'.$enquiry->id.':'.$eventKey;
+
+        $this->notifications->notifyAdmins(
+            type: 'transfer_slip_submitted',
+            dedupeBase: $dedupe,
+            subject: 'Check bank transfer '.$enquiry->reference,
+            lines: [
+                'A customer uploaded a bank slip. Confirm the money in the bank account before verifying the payment.',
+                'Reference: '.$enquiry->reference,
+                'Expected amount: '.$enquiry->quoted_amount.' '.$enquiry->currency,
+                'Business: '.$enquiry->business_name,
             ],
+            business: $enquiry->business,
+            actionUrl: route('admin.billing.enquiries.show', $enquiry),
+        );
+
+        $this->notifications->notifyCustomer(
+            type: 'transfer_slip_received',
+            dedupeBase: $dedupe,
+            email: $enquiry->email,
+            subject: 'We received your bank slip ('.$enquiry->reference.')',
+            lines: [
+                'We received your bank slip and are checking the payment.',
+                'Reference: '.$enquiry->reference,
+                'Your subscription starts after we confirm the money in our bank account.',
+            ],
+            business: $enquiry->business,
+            actionUrl: route('billing.bank-transfer'),
         );
     }
 
@@ -184,16 +219,23 @@ class SubscriptionNotifier
         );
     }
 
-    public function renewalReminder(Business $business, BillingOwner $owner, CarbonInterface $paidThrough, bool $autoRenews): void
+    /**
+     * $final is the second reminder, sent the day before a manually renewed period ends.
+     */
+    public function renewalReminder(Business $business, BillingOwner $owner, CarbonInterface $paidThrough, bool $autoRenews, bool $final = false): void
     {
         $user = User::query()->find($owner->owner_user_id);
-        $dedupe = 'owner:'.$owner->id.':paid_through:'.$paidThrough->utc()->format('Y-m-d\TH:i');
+        $dedupe = $this->paidThroughKey($owner, $paidThrough).($final ? ':final' : '');
 
         $this->notifications->notifyCustomer(
             type: $autoRenews ? 'upcoming_renewal' : 'subscription_expiring',
             dedupeBase: $dedupe,
             email: $user?->email,
-            subject: $autoRenews ? 'Upcoming subscription renewal' : 'Your subscription is ending soon',
+            subject: match (true) {
+                $autoRenews => 'Upcoming subscription renewal',
+                $final => 'Last reminder: your subscription is about to end',
+                default => 'Your subscription is ending soon',
+            },
             lines: $autoRenews
                 ? [
                     'Your subscription renews automatically through PayHere around '.$this->date($paidThrough).'.',
@@ -201,8 +243,30 @@ class SubscriptionNotifier
                 ]
                 : [
                     'Your paid subscription period ends on '.$this->date($paidThrough).'.',
-                    'Bank-transfer subscriptions do not renew automatically. Send a renewal enquiry or start a card subscription to continue.',
+                    'This subscription does not renew automatically. Renew from the billing page to keep automatic AI replies on.',
+                    'Renewing early does not lose any paid days.',
                 ],
+            user: $user,
+            business: $business,
+            billingOwnerId: (int) $owner->id,
+            actionUrl: route('billing.usage'),
+        );
+    }
+
+    public function subscriptionExpired(Business $business, BillingOwner $owner, CarbonInterface $paidThrough): void
+    {
+        $user = User::query()->find($owner->owner_user_id);
+
+        $this->notifications->notifyCustomer(
+            type: 'subscription_expired',
+            dedupeBase: $this->paidThroughKey($owner, $paidThrough),
+            email: $user?->email,
+            subject: 'Your subscription has ended',
+            lines: [
+                'Your paid subscription period ended on '.$this->date($paidThrough).'.',
+                'Automatic AI replies are paused. New customer messages are still saved in your inbox.',
+                'Renew from the billing page to turn automatic replies back on.',
+            ],
             user: $user,
             business: $business,
             billingOwnerId: (int) $owner->id,
@@ -273,6 +337,11 @@ class SubscriptionNotifier
     private function businessName(PayHereAgreement $agreement): string
     {
         return (string) ($agreement->business?->name ?? ('business #'.$agreement->business_id));
+    }
+
+    private function paidThroughKey(BillingOwner $owner, CarbonInterface $paidThrough): string
+    {
+        return 'owner:'.$owner->id.':paid_through:'.$paidThrough->utc()->format('Y-m-d\TH:i');
     }
 
     private function date(mixed $value): string

@@ -26,6 +26,7 @@ use App\Http\Controllers\Integrations\PayHereNotifyController;
 use App\Http\Controllers\Integrations\StripeWebhookController;
 use App\Http\Controllers\Marketing\LandingController;
 use App\Http\Controllers\Marketing\SubscriptionEnquiryController;
+use App\Http\Controllers\Workspace\BankTransferController;
 use App\Http\Controllers\Workspace\BillingCheckoutController;
 use App\Http\Controllers\Workspace\BillingUsageController;
 use App\Http\Controllers\Workspace\BusinessController;
@@ -274,6 +275,8 @@ Route::middleware(['auth', 'platform.admin'])
             ->name('billing.enquiries.index');
         Route::get('/billing/enquiries/{enquiry}', [AdminSubscriptionEnquiryController::class, 'show'])
             ->name('billing.enquiries.show');
+        Route::get('/billing/enquiries/{enquiry}/slip', [AdminSubscriptionEnquiryController::class, 'slip'])
+            ->name('billing.enquiries.slip');
         Route::post('/billing/enquiries/{enquiry}/status', [AdminSubscriptionEnquiryController::class, 'updateStatus'])
             ->name('billing.enquiries.status');
         Route::post('/billing/enquiries/{enquiry}/notes', [AdminSubscriptionEnquiryController::class, 'addNote'])
@@ -403,6 +406,19 @@ Route::middleware('auth')->group(function () {
         Route::post('/billing/payhere/cancel-auto-renewal', [PayHereSubscriptionController::class, 'cancelAutoRenewal'])
             ->middleware('throttle:auth')
             ->name('billing.payhere.cancel-auto-renewal');
+
+        // Subscription payment by bank transfer (billing owner only). A platform admin verifies and activates.
+        Route::get('/billing/bank-transfer', [BankTransferController::class, 'show'])
+            ->name('billing.bank-transfer');
+        Route::post('/billing/bank-transfer', [BankTransferController::class, 'store'])
+            ->middleware('throttle:auth')
+            ->name('billing.bank-transfer.store');
+        Route::post('/billing/bank-transfer/slip', [BankTransferController::class, 'submitSlip'])
+            ->middleware('throttle:auth')
+            ->name('billing.bank-transfer.slip.store');
+        Route::get('/billing/bank-transfer/{enquiry}/slip', [BankTransferController::class, 'slip'])
+            ->whereNumber('enquiry')
+            ->name('billing.bank-transfer.slip');
 
         Route::middleware('module:chatbot')->group(function () {
             Route::get('/chatbot', [ChatbotControlCenterController::class, 'index'])->name('chatbot.index');

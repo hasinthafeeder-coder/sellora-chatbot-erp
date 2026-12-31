@@ -7,6 +7,7 @@ use App\Domain\Billing\Exceptions\BillingException;
 use App\Domain\Billing\Models\SubscriptionEnquiry;
 use App\Domain\Billing\Services\SubscriptionEnquiryService;
 use App\Domain\Businesses\Models\Business;
+use App\Http\Controllers\Concerns\DownloadsTransferSlips;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
@@ -14,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use InvalidArgumentException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Platform-admin review of subscription enquiries and manual bank-transfer activation.
@@ -21,6 +23,8 @@ use InvalidArgumentException;
  */
 class SubscriptionEnquiryController extends Controller
 {
+    use DownloadsTransferSlips;
+
     public function __construct(
         private readonly SubscriptionEnquiryService $enquiries,
     ) {}
@@ -73,6 +77,7 @@ class SubscriptionEnquiryController extends Controller
         $validated = $request->validate([
             'status' => ['required', 'string', Rule::enum(SubscriptionEnquiryStatus::class)],
             'note' => ['nullable', 'string', 'max:2000'],
+            'customer_message' => ['nullable', 'string', 'max:500'],
         ]);
 
         return $this->attempt($enquiry, fn (User $admin) => $this->enquiries->transition(
@@ -80,7 +85,13 @@ class SubscriptionEnquiryController extends Controller
             SubscriptionEnquiryStatus::from($validated['status']),
             $admin,
             $validated['note'] ?? null,
+            $validated['customer_message'] ?? null,
         ), 'Enquiry status updated.');
+    }
+
+    public function slip(SubscriptionEnquiry $enquiry): StreamedResponse
+    {
+        return $this->downloadSlip($enquiry);
     }
 
     public function addNote(Request $request, SubscriptionEnquiry $enquiry): RedirectResponse

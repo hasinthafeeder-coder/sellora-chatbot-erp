@@ -5,10 +5,12 @@ namespace App\Domain\Billing\Services;
 use App\Domain\Billing\Enums\CreditAllocationSource;
 use App\Domain\Billing\Exceptions\BillingException;
 use App\Domain\Billing\Models\BillingCreditAllocation;
+use App\Domain\Billing\Models\SubscriptionEnquiry;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Orders\Support\Money;
 use App\Domain\Security\Services\SecurityAuditLogger;
 use App\Models\User;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -60,11 +62,15 @@ class AdminCreditTopUpService
 
         try {
             // The database only blocks duplicates inside one business; this covers all of them.
-            $allocation = Cache::lock('billing.admin-top-up.'.$referenceHash, 30)->block(
+            $allocation = self::referenceLock($reference)->block(
                 10,
                 function () use ($business, $amount, $reference, $referenceHash, $admin, $note): BillingCreditAllocation {
                     if ($this->referenceUsed($reference)) {
                         throw new BillingException('This payment reference was already used to add credits.');
+                    }
+
+                    if (SubscriptionEnquiry::query()->whereRaw('upper(payment_reference) = ?', [$reference])->exists()) {
+                        throw new BillingException('This payment reference was already used for a subscription payment.');
                     }
 
                     return $this->allocations->allocatePurchasedCredits(
@@ -111,6 +117,14 @@ class AdminCreditTopUpService
     public static function normalizeReference(string $reference): string
     {
         return mb_strtoupper(trim((string) preg_replace('/\s+/u', ' ', $reference)));
+    }
+
+    /**
+     * Shared by every flow that accepts a bank reference, so one transfer is used once.
+     */
+    public static function referenceLock(string $normalizedReference): Lock
+    {
+        return Cache::lock('billing.admin-top-up.'.hash('sha256', $normalizedReference), 30);
     }
 
     private function referenceUsed(string $reference): bool

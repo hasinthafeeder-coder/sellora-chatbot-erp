@@ -32,6 +32,8 @@ class SubscriptionEnquiry extends Model
         'business_id',
     ];
 
+    protected $hidden = ['evidence_path'];
+
     protected function casts(): array
     {
         return [

@@ -75,6 +75,18 @@
                     <div><dt class="text-helper">Bank details sent</dt><dd class="font-medium">{{ $fmt($enquiry->bank_transfer_requested_at) }}</dd></div>
                     <div><dt class="text-helper">Evidence received</dt><dd class="font-medium">{{ $fmt($enquiry->payment_evidence_received_at) }}</dd></div>
                     <div>
+                        <dt class="text-helper">Customer slip</dt>
+                        <dd class="font-medium break-all" data-testid="enquiry-slip">
+                            @if ($enquiry->evidence_path)
+                                <a class="underline" href="{{ route('admin.billing.enquiries.slip', $enquiry) }}">Download {{ $enquiry->evidence_original_name }}</a>
+                            @else
+                                —
+                            @endif
+                        </dd>
+                    </div>
+                    <div><dt class="text-helper">Reference given by customer</dt><dd class="font-medium break-all">{{ $enquiry->customer_reference ?? '—' }}</dd></div>
+                    <div><dt class="text-helper">Last message to customer</dt><dd class="font-medium whitespace-pre-line">{{ $enquiry->customer_message ?? '—' }}</dd></div>
+                    <div>
                         <dt class="text-helper">Payment verified</dt>
                         <dd class="font-medium">
                             {{ $fmt($enquiry->payment_verified_at) }}
@@ -167,7 +179,10 @@
                                 @endforeach
                             </x-forms.select>
                         </x-forms.form-field>
-                        <x-forms.form-field label="Note (optional)" htmlFor="status_note" :error="$errors->first('note')">
+                        <x-forms.form-field label="Message to the customer (they will see this, for example why a slip was rejected)" htmlFor="customer_message" :error="$errors->first('customer_message')">
+                            <x-forms.textarea id="customer_message" name="customer_message" rows="2" maxlength="500" />
+                        </x-forms.form-field>
+                        <x-forms.form-field label="Internal note (optional)" htmlFor="status_note" :error="$errors->first('note')">
                             <x-forms.textarea id="status_note" name="note" rows="2" maxlength="2000" />
                         </x-forms.form-field>
                         <x-ui.button type="submit" variant="secondary">Update status</x-ui.button>
