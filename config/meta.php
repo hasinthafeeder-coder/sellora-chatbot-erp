@@ -25,6 +25,11 @@ return [
     'webhook_rate_limit_per_minute' => (int) env('META_WEBHOOK_RATE_LIMIT_PER_MINUTE', 600),
 
     /*
+    | Per-client-IP cap on deauthorize, data-deletion, and public status pages.
+    */
+    'callback_rate_limit_per_minute' => (int) env('META_CALLBACK_RATE_LIMIT_PER_MINUTE', 60),
+
+    /*
     | Absolute HTTPS callback used for Facebook Login / OAuth code exchange.
     | Must match an allowed redirect URI in the Meta App Dashboard.
     */

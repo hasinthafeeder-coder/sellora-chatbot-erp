@@ -19,6 +19,7 @@ class PlatformConnection extends Model
         'business_id',
         'platform',
         'external_account_id',
+        'meta_user_id',
         'display_name',
         'status',
         'verification_status',

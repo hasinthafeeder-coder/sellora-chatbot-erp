@@ -20,7 +20,8 @@ class PlatformOAuthPendingSelectionService
      *     pages: list<array<string, mixed>>,
      *     user_access_token?: string|null,
      *     expires_in?: int|null,
-     *     scopes?: list<string>
+     *     scopes?: list<string>,
+     *     meta_user_id?: string|null
      * }  $assets
      */
     public function issue(
@@ -30,11 +31,13 @@ class PlatformOAuthPendingSelectionService
         array $assets,
     ): PlatformOAuthPendingSelection {
         $ttl = max(60, (int) config('meta.oauth_state_ttl_seconds', 600));
+        $metaUserId = trim((string) ($assets['meta_user_id'] ?? ''));
 
         return PlatformOAuthPendingSelection::query()->create([
             'selection_token' => (string) Str::uuid(),
             'business_id' => $business->id,
             'user_id' => $user->id,
+            'meta_user_id' => $metaUserId !== '' ? $metaUserId : null,
             'platform' => $platform,
             'assets' => $assets,
             'expires_at' => now()->addSeconds($ttl),

@@ -173,6 +173,7 @@ class MetaAccountConnectionTest extends TestCase
                 'token_type' => 'bearer',
                 'expires_in' => 3600,
             ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-1'], 200),
             'graph.facebook.com/*/me/accounts*' => Http::response([
                 'data' => [[
                     'id' => 'page-100',
@@ -201,6 +202,7 @@ class MetaAccountConnectionTest extends TestCase
         $connection = PlatformConnection::query()->where('business_id', $business->id)->first();
         $this->assertNotNull($connection);
         $this->assertSame('page-100', $connection->external_account_id);
+        $this->assertSame('meta-user-1', $connection->meta_user_id);
         $this->assertSame(PlatformConnectionStatus::Connected, $connection->status);
         $this->assertSame('EAAG-page-secret', $connection->credentials['page_access_token']);
         $this->assertFalse($connection->webhook_subscribed);
@@ -230,6 +232,7 @@ class MetaAccountConnectionTest extends TestCase
                 'access_token' => 'EAAG-user-secret',
                 'expires_in' => 3600,
             ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-1'], 200),
             'graph.facebook.com/*/me/accounts*' => Http::response([
                 'data' => [
                     [
@@ -303,6 +306,7 @@ class MetaAccountConnectionTest extends TestCase
                 'token_type' => 'bearer',
                 'expires_in' => 3600,
             ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-wa'], 200),
             'graph.facebook.com/*/me/businesses*' => Http::response([
                 'data' => [[
                     'id' => 'biz-1',
@@ -385,6 +389,7 @@ class MetaAccountConnectionTest extends TestCase
                 'access_token' => 'EAAG-user-secret',
                 'expires_in' => 3600,
             ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-ig'], 200),
             'graph.facebook.com/*/me/accounts*' => Http::response([
                 'data' => [[
                     'id' => 'page-ig',
@@ -440,6 +445,7 @@ class MetaAccountConnectionTest extends TestCase
                 'access_token' => 'EAAG-new',
                 'expires_in' => 3600,
             ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-wa-2'], 200),
             'graph.facebook.com/*/me/businesses*' => Http::response([
                 'data' => [[
                     'id' => 'biz-1',
@@ -636,6 +642,7 @@ class MetaAccountConnectionTest extends TestCase
                 'access_token' => 'EAAG-should-not-log',
                 'expires_in' => 3600,
             ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-log'], 200),
             'graph.facebook.com/*/me/accounts*' => Http::response([
                 'data' => [[
                     'id' => 'page-log',

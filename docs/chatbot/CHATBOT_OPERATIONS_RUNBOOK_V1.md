@@ -81,6 +81,9 @@ Endpoints:
 - Manual connect: `POST /chatbot/platforms/whatsapp_business/manual-connect`
 - Webhook: `GET/POST /integrations/meta/webhook`
 - Optional OAuth: `POST /integrations/meta/oauth/{platform}/start`, `GET /integrations/meta/oauth/callback`
+- Deauthorize callback: `POST /integrations/meta/deauthorize` (Facebook Login for Business settings)
+- Data deletion callback: `POST /integrations/meta/data-deletion` (returns confirmation JSON)
+- Data deletion status: `GET /integrations/meta/data-deletion/{confirmationCode}`
 
 Messenger and Instagram OAuth UI remain stubbed. Page Messaging adapters work when a connection row exists.
 

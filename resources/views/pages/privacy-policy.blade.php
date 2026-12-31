@@ -37,7 +37,7 @@
                     </p>
                     <p class="text-helper">
                         <span class="font-medium text-foreground">Effective date:</span>
-                        3 December 2026
+                        31 December 2026
                     </p>
                     <p class="text-helper">
                         Production service hostname is configured per deployment via
@@ -85,6 +85,8 @@
                         <li>
                             <span class="font-medium text-foreground">Account information:</span>
                             name, email address, and a hashed password for workspace or platform-admin users.
+                            Password-reset requests store a hashed, expiring token. Team invitations store the
+                            invited email address, role, and invitation status for the inviting business.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Business configuration:</span>
@@ -117,13 +119,35 @@
                             WhatsApp Business Account identifiers, phone number identifiers, display names,
                             connection status, webhook subscription state, and encrypted access credentials
                             needed to send and receive messages through Meta’s WhatsApp Cloud API (and other
-                            connected Meta messaging channels when configured).
+                            connected Meta messaging channels when configured). When a member authorizes
+                            BizBot with Facebook Login, we also store the Meta app-scoped user ID so
+                            deauthorize and data-deletion callbacks can find the matching connection.
+                        </li>
+                        <li>
+                            <span class="font-medium text-foreground">Advertising, attribution, and conversion data:</span>
+                            when a business connects Meta ads reporting, we store the ad account identifier,
+                            encrypted access credentials, campaign/ad names and identifiers, daily spend
+                            figures, and Conversions API dataset settings if enabled. Click-to-WhatsApp and
+                            similar referrals may store click identifiers such as <span class="font-medium text-foreground">ctwa_clid</span>
+                            and link them to a later order for that business.
+                        </li>
+                        <li>
+                            <span class="font-medium text-foreground">Store integration data:</span>
+                            when a business connects Shopify or WooCommerce, we store the shop domain,
+                            encrypted store credentials, webhook secrets, and product-sync event records
+                            for that business.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Usage and technical data:</span>
                             authentication sessions, application logs, queue and cache operational data,
-                            AI request telemetry, and AI usage/billing ledger entries needed to operate and
-                            meter the service.
+                            AI request telemetry, AI usage/billing ledger entries, security audit events
+                            (including IP address and user agent for recorded actions), staff inbox items,
+                            and scheduled follow-up records needed to operate and meter the service.
+                        </li>
+                        <li>
+                            <span class="font-medium text-foreground">Meta deletion request records:</span>
+                            confirmation codes and completion status for data-deletion callbacks, without
+                            storing Meta access tokens on the public status page.
                         </li>
                         <li data-testid="privacy-enquiry-data">
                             <span class="font-medium text-foreground">Subscription enquiry data:</span>
@@ -141,6 +165,12 @@
                             BizBot does not receive or store card numbers, card expiry dates, or card security
                             codes. The name, phone, and address you enter for a PayHere card subscription are
                             forwarded to PayHere and are not stored by BizBot.
+                            @if (app(\App\Domain\Marketing\Services\MarketingFeatureCatalog::class)->paymentMode() === 'stripe')
+                                For Stripe Checkout, BizBot stores Stripe customer, checkout-session, and
+                                payment identifiers and does not receive or store card numbers.
+                            @endif
+                            Bank-transfer payments may include a payment-slip upload, bank transaction
+                            reference, verified amount, and verification timestamps.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Billing notifications:</span>
@@ -223,8 +253,20 @@
                         <li>
                             <span class="font-medium text-foreground">Meta Platforms</span>
                             for WhatsApp Cloud API / Meta messaging connection, webhook delivery, media
-                            download/upload, and message send/receive when a business connects those channels.
+                            download/upload, message send/receive, ads reporting, and conversion events when
+                            a business connects those products.
                         </li>
+                        <li>
+                            <span class="font-medium text-foreground">Shopify or WooCommerce</span>
+                            when a business connects that store for product pull and webhooks.
+                        </li>
+                        @if (app(\App\Domain\Marketing\Services\MarketingFeatureCatalog::class)->paymentMode() === 'stripe')
+                            <li>
+                                <span class="font-medium text-foreground">Stripe</span>
+                                when card checkout through Stripe is enabled for the deployment. Stripe processes
+                                card details under its own policy.
+                            </li>
+                        @endif
                         <li>
                             <span class="font-medium text-foreground">Google (Gemini)</span>
                             for AI-assisted reply generation, vision interpretation when enabled, and related
@@ -346,11 +388,20 @@
                         </li>
                     </ol>
                     <p class="text-body">
-                        BizBot does not currently expose a separate automated Meta “Data Deletion Request”
-                        callback URL or self-serve deletion API endpoint. Deletion requests are handled through
-                        the manual procedure above. If Meta App settings require a dedicated callback URL in
-                        addition to this Privacy Policy URL, that endpoint must be implemented and published
-                        separately before it can be claimed.
+                        If you authorized BizBot with Facebook Login, you can also remove the app from
+                        Facebook Apps and Websites and send a data deletion request. Meta then calls BizBot’s
+                        signed deauthorize and data-deletion callbacks. Those callbacks clear Facebook Login
+                        credentials and pending authorization sessions for the matching Meta app-scoped user.
+                        The deletion callback returns a confirmation code and a status page that explains
+                        what was cleared.
+                    </p>
+                    <p class="text-body">
+                        Conversation, order, customer, and billing records belong to the business workspace
+                        and are retained so historical transactions remain understandable, unless a verified
+                        deletion request covering those records is completed through the contact process
+                        above. Manual WhatsApp, ads, or store tokens that were pasted without Facebook Login
+                        are not matched by the Meta user ID in those callbacks; disconnect those channels in
+                        the workspace or use the written request process.
                     </p>
                 </section>
 

@@ -92,6 +92,9 @@ Route: `POST /chatbot/platforms/whatsapp_business/manual-connect` (auth + active
 | GET | `/integrations/meta/oauth/callback` | OAuth callback |
 | GET | `/integrations/meta/webhook` | Hub challenge |
 | POST | `/integrations/meta/webhook` | Signed ingest |
+| POST | `/integrations/meta/deauthorize` | Facebook Login deauthorize (`signed_request`) |
+| POST | `/integrations/meta/data-deletion` | Facebook Login data deletion (`signed_request`) |
+| GET | `/integrations/meta/data-deletion/{confirmationCode}` | Public deletion status page |
 
 ## Messenger / Instagram Page Messaging
 

@@ -126,6 +126,7 @@ class PlatformConnectionService
      * @param  array{
      *     platform: PlatformIdentifier|string,
      *     external_account_id: string,
+     *     meta_user_id?: string|null,
      *     display_name?: string|null,
      *     status?: PlatformConnectionStatus|string,
      *     credentials?: array<string, mixed>|string|null,
@@ -188,6 +189,9 @@ class PlatformConnectionService
                 }
 
                 $existing->fill([
+                    'meta_user_id' => array_key_exists('meta_user_id', $attributes)
+                        ? $this->normalizeMetaUserId($attributes['meta_user_id'])
+                        : $existing->meta_user_id,
                     'display_name' => $attributes['display_name'] ?? $existing->display_name,
                     'status' => $status,
                     'credentials' => $credentials,
@@ -225,6 +229,7 @@ class PlatformConnectionService
      * @param  array{
      *     platform: PlatformIdentifier|string,
      *     external_account_id: string,
+     *     meta_user_id?: string|null,
      *     display_name?: string|null,
      *     status?: PlatformConnectionStatus|string,
      *     credentials?: array<string, mixed>|string|null,
@@ -266,6 +271,7 @@ class PlatformConnectionService
                 'business_id' => $business->id,
                 'platform' => $platform,
                 'external_account_id' => $externalAccountId,
+                'meta_user_id' => $this->normalizeMetaUserId($attributes['meta_user_id'] ?? null),
                 'display_name' => $attributes['display_name'] ?? null,
                 'status' => $status,
                 'credentials' => $credentials,
@@ -319,6 +325,17 @@ class PlatformConnectionService
         }
 
         throw new InvalidArgumentException('Credentials must be an array or opaque token string.');
+    }
+
+    private function normalizeMetaUserId(mixed $metaUserId): ?string
+    {
+        if (! is_string($metaUserId) && ! is_numeric($metaUserId)) {
+            return null;
+        }
+
+        $value = trim((string) $metaUserId);
+
+        return $value !== '' ? $value : null;
     }
 
     private function isUniqueViolation(QueryException $e): bool

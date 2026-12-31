@@ -37,7 +37,7 @@
                     </p>
                     <p class="text-helper">
                         <span class="font-medium text-foreground">Effective date:</span>
-                        3 December 2026
+                        31 December 2026
                     </p>
                 </header>
 
@@ -94,6 +94,11 @@
                         Where self-serve registration is enabled, registering creates a user account only.
                         Creating or joining a business workspace is a separate step and is not invented
                         automatically for you.
+                    </p>
+                    <p class="text-body">
+                        You may reset a forgotten password through the emailed reset process. Business
+                        owners may invite team members and assign the owner, manager, or agent role for
+                        that business. Invitations do not grant access until the invited account accepts.
                     </p>
                 </section>
 
@@ -154,9 +159,23 @@
                     <h2 id="integrations-heading" class="text-section-heading">6. Third-party integrations</h2>
                     <p class="text-body">
                         BizBot can connect to third-party platforms you choose to enable, including Meta’s
-                        WhatsApp Cloud API and related Meta messaging products when configured, Google Gemini for
-                        AI-assisted features when enabled, infrastructure providers that host the service, and
-                        optional Feeder integrations when a business explicitly connects them.
+                        WhatsApp Cloud API and related Meta messaging products when configured, Meta ads
+                        reporting and Conversions API when enabled, Shopify or WooCommerce store sync when
+                        connected, Google Gemini for AI-assisted features when enabled,
+                        @if (app(\App\Domain\Marketing\Services\MarketingFeatureCatalog::class)->paymentMode() === 'stripe')
+                            Stripe for card billing when that mode is enabled,
+                        @elseif (app(\App\Domain\Marketing\Services\MarketingFeatureCatalog::class)->paymentMode() === 'payhere')
+                            PayHere for card billing when that mode is enabled,
+                        @endif
+                        infrastructure providers that host
+                        the service, and optional Feeder integrations when a business explicitly connects them.
+                    </p>
+                    <p class="text-body">
+                        If you remove BizBot from Facebook Apps and Websites, Meta may notify BizBot through
+                        deauthorize and data-deletion callbacks. Those callbacks clear matching Facebook Login
+                        credentials. They do not by themselves erase the business workspace’s historical
+                        conversation, order, customer, or billing records. See the Privacy Policy for the
+                        deletion request process.
                     </p>
                     <p class="text-body">
                         Third-party services are governed by their own terms and privacy policies. FeederGlobal

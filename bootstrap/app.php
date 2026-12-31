@@ -30,6 +30,8 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->validateCsrfTokens(except: [
             'integrations/meta/webhook',
+            'integrations/meta/deauthorize',
+            'integrations/meta/data-deletion',
             'integrations/commerce/shopify/*',
             'integrations/commerce/woocommerce/*',
             'integrations/stripe/webhook',

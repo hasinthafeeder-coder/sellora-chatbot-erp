@@ -93,6 +93,7 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
 
         $userToken = (string) $tokenPayload['access_token'];
         $expiresIn = isset($tokenPayload['expires_in']) ? (int) $tokenPayload['expires_in'] : null;
+        $metaUserId = $this->graph->currentAppScopedUserId($userToken);
         $pages = $this->discoverEligiblePages($userToken);
 
         if ($pages === []) {
@@ -102,13 +103,14 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
         }
 
         if (count($pages) === 1) {
-            return $this->bindInstagram($business, $pages[0], $expiresIn, $this->scopes());
+            return $this->bindInstagram($business, $pages[0], $expiresIn, $this->scopes(), $metaUserId);
         }
 
         $pending = $this->pendingSelections->issue($business, $actor, $this->platform(), [
             'pages' => $pages,
             'expires_in' => $expiresIn,
             'scopes' => $this->scopes(),
+            'meta_user_id' => $metaUserId,
         ]);
 
         throw new InstagramAccountSelectionRequiredException($pending);
@@ -129,11 +131,14 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
 
         $page = $this->findPendingPage($pending, $pageId);
 
+        $metaUserId = trim((string) ($pending->meta_user_id ?: data_get($pending->assets, 'meta_user_id', '')));
+
         return $this->bindInstagram(
             $business,
             $page,
             isset($pending->assets['expires_in']) ? (int) $pending->assets['expires_in'] : null,
             is_array($pending->assets['scopes'] ?? null) ? $pending->assets['scopes'] : $this->scopes(),
+            $metaUserId !== '' ? $metaUserId : null,
         );
     }
 
@@ -201,6 +206,7 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
         array $page,
         ?int $expiresIn,
         array $scopes,
+        ?string $metaUserId = null,
     ): PlatformConnection {
         $igId = (string) $page['instagram_id'];
         $pageToken = (string) $page['access_token'];
@@ -220,6 +226,7 @@ class InstagramMessagingProvider implements MessagingPlatformProvider
         return $this->connections->upsertActiveConnection($business, [
             'platform' => $this->platform(),
             'external_account_id' => $igId,
+            'meta_user_id' => $metaUserId,
             'display_name' => '@'.$username,
             'status' => PlatformConnectionStatus::Connected,
             'credentials' => [

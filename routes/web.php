@@ -21,6 +21,7 @@ use App\Http\Controllers\Chat\MessageController;
 use App\Http\Controllers\Integrations\CommerceWebhookController;
 use App\Http\Controllers\Integrations\FeederWebhookController;
 use App\Http\Controllers\Integrations\MetaOAuthController;
+use App\Http\Controllers\Integrations\MetaUserDataCallbackController;
 use App\Http\Controllers\Integrations\MetaWebhookController;
 use App\Http\Controllers\Integrations\PayHereNotifyController;
 use App\Http\Controllers\Integrations\StripeWebhookController;
@@ -177,6 +178,20 @@ Route::get('/integrations/meta/webhook', [MetaWebhookController::class, 'verify'
 Route::post('/integrations/meta/webhook', [MetaWebhookController::class, 'receive'])
     ->middleware('throttle:meta-webhook')
     ->name('integrations.meta.webhook.receive');
+
+/*
+| Meta Facebook Login deauthorize + data deletion callbacks.
+| CSRF-exempt; authenticated by signed_request HMAC with META_APP_SECRET.
+*/
+Route::post('/integrations/meta/deauthorize', [MetaUserDataCallbackController::class, 'deauthorize'])
+    ->middleware('throttle:meta-callback')
+    ->name('integrations.meta.deauthorize');
+Route::post('/integrations/meta/data-deletion', [MetaUserDataCallbackController::class, 'delete'])
+    ->middleware('throttle:meta-callback')
+    ->name('integrations.meta.data-deletion');
+Route::get('/integrations/meta/data-deletion/{confirmationCode}', [MetaUserDataCallbackController::class, 'status'])
+    ->middleware('throttle:meta-callback')
+    ->name('integrations.meta.data-deletion.status');
 
 Route::post('/integrations/commerce/shopify/{token}', [CommerceWebhookController::class, 'shopify'])
     ->name('integrations.commerce.shopify.webhook');

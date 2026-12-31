@@ -28,6 +28,7 @@ class TermsOfServicePageTest extends TestCase
             ->assertSee('Prohibited use', false)
             ->assertSee('Business and customer data responsibilities', false)
             ->assertSee('Third-party integrations', false)
+            ->assertSee('deauthorize and data-deletion callbacks', false)
             ->assertSee('AI-assisted features', false)
             ->assertSee('Plans, metering, and payment', false)
             ->assertSee('Disclaimers and liability limitations', false)

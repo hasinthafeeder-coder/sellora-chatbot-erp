@@ -62,6 +62,23 @@ class MetaGraphClient
     }
 
     /**
+     * App-scoped Facebook user ID for the current user access token.
+     *
+     * @see https://developers.facebook.com/docs/graph-api/reference/user/
+     */
+    public function currentAppScopedUserId(string $accessToken): string
+    {
+        $payload = $this->get('me', $accessToken, ['fields' => 'id']);
+        $id = trim((string) ($payload['id'] ?? ''));
+
+        if ($id === '' || ! preg_match('/^[A-Za-z0-9._-]{1,64}$/', $id)) {
+            throw new MetaGraphException('Meta Graph did not return an app-scoped user ID.', retryable: false);
+        }
+
+        return $id;
+    }
+
+    /**
      * @param  array<string, mixed>  $query
      * @return array<string, mixed>
      */

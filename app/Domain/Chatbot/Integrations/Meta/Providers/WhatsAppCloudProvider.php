@@ -97,6 +97,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
 
         $accessToken = (string) $tokenPayload['access_token'];
         $expiresIn = isset($tokenPayload['expires_in']) ? (int) $tokenPayload['expires_in'] : null;
+        $metaUserId = $this->graph->currentAppScopedUserId($accessToken);
 
         $shared = $this->graph->get('me/businesses', $accessToken, [
             'fields' => 'id,name,owned_whatsapp_business_accounts{id,name,phone_numbers{id,display_phone_number,verified_name}}',
@@ -117,6 +118,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
                 $accessToken,
                 $expiresIn,
                 $tokenPayload['token_type'] ?? 'bearer',
+                $metaUserId,
             );
         }
 
@@ -126,6 +128,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             'token_type' => $tokenPayload['token_type'] ?? 'bearer',
             'expires_in' => $expiresIn,
             'scopes' => $this->scopes(),
+            'meta_user_id' => $metaUserId,
         ]);
 
         throw new WhatsAppPhoneSelectionRequiredException($pending);
@@ -153,12 +156,15 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
             throw new InvalidArgumentException('Pending WhatsApp authorization token is missing. Restart authorization.');
         }
 
+        $metaUserId = trim((string) ($pending->meta_user_id ?: data_get($pending->assets, 'meta_user_id', '')));
+
         return $this->bindPhone(
             $business,
             $phone,
             $accessToken,
             isset($pending->assets['expires_in']) ? (int) $pending->assets['expires_in'] : null,
             (string) ($pending->assets['token_type'] ?? 'bearer'),
+            $metaUserId !== '' ? $metaUserId : null,
         );
     }
 
@@ -220,6 +226,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
         string $accessToken,
         ?int $expiresIn,
         string $tokenType,
+        ?string $metaUserId = null,
     ): PlatformConnection {
         $phoneNumberId = (string) $asset['phone_number_id'];
 
@@ -250,6 +257,7 @@ class WhatsAppCloudProvider implements MessagingPlatformProvider
         return $this->connections->upsertActiveConnection($business, [
             'platform' => $this->platform(),
             'external_account_id' => $phoneNumberId,
+            'meta_user_id' => $metaUserId,
             'display_name' => $asset['display_name'],
             'status' => PlatformConnectionStatus::Connected,
             'credentials' => $credentials,

@@ -21,6 +21,7 @@ class PlatformOAuthPendingSelection extends Model
         'selection_token',
         'business_id',
         'user_id',
+        'meta_user_id',
         'platform',
         'assets',
         'expires_at',

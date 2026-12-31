@@ -119,6 +119,7 @@ class MetaPlatformIntegrationTest extends TestCase
                 'token_type' => 'bearer',
                 'expires_in' => 3600,
             ], 200),
+            'graph.facebook.com/*/me?*' => Http::response(['id' => 'meta-user-1'], 200),
             'graph.facebook.com/*/me/businesses*' => Http::response([
                 'data' => [[
                     'id' => 'biz-1',

@@ -257,6 +257,12 @@ class AppServiceProvider extends ServiceProvider
                 ->by('meta-webhook:'.$request->ip());
         });
 
+        // Meta deauthorize / data-deletion callbacks and public status pages.
+        RateLimiter::for('meta-callback', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('meta.callback_rate_limit_per_minute', 60)))
+                ->by('meta-callback:'.$request->ip());
+        });
+
         // PayHere notify_url: server-to-server, signature verified. Keyed by client IP, so
         // behind a proxy/CDN TrustProxies must be configured or all traffic shares one bucket.
         RateLimiter::for('payhere-notify', function (Request $request) {

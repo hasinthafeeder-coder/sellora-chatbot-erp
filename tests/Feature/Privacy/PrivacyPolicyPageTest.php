@@ -29,6 +29,7 @@ class PrivacyPolicyPageTest extends TestCase
             ->assertSee('Retention and security', false)
             ->assertSee('Your privacy rights', false)
             ->assertSee('Data deletion request procedure', false)
+            ->assertSee('data-deletion callbacks', false)
             ->assertSee('Contact for privacy inquiries', false)
             ->assertSee('Policy updates', false)
             ->assertSee('Effective date', false)
