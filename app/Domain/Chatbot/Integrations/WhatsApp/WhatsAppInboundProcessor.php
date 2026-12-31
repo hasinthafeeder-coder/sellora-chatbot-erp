@@ -4,12 +4,12 @@ namespace App\Domain\Chatbot\Integrations\WhatsApp;
 
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\Attribution\Services\ConversationAttributionService;
 use App\Domain\Billing\Services\AiUsageEligibilityService;
 use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
-use App\Domain\Attribution\Services\ConversationAttributionService;
 use App\Domain\Chatbot\Integrations\Services\MetaWebhookAccountSplitter;
 use App\Domain\Chatbot\Integrations\Services\PlatformConversationResolver;
 use App\Domain\Chatbot\Models\PlatformConnection;
@@ -175,6 +175,8 @@ class WhatsAppInboundProcessor
                     $referral = $message['referral'] ?? null;
                     if (is_array($referral)) {
                         $this->attributions->captureWhatsAppReferral($conversation, $referral);
+                    } else {
+                        $this->attributions->attachLeadsIfPresent($conversation);
                     }
 
                     $text = data_get($message, 'text.body');

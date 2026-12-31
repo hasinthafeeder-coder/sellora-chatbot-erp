@@ -124,6 +124,22 @@ return [
     ],
 
     /*
+    | Instant Form lead ingest. Extra OAuth scopes stay off until the Meta app
+    | has App Review for leads_retrieval. Lead webhooks are still stored when
+    | Meta delivers them. Retrieval uses the Page token and META_GRAPH_VERSION.
+    */
+    'lead_ads' => [
+        'oauth_scopes_enabled' => filter_var(env('META_LEAD_ADS_OAUTH_SCOPES_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'scopes' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env(
+                'META_LEAD_ADS_SCOPES',
+                'leads_retrieval,pages_read_engagement,pages_manage_ads,ads_management'
+            ))
+        ))),
+    ],
+
+    /*
     | Shared Messenger / Instagram Page Messaging Send API window.
     | Free-form RESPONSE sends require an open standard messaging window.
     */

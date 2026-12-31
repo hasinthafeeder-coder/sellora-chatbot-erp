@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Chatbot;
 
+use App\Domain\Attribution\Services\MetaPageLeadService;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Integrations\Meta\PageMessaging\MetaPageMessagingInboundProcessor;
 use App\Domain\Chatbot\Integrations\Services\MetaWebhookIngestService;
@@ -134,6 +135,7 @@ class MetaWebhookSafetyTest extends TestCase
             app(MetaWebhookIngestService::class),
             app(WhatsAppInboundProcessor::class),
             app(MetaPageMessagingInboundProcessor::class),
+            app(MetaPageLeadService::class),
         );
 
         $event->refresh();

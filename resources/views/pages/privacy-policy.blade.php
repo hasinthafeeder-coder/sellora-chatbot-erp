@@ -127,9 +127,12 @@
                             <span class="font-medium text-foreground">Advertising, attribution, and conversion data:</span>
                             when a business connects Meta ads reporting, we store the ad account identifier,
                             encrypted access credentials, campaign/ad names and identifiers, daily spend
-                            figures, and Conversions API dataset settings if enabled. Click-to-WhatsApp and
-                            similar referrals may store click identifiers such as <span class="font-medium text-foreground">ctwa_clid</span>
-                            and link them to a later order for that business.
+                            figures, and Conversions API dataset settings if enabled. Click-to-WhatsApp,
+                            Click-to-Messenger, and Click-to-Instagram referrals may store ad identifiers and
+                            click identifiers such as <span class="font-medium text-foreground">ctwa_clid</span>. Instant Form lead ads may
+                            store <span class="font-medium text-foreground">leadgen_id</span> and the name, phone, or email submitted on the
+                            form when Meta returns those fields. Those first-contact records can be linked to a
+                            later order for that business.
                         </li>
                         <li>
                             <span class="font-medium text-foreground">Store integration data:</span>

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Chatbot\Jobs;
 
+use App\Domain\Attribution\Services\MetaPageLeadService;
 use App\Domain\Chatbot\Enums\PlatformIdentifier;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
 use App\Domain\Chatbot\Integrations\Meta\PageMessaging\MetaPageMessagingInboundProcessor;
@@ -52,6 +53,7 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
         MetaWebhookIngestService $ingest,
         WhatsAppInboundProcessor $whatsApp,
         MetaPageMessagingInboundProcessor $pageMessaging,
+        MetaPageLeadService $pageLeads,
     ): void {
         /** @var PlatformWebhookEvent|null $event */
         $event = PlatformWebhookEvent::query()->whereKey($this->webhookEventId)->first();
@@ -114,7 +116,7 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
                 PlatformIdentifier::FacebookMessenger,
                 PlatformIdentifier::Instagram,
             ], true)) {
-                $this->processPageMessaging($event, $connection, $pageMessaging, $payload, $finalAttempt);
+                $this->processPageMessaging($event, $connection, $pageMessaging, $pageLeads, $payload, $finalAttempt);
             } else {
                 $event->status = 'ignored';
                 $event->error_message = 'Unsupported messaging platform.';
@@ -326,12 +328,52 @@ class ProcessPlatformWebhookEvent implements ShouldQueue
         PlatformWebhookEvent $event,
         ?PlatformConnection $connection,
         MetaPageMessagingInboundProcessor $pageMessaging,
+        MetaPageLeadService $pageLeads,
         array $payload,
         bool $finalAttempt,
     ): void {
-        if (! $this->payloadHasPageMessaging($payload)) {
+        $hasLeadgen = $pageLeads->payloadHasLeadgen($payload);
+        $hasMessaging = $this->payloadHasPageMessaging($payload);
+
+        if (! $hasLeadgen && ! $hasMessaging) {
             $event->status = 'ignored';
             $event->error_message = 'No Page Messaging inbound events in payload.';
+            $event->processed_at = now();
+            $event->save();
+
+            return;
+        }
+
+        $pageId = is_scalar(data_get($payload, 'entry.0.id')) ? (string) data_get($payload, 'entry.0.id') : '';
+        $leadConnection = $connection;
+        if ($hasLeadgen && ($leadConnection === null || ! $leadConnection->isSuccessfullyConnected())) {
+            $leadConnection = $pageLeads->resolveConnectionForPage($pageId);
+        }
+
+        if ($hasLeadgen) {
+            if ($leadConnection === null || ! $leadConnection->isSuccessfullyConnected()) {
+                Log::warning('platform_webhook_ignored', [
+                    'webhook_event_id' => $event->id,
+                    'reason' => 'unknown_leadgen_page',
+                    'platform' => $event->platform->value,
+                    'external_account_id' => $pageId !== '' ? $pageId : null,
+                ]);
+            } else {
+                $event->platform_connection_id = $leadConnection->id;
+                $event->business_id = $leadConnection->business_id;
+                $event->save();
+                $pageLeads->processWebhook($leadConnection, $payload);
+            }
+        }
+
+        if (! $hasMessaging) {
+            if ($hasLeadgen && ($leadConnection === null || ! $leadConnection->isSuccessfullyConnected())) {
+                $event->status = 'ignored';
+                $event->error_message = 'No active platform connection for Page leadgen webhook asset.';
+            } else {
+                $event->status = 'processed';
+                $event->error_message = null;
+            }
             $event->processed_at = now();
             $event->save();
 

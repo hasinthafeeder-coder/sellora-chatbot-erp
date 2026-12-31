@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Chatbot;
 
+use App\Domain\Attribution\Services\MetaPageLeadService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\BusinessService;
@@ -212,6 +213,7 @@ class WebhookRecoveryAndOAuthBindingTest extends TestCase
             app(MetaWebhookIngestService::class),
             app(WhatsAppInboundProcessor::class),
             app(MetaPageMessagingInboundProcessor::class),
+            app(MetaPageLeadService::class),
         );
     }
 

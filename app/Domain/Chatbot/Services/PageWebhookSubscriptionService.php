@@ -42,18 +42,31 @@ class PageWebhookSubscriptionService
 
         try {
             $this->graph->post($pageId.'/subscribed_apps', $token, [], [
-                'subscribed_fields' => $this->subscribedFields($connection),
+                'subscribed_fields' => $this->subscribedFields($connection, includeLeadgen: true),
             ]);
 
             return ['subscribed' => true, 'note' => null];
         } catch (MetaGraphException $e) {
-            return [
-                'subscribed' => false,
-                'note' => $this->safeMessage(
-                    'Page webhook subscription failed: '.$e->getMessage()
-                    .' Confirm the Sellora callback URL, verify token, and Page messaging fields in Meta, then verify the connection again.'
-                ),
-            ];
+            try {
+                $this->graph->post($pageId.'/subscribed_apps', $token, [], [
+                    'subscribed_fields' => $this->subscribedFields($connection, includeLeadgen: false),
+                ]);
+
+                return [
+                    'subscribed' => true,
+                    'note' => $this->safeMessage(
+                        'Page messaging subscription succeeded. Instant Form leadgen subscription did not: '.$e->getMessage()
+                    ),
+                ];
+            } catch (MetaGraphException $retry) {
+                return [
+                    'subscribed' => false,
+                    'note' => $this->safeMessage(
+                        'Page webhook subscription failed: '.$retry->getMessage()
+                        .' Confirm the Sellora callback URL, verify token, and Page messaging fields in Meta, then verify the connection again.'
+                    ),
+                ];
+            }
         } catch (Throwable) {
             return [
                 'subscribed' => false,
@@ -138,15 +151,19 @@ class PageWebhookSubscriptionService
         return trim((string) ($credentials['page_access_token'] ?? $credentials['access_token'] ?? ''));
     }
 
-    private function subscribedFields(PlatformConnection $connection): string
+    private function subscribedFields(PlatformConnection $connection, bool $includeLeadgen = true): string
     {
         if ($connection->platform === PlatformIdentifier::Instagram) {
             // Instagram webhook fields cannot be set with subscribed_fields.
             // Installing the app on the linked Page is still required.
-            return 'messages';
+            // leadgen is a Page field and is included so Instant Form ads on the
+            // linked Page can be stored for this tenant.
+            return $includeLeadgen ? 'messages,leadgen' : 'messages';
         }
 
-        return 'messages,message_echoes,message_deliveries,message_reads';
+        $fields = 'messages,message_echoes,message_deliveries,message_reads,messaging_referrals,messaging_postbacks';
+
+        return $includeLeadgen ? $fields.',leadgen' : $fields;
     }
 
     private function pageStillNeeded(PlatformConnection $connection, string $pageId): bool

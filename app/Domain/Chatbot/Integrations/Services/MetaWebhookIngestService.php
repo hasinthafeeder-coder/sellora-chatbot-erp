@@ -246,6 +246,9 @@ class MetaWebhookIngestService
                             }
                         }
                     }
+                    if (($change['field'] ?? null) === 'leadgen' && filled($value['leadgen_id'] ?? null)) {
+                        $ids[] = 'leadgen:'.(string) $value['leadgen_id'];
+                    }
                 }
             }
 
@@ -258,6 +261,13 @@ class MetaWebhookIngestService
                     $mid = data_get($item, 'message.mid');
                     if (filled($mid)) {
                         $ids[] = (string) $mid;
+                    }
+                    $postbackMid = data_get($item, 'postback.mid');
+                    if (filled($postbackMid)) {
+                        $ids[] = 'postback:'.(string) $postbackMid;
+                    }
+                    if (is_array($item['referral'] ?? null)) {
+                        $ids[] = 'referral:'.(string) data_get($item, 'sender.id', '').':'.(string) ($item['timestamp'] ?? '');
                     }
                 }
             }

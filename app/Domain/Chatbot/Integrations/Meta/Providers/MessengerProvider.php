@@ -62,7 +62,15 @@ class MessengerProvider implements MessagingPlatformProvider
 
     public function scopes(): array
     {
-        return config('meta.messenger.scopes', []);
+        $scopes = config('meta.messenger.scopes', []);
+        if ((bool) config('meta.lead_ads.oauth_scopes_enabled', false)) {
+            $scopes = array_values(array_unique(array_merge(
+                is_array($scopes) ? $scopes : [],
+                config('meta.lead_ads.scopes', []),
+            )));
+        }
+
+        return $scopes;
     }
 
     public function buildAuthorizationUrl(string $state): string

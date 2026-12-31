@@ -4,6 +4,7 @@ namespace App\Domain\Chatbot\Integrations\Meta\PageMessaging;
 
 use App\Domain\AI\Enums\AiRequestOutcome;
 use App\Domain\AI\Exceptions\AiGatewayException;
+use App\Domain\Attribution\Services\ConversationAttributionService;
 use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Services\ModuleEntitlementService;
 use App\Domain\Chatbot\Exceptions\WhatsAppInboundAiRetryableException;
@@ -39,6 +40,7 @@ class MetaPageMessagingInboundProcessor
         private readonly ModuleEntitlementService $entitlements,
         private readonly ChatbotAutomationGate $automationGate,
         private readonly MissedWhilePausedAttention $missedWhilePaused,
+        private readonly ConversationAttributionService $attributions,
     ) {}
 
     public function processInboundMessages(
@@ -82,8 +84,22 @@ class MetaPageMessagingInboundProcessor
                     continue;
                 }
 
+                $referral = $this->extractPageReferral($item);
                 $message = $item['message'] ?? null;
                 if (! is_array($message)) {
+                    if ($referral !== null) {
+                        $conversation = $this->conversations->findOrCreateForInbound(
+                            $connection,
+                            externalThreadId: $senderId,
+                            customerName: null,
+                            customerPhone: null,
+                        );
+
+                        if (! $conversation->isInternalStaffChannel()) {
+                            $this->attributions->capturePageReferral($conversation, $referral);
+                        }
+                    }
+
                     continue;
                 }
 
@@ -113,6 +129,12 @@ class MetaPageMessagingInboundProcessor
 
                 if ($conversation->isInternalStaffChannel()) {
                     continue;
+                }
+
+                if ($referral !== null) {
+                    $this->attributions->capturePageReferral($conversation, $referral);
+                } else {
+                    $this->attributions->attachLeadsIfPresent($conversation);
                 }
 
                 if ($providerMessageId !== null) {
@@ -375,6 +397,25 @@ class MetaPageMessagingInboundProcessor
             ->where('provider_message_id', $providerMessageId)
             ->whereHas('conversation', fn ($query) => $query->where('business_id', '!=', $businessId))
             ->exists();
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>|null
+     */
+    private function extractPageReferral(array $item): ?array
+    {
+        foreach ([
+            data_get($item, 'message.referral'),
+            data_get($item, 'postback.referral'),
+            $item['referral'] ?? null,
+        ] as $referral) {
+            if (is_array($referral) && $referral !== []) {
+                return $referral;
+            }
+        }
+
+        return null;
     }
 
     /**

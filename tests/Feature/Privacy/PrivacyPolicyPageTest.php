@@ -25,6 +25,8 @@ class PrivacyPolicyPageTest extends TestCase
             ->assertSee('Information we collect', false)
             ->assertSee('Customer messages, WhatsApp media, and AI processing', false)
             ->assertSee('Inbound messaging media', false)
+            ->assertSee('leadgen_id', false)
+            ->assertSee('ctwa_clid', false)
             ->assertSee('Sharing and third-party service providers', false)
             ->assertSee('Retention and security', false)
             ->assertSee('Your privacy rights', false)
