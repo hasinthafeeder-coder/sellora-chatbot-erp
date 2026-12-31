@@ -34,7 +34,7 @@ Rules (.cursor/rules/bizbot.mdc)
   ඔයා තීරණය කරන්න: renewal එකකට credits කීයද?
   Milestone 2: SaaS basics
   [x] T5 Add secure password reset by email: single-use expiring token, rate limited, no account enumeration.
-  [ ] T6 Add team invites and roles (owner, manager, agent). Enforce permissions on the server for all routes, using the route appendix in the audit.
+  [x] T6 Add team invites and roles (owner, manager, agent). Enforce permissions on the server for all routes, using the route appendix in the audit.
   [ ] T7 Complete manual bank-transfer billing: payment request, super-admin approval, activation, renewal, expiry reminders, payment history, audit log.
   [ ] T7b Show messages received while the bot was paused as needs attention.
   Milestone 3: Meta (අනිත් tenants ලට අවශ්‍යයි)

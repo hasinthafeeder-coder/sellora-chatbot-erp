@@ -15,7 +15,7 @@ class SecurityAuditEventsTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const MEMBER_ROLE = 'member';
+    private const MEMBER_ROLE = 'owner';
 
     public function test_login_and_business_create_record_audit_events_without_secrets(): void
     {
@@ -51,7 +51,7 @@ class SecurityAuditEventsTest extends TestCase
 
         $this->assertNotNull($created);
         $this->assertNotNull($created->business_id);
-        $this->assertSame('member', data_get($created->metadata, 'membership_role_label'));
+        $this->assertSame('owner', data_get($created->metadata, 'membership_role_label'));
     }
 
     public function test_sanitize_metadata_strips_secrets_and_excessive_pii(): void

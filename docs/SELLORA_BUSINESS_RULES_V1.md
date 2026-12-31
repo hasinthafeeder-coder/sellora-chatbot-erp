@@ -107,19 +107,29 @@ Switching business context must be authorization-checked server-side.
 
 # 4. USER ROLES AND PERMISSIONS
 
-The exact production role definitions have **not yet been formally locked in the repository**.
+**Locked on 2026-12-30 (T6).** A business membership has exactly one role: `owner`, `manager` or `agent`.
 
-Therefore:
+| Area | Owner | Manager | Agent |
+|---|---|---|---|
+| Conversations, inbox, customers (view/add/edit) | Yes | Yes | Yes |
+| Orders: create, confirm, fulfil, record delivery, record COD or bank evidence | Yes | Yes | Yes |
+| Products, categories, stock | Yes | Yes | View only, no cost price |
+| Approve/reject payments, correct deliveries, resolve quantities | Yes | Yes | No |
+| Deactivate customers, delivery fees, suppliers, purchases, expenses | Yes | Yes | No |
+| Reports, sales CSV, chatbot analytics | Yes | Yes | No |
+| FAQs, follow-ups, activate/pause bot | Yes | Yes | No |
+| Business knowledge (includes bank details) | Yes | View only | No |
+| Connect channels, stores, ads, Feeder | Yes | View only | No |
+| Settings, billing, team | Yes | No | No |
 
-* do not invent `owner`
-* do not invent `admin`
-* do not invent `manager`
-* do not invent `staff`
-* do not invent permission matrices
+* Each business has one owner, who cannot be removed or demoted. Ownership transfer is not defined.
+* The user who creates a business becomes its owner. Others join by email invitation as manager or agent.
+* Removing a member deactivates the membership. Their past work stays attributed to them.
+* An unknown role has no permissions.
+* Platform administration is separate. A membership role never grants it.
+* The server enforces the matrix on every tenant route: `App\Domain\Users\Enums\BusinessRole` holds the permissions of each role, and `App\Support\Workspace\RoutePermissions` the permission of each route. A route without an entry is refused.
 
-The current `role` field is infrastructure for the eventual locked role model.
-
-Any implementation requiring exact role permissions must stop and identify the missing rule rather than inventing one.
+Do not add roles or change this matrix without approval.
 
 ---
 
@@ -735,7 +745,7 @@ Where `docs/SELLORA_SALES_LIFECYCLE_DECISIONS_V1.md` has locked a principle, tha
 
 ### Roles
 
-Exact production roles and permission matrix. **Not locked.** The sales lifecycle addendum creates no roles.
+Roles and permission matrix. **Locked** in §4 (T6). Ownership transfer and custom roles are **not locked**.
 
 ### Product variants
 

@@ -32,7 +32,7 @@ class TenantDashboardTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_authenticated_tenant_member_can_view_workspace_dashboard(): void
     {

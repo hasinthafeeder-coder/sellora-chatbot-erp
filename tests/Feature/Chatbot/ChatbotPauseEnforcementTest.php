@@ -521,7 +521,7 @@ class ChatbotPauseEnforcementTest extends TestCase
     {
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => $slug, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         if ($status !== null) {
             ChatbotSetting::query()->create(['business_id' => $business->id, 'status' => $status]);

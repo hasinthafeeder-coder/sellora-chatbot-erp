@@ -15,7 +15,7 @@ class AuthenticationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_sign_in_page_is_shown_to_guests(): void
     {

@@ -22,7 +22,7 @@ class ChatOrderProposalPipelineTest extends TestCase
     use MocksAiProvider;
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_chat_turn_persists_proposed_order_without_stock_deduction(): void
     {

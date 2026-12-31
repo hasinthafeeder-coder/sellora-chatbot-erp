@@ -36,7 +36,7 @@ class OrderPaymentTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     private const DISK = 'payment_evidence';
 

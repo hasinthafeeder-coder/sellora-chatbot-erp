@@ -11,7 +11,7 @@ use App\Domain\Billing\Services\StripeCheckoutService;
 use App\Domain\Billing\Services\SubscriptionPlanCatalog;
 use App\Domain\Billing\Services\TenantCreditDashboardService;
 use App\Domain\Businesses\Services\BusinessContext;
-use App\Domain\Chatbot\Models\ChatbotSetting;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -39,7 +39,7 @@ class BillingCheckoutController extends Controller
 
     public function topUp(Request $request): View|RedirectResponse
     {
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::BillingManage->value);
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
 
@@ -63,7 +63,7 @@ class BillingCheckoutController extends Controller
 
     public function startSubscription(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::BillingManage->value);
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
 
@@ -94,7 +94,7 @@ class BillingCheckoutController extends Controller
 
     public function startTopUp(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::BillingManage->value);
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
 
@@ -120,7 +120,7 @@ class BillingCheckoutController extends Controller
 
     public function success(Request $request): View
     {
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::BillingManage->value);
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
 
@@ -145,7 +145,7 @@ class BillingCheckoutController extends Controller
 
     public function cancel(Request $request): View
     {
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::BillingManage->value);
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
 

@@ -14,12 +14,14 @@
                     Products
                 </x-ui.button>
             </x-slot:secondaryActions>
-            <x-slot:primaryAction>
-                <x-ui.button href="{{ route('categories.create') }}">
-                    <x-ui.icon name="plus" class="h-4 w-4" />
-                    Add category
-                </x-ui.button>
-            </x-slot:primaryAction>
+            @can('catalog.manage')
+                <x-slot:primaryAction>
+                    <x-ui.button href="{{ route('categories.create') }}">
+                        <x-ui.icon name="plus" class="h-4 w-4" />
+                        Add category
+                    </x-ui.button>
+                </x-slot:primaryAction>
+            @endcan
         </x-layout.page-header>
 
         <x-layout.list-toolbar>
@@ -44,11 +46,11 @@
             :empty-title="$isSearch ? 'No categories found' : 'No categories yet'"
             :empty-description="$isSearch ? 'No categories match this search.' : 'Create a category to organize products for this business.'"
         >
-            @unless ($isSearch)
+            @if (! $isSearch && auth()->user()->can('catalog.manage'))
                 <x-slot:emptyAction>
                     <x-ui.button href="{{ route('categories.create') }}">Add category</x-ui.button>
                 </x-slot:emptyAction>
-            @endunless
+            @endif
 
             <x-tables.table>
                 <x-tables.table-header>
@@ -63,9 +65,13 @@
                     @foreach ($categories as $category)
                         <x-tables.table-row>
                             <x-tables.table-cell>
-                                <a href="{{ route('categories.edit', $category) }}" class="font-medium text-foreground hover:text-primary-700">
-                                    {{ $category->name }}
-                                </a>
+                                @can('catalog.manage')
+                                    <a href="{{ route('categories.edit', $category) }}" class="font-medium text-foreground hover:text-primary-700">
+                                        {{ $category->name }}
+                                    </a>
+                                @else
+                                    <span class="font-medium text-foreground">{{ $category->name }}</span>
+                                @endcan
                             </x-tables.table-cell>
                             <x-tables.table-cell>
                                 <span class="font-financial text-sm">{{ $category->products_count }}</span>
@@ -79,9 +85,11 @@
                             </x-tables.table-cell>
                             <x-tables.table-cell class="text-right">
                                 <x-tables.table-actions>
-                                    <x-ui.button variant="ghost" size="sm" href="{{ route('categories.edit', $category) }}">
-                                        Edit
-                                    </x-ui.button>
+                                    @can('catalog.manage')
+                                        <x-ui.button variant="ghost" size="sm" href="{{ route('categories.edit', $category) }}">
+                                            Edit
+                                        </x-ui.button>
+                                    @endcan
                                 </x-tables.table-actions>
                             </x-tables.table-cell>
                         </x-tables.table-row>

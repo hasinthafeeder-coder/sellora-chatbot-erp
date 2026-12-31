@@ -71,7 +71,7 @@
                             type="email"
                             autocomplete="username"
                             required
-                            value="{{ old('email') }}"
+                            value="{{ old('email', $invitedEmail) }}"
                             :invalid="$errors->has('email')"
                             placeholder="you@example.com"
                         />

@@ -8,7 +8,7 @@
                 ['label' => $customer->name],
             ]"
         >
-            @if ($customer->is_active)
+            @if ($customer->is_active && auth()->user()->can('deactivate', $customer))
                 <x-slot:secondaryActions>
                     <x-ui.confirm-action
                         name="deactivate-customer-{{ $customer->id }}"

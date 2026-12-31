@@ -11,7 +11,7 @@ use App\Domain\Billing\Services\SubscriptionPlanCatalog;
 use App\Domain\Billing\Services\SubscriptionStatusService;
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
-use App\Domain\Chatbot\Models\ChatbotSetting;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Billing\StartPayHereSubscriptionRequest;
 use App\Models\User;
@@ -152,7 +152,7 @@ class PayHereSubscriptionController extends Controller
 
     private function business(): Business
     {
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::BillingManage->value);
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);
 

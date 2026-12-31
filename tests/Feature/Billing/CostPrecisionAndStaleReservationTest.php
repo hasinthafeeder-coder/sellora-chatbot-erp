@@ -193,7 +193,7 @@ class CostPrecisionAndStaleReservationTest extends TestCase
     private function makeBusiness(): Business
     {
         $business = app(BusinessService::class)->create(['name' => 'Precision Shop', 'slug' => 'precision-shop']);
-        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'member');
+        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'owner');
 
         return $business;
     }

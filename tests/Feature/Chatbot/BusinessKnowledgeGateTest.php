@@ -23,7 +23,7 @@ class BusinessKnowledgeGateTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_incomplete_knowledge_blocks_activation(): void
     {

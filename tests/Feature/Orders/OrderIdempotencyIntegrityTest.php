@@ -29,7 +29,7 @@ class OrderIdempotencyIntegrityTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_same_key_and_equivalent_payload_returns_same_order(): void
     {

@@ -334,7 +334,7 @@ class StripeWebhookRetryAndSubscriptionOverlapTest extends TestCase
     {
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => 'Retry Shop', 'slug' => 'retry-shop']);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         return [$user, $business];
     }

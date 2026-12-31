@@ -3,6 +3,7 @@
 namespace App\Domain\Users\Models;
 
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Users\Enums\BusinessRole;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -21,6 +22,14 @@ class BusinessMembership extends Model
         return [
             'is_active' => 'boolean',
         ];
+    }
+
+    /**
+     * Null for role values that are not in use. Those members get no access.
+     */
+    public function businessRole(): ?BusinessRole
+    {
+        return BusinessRole::tryFrom((string) $this->role);
     }
 
     public function business(): BelongsTo

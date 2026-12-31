@@ -42,15 +42,17 @@
             Profile
         </button>
 
-        <a
-            href="{{ route('settings') }}"
-            role="menuitem"
-            class="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground transition-colors hover:bg-secondary-50"
-            x-on:click="close()"
-        >
-            <x-ui.icon name="settings" class="h-4 w-4" />
-            Settings
-        </a>
+        @can('settings.manage')
+            <a
+                href="{{ route('settings') }}"
+                role="menuitem"
+                class="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground transition-colors hover:bg-secondary-50"
+                x-on:click="close()"
+            >
+                <x-ui.icon name="settings" class="h-4 w-4" />
+                Settings
+            </a>
+        @endcan
 
         <div class="border-t border-border">
             <form method="POST" action="{{ route('sign-out') }}">

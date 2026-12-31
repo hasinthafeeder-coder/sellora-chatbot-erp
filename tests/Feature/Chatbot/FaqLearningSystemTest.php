@@ -35,7 +35,7 @@ class FaqLearningSystemTest extends TestCase
     use MocksAiProvider;
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_tenant_cannot_access_another_tenants_faqs_or_pending_questions(): void
     {

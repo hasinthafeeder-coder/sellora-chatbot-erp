@@ -4,6 +4,7 @@ namespace App\Policies;
 
 use App\Domain\Businesses\Models\Business;
 use App\Domain\Businesses\Services\BusinessContext;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Models\User;
 
 class BusinessPolicy
@@ -15,8 +16,7 @@ class BusinessPolicy
     /**
      * Determine whether the user may access the given business.
      *
-     * Access requires an active business and an active membership.
-     * Role/permission matrices are deferred until locked role values are in-repo.
+     * Access requires an active business and an active membership, whatever the role.
      */
     public function view(User $user, Business $business): bool
     {
@@ -32,23 +32,14 @@ class BusinessPolicy
     }
 
     /**
-     * Any active member of the active business may update its display name.
+     * Business settings: the owner of the active business only.
      *
      * The business must match the resolved BusinessContext — client-selected
-     * business IDs are never treated as authorization. Role matrices are deferred.
+     * business IDs are never treated as authorization.
      */
     public function update(User $user, Business $business): bool
     {
-        if (! $this->businessContext->check()) {
-            return false;
-        }
-
-        $active = $this->businessContext->business();
-
-        if ($active === null || (int) $active->id !== (int) $business->id) {
-            return false;
-        }
-
-        return $this->businessContext->userCanAccess($user, $business);
+        return (int) $this->businessContext->business()?->id === (int) $business->id
+            && $this->businessContext->allows($user, BusinessPermission::SettingsManage);
     }
 }

@@ -25,7 +25,7 @@ class ProofChatTimeoutTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_proof_chat_page_loads_for_authenticated_member(): void
     {

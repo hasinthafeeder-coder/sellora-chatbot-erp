@@ -190,7 +190,7 @@ class AiUsageBillingReconciliationTest extends TestCase
         $this->assertStringContainsString('Dry-run', Artisan::output());
 
         $tenant = User::factory()->create();
-        app(BusinessService::class)->addMembership($business, $tenant, 'member');
+        app(BusinessService::class)->addMembership($business, $tenant, 'owner');
 
         // No public reconciliation route exists.
         $this->actingAs($tenant)

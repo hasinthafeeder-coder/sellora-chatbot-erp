@@ -27,7 +27,7 @@ class TenantDashboardLifecycleKpiTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_lifecycle_kpis_have_correct_counts(): void
     {

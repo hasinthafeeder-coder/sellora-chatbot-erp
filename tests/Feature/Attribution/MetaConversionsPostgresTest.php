@@ -389,7 +389,7 @@ class MetaConversionsPostgresTest extends TestCase
         $slug = 'capi-pg-'.uniqid();
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => 'CAPI PG', 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         $whatsapp = app(PlatformConnectionService::class)->recordConnection($business, [
             'platform' => PlatformIdentifier::WhatsappBusiness,

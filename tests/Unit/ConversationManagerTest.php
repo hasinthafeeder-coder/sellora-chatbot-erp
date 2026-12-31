@@ -18,7 +18,7 @@ class ConversationManagerTest extends TestCase
     use RefreshDatabase;
     use MocksAiProvider;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_coordinates_history_product_knowledge_and_provider(): void
     {

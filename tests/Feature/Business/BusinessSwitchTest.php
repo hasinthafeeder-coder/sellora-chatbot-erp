@@ -20,7 +20,7 @@ class BusinessSwitchTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     /** Misleading label used only to prove role strings are not authorization. */
     private const MISLEADING_ROLE_LABEL = 'platform-admin';

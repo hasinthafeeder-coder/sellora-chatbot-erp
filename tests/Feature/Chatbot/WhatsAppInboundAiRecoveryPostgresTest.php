@@ -44,7 +44,7 @@ class WhatsAppInboundAiRecoveryPostgresTest extends TestCase
 
     private const TEST_DATABASE = 'sellora_testing';
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     /**
      * Concurrent workers must observe committed fixtures.

@@ -16,7 +16,7 @@ class BusinessAuthorizationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_member_can_access_their_business(): void
     {

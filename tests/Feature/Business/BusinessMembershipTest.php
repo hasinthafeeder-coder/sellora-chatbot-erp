@@ -15,7 +15,7 @@ class BusinessMembershipTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_user_can_belong_to_a_business(): void
     {

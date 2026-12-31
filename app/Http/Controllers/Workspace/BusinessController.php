@@ -6,6 +6,7 @@ use App\Domain\Billing\Services\BillingIntentService;
 use App\Domain\Businesses\Actions\CreateBusiness;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Security\Services\SecurityAuditLogger;
+use App\Domain\Users\Enums\BusinessRole;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Workspace\StoreBusinessRequest;
 use App\Models\User;
@@ -19,11 +20,11 @@ use InvalidArgumentException;
  * Authenticated tenant business creation (Task 19A).
  *
  * Uses CreateBusiness → createWithMembership, then BusinessContext::activate.
- * Does not grant platform-admin privileges or invent membership roles.
+ * The creator becomes the owner. Does not grant platform-admin privileges.
  */
 class BusinessController extends Controller
 {
-    private const CREATOR_ROLE = 'member';
+    private const CREATOR_ROLE = BusinessRole::Owner->value;
 
     public function __construct(
         private readonly CreateBusiness $createBusiness,

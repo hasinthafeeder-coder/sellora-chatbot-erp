@@ -407,7 +407,7 @@ class PasswordResetTest extends TestCase
     {
         $user = User::factory()->create(['email' => $email]);
         $business = app(BusinessService::class)->create(['name' => $name]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         return [$user, $business];
     }

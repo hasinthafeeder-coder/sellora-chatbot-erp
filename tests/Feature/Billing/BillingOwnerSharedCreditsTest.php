@@ -25,7 +25,7 @@ class BillingOwnerSharedCreditsTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const ROLE = 'member';
+    private const ROLE = 'owner';
 
     public function test_one_user_can_own_multiple_businesses_under_same_billing_owner(): void
     {

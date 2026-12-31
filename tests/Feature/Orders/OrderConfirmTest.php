@@ -30,7 +30,7 @@ class OrderConfirmTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_authorized_member_can_confirm_draft_and_proposed_orders(): void
     {

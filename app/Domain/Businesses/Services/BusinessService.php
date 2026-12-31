@@ -117,9 +117,8 @@ class BusinessService
     }
 
     /**
-     * Create a business and attach the creator as an active member.
-     *
-     * Role values must come from the locked Sellora business rules (not defined in-repo yet).
+     * Create a business and attach the creator as an active member. HTTP callers pass
+     * BusinessRole::Owner.
      *
      * @param  array{name: string, slug?: string, currency?: string, timezone?: string, is_active?: bool}  $attributes
      */

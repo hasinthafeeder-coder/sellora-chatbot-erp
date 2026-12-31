@@ -50,7 +50,7 @@
 
     <div class="mt-4 flex flex-wrap items-center gap-2">
         <x-ui.button :variant="$action['variant']" size="sm" href="{{ $actionHref }}">
-            {{ $action['label'] }}
+            {{ auth()->user()->can('integrations.manage') ? $action['label'] : 'View details' }}
             <x-ui.icon name="chevron-right" class="h-4 w-4" />
         </x-ui.button>
     </div>
@@ -133,7 +133,9 @@
                             </div>
 
                             <div class="mt-2 flex flex-wrap justify-end gap-2">
-                                @if ($connection['status'] !== 'disconnected')
+                                @if ($connection['status'] === 'disconnected')
+                                    <span class="text-helper">Disconnected</span>
+                                @elseif (auth()->user()->can('integrations.manage'))
                                     <form method="post" action="{{ route('chatbot.connections.verify', $connection['id']) }}">
                                         @csrf
                                         <x-ui.button type="submit" variant="ghost" size="sm">Verify</x-ui.button>
@@ -147,8 +149,6 @@
                                         <input type="hidden" name="confirm_disconnect" value="1">
                                         <x-ui.button type="submit" variant="ghost" size="sm">Disconnect</x-ui.button>
                                     </form>
-                                @else
-                                    <span class="text-helper">Disconnected</span>
                                 @endif
                             </div>
                         </li>

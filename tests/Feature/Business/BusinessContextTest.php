@@ -17,7 +17,7 @@ class BusinessContextTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     protected function setUp(): void
     {

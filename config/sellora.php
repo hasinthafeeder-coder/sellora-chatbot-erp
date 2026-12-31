@@ -4,7 +4,7 @@
  * Sellora workspace presentation configuration.
  *
  * Navigation structure follows SELLORA_UI_UX_ARCHITECTURE_V1.
- * Authorization to show/hide items is a future concern — backend remains authoritative.
+ * Items are hidden by module and by role (App\Support\Workspace\Navigation) — backend remains authoritative.
  */
 
 return [
@@ -168,6 +168,13 @@ return [
                     'href' => '/settings',
                     'route' => 'settings',
                     'icon' => 'settings',
+                ],
+                [
+                    'id' => 'team',
+                    'label' => 'Team',
+                    'href' => '/team',
+                    'route' => 'team.index',
+                    'icon' => 'users',
                 ],
                 [
                     'id' => 'delivery-fees',

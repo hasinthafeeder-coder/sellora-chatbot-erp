@@ -21,7 +21,7 @@ class DevWorkspaceSeeder extends Seeder
     public const PASSWORD = 'password';
 
     /** Infrastructure role placeholder — not a locked permission matrix value. */
-    private const MEMBERSHIP_ROLE = 'member';
+    private const MEMBERSHIP_ROLE = 'owner';
 
     public function run(): void
     {

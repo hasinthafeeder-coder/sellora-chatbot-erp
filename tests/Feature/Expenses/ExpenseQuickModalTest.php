@@ -21,7 +21,7 @@ class ExpenseQuickModalTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_expenses_index_exposes_create_modal_with_full_page_fallback(): void
     {

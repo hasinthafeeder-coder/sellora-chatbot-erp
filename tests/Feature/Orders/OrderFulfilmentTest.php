@@ -29,7 +29,7 @@ class OrderFulfilmentTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_confirm_then_fulfil_deducts_stock_via_issue_movements(): void
     {

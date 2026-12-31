@@ -194,7 +194,7 @@ class CrossProviderSubscriptionIsolationTest extends TestCase
     private function business(): Business
     {
         $business = app(BusinessService::class)->create(['name' => 'Isolation Shop', 'slug' => 'isolation-'.uniqid()]);
-        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'member');
+        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'owner');
 
         return $business;
     }

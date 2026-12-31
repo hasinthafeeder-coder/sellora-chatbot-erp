@@ -32,7 +32,7 @@ class PurchaseInventoryReceiptTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_authorized_member_can_create_and_view_draft_purchase(): void
     {

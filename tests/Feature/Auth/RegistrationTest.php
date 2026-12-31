@@ -14,7 +14,7 @@ class RegistrationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const MEMBER_ROLE = 'member';
+    private const MEMBER_ROLE = 'owner';
 
     public function test_register_page_is_shown_to_guests(): void
     {

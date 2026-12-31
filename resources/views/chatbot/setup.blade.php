@@ -9,6 +9,7 @@
     $oauthLiveEnabled = (bool) ($oauth_live_enabled ?? false);
     $oauthAvailable = (bool) ($platform['oauth_ready'] && $provider_configured);
     $connecting = (bool) ($connecting ?? false);
+    $canManage = auth()->user()->can('integrations.manage');
 
     $liveConnections = collect($connections)->filter(fn ($c) => $c['status'] !== 'disconnected');
     $hasConnectedAccount = collect($connections)->contains(fn ($c) => $c['is_successfully_connected']);
@@ -205,7 +206,9 @@
                 :badge="$setupStatus[0]"
                 :tone="$setupStatus[1]"
             >
-                @if ($isWhatsapp)
+                @if (! $canManage)
+                    <p class="text-sm text-foreground">Only the business owner can connect or change this account.</p>
+                @elseif ($isWhatsapp)
                     <details x-ref="manual" id="manual-connect" class="group rounded-lg border border-border" @if (! $hasConnectedAccount || $hasFormErrors) open @endif>
                         <summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 [&::-webkit-details-marker]:hidden">
                             <span>
@@ -524,7 +527,7 @@
                                         @endif
                                     </div>
                                     <div class="flex flex-wrap gap-2">
-                                        @if ($connection['status'] !== 'disconnected')
+                                        @if ($canManage && $connection['status'] !== 'disconnected')
                                             <form method="post" action="{{ route('chatbot.connections.verify', $connection['id']) }}">
                                                 @csrf
                                                 <x-ui.button type="submit" variant="secondary" size="sm">
@@ -543,11 +546,11 @@
                                                 </x-ui.button>
                                             </form>
                                         @endif
-                                        @if ($isWhatsapp)
+                                        @if ($canManage && $isWhatsapp)
                                             <x-ui.button href="#manual-connect" variant="ghost" size="sm" x-on:click.prevent="replaceToken()">
                                                 Replace token
                                             </x-ui.button>
-                                        @elseif ($oauthAvailable)
+                                        @elseif ($canManage && $oauthAvailable)
                                             <form method="post" action="{{ route('integrations.meta.oauth.start', $platform['id']->value) }}">
                                                 @csrf
                                                 <x-ui.button type="submit" variant="ghost" size="sm">

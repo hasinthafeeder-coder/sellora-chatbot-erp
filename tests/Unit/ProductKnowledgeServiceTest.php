@@ -14,7 +14,7 @@ class ProductKnowledgeServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_retrieves_seeded_test_product_and_variants(): void
     {

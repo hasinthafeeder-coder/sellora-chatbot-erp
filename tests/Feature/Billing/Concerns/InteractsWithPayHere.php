@@ -62,7 +62,7 @@ trait InteractsWithPayHere
     {
         $user = User::factory()->create(['email' => $email, 'name' => 'Kamal Silva']);
         $business = app(BusinessService::class)->create(['name' => 'PayHere Shop '.$slug, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
         app(BillingOwnerService::class)->resolveForBusiness($business);
 
         return [$user, $business->refresh()];

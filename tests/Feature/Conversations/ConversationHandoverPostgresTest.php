@@ -28,7 +28,7 @@ class ConversationHandoverPostgresTest extends TestCase
 
     private const TEST_DATABASE = 'sellora_testing';
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     /** @var array<string, mixed> */
     private array $originalEnv = [];

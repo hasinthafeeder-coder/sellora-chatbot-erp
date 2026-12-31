@@ -66,7 +66,7 @@ class PrivacyPolicyPageTest extends TestCase
             'name' => 'Privacy Shop',
             'slug' => 'privacy-shop',
         ]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         $this->actingAs($user)
             ->get('/privacy-policy')

@@ -21,7 +21,7 @@ class OrderStaffReviewUiTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_proposed_orders_display_as_pending_staff_review_on_list_and_show(): void
     {

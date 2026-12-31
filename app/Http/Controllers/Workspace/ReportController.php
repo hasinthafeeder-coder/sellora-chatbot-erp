@@ -4,8 +4,8 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Attribution\Services\RoasReportingService;
 use App\Domain\Businesses\Services\BusinessContext;
-use App\Domain\Orders\Models\Order;
 use App\Domain\Reports\Services\BusinessReportService;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use App\Support\CsvCellSanitizer;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -27,7 +27,7 @@ class ReportController extends Controller
 
     public function index(Request $request): View
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::ReportsView->value);
 
         $business = $this->businessContext->business();
         $filters = [
@@ -62,7 +62,7 @@ class ReportController extends Controller
 
     public function exportSalesCsv(Request $request): StreamedResponse|Response
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::ReportsView->value);
 
         $business = $this->businessContext->business();
         $filters = [

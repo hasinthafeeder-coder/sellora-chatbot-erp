@@ -303,7 +303,7 @@ class BankTransferVerificationTest extends TestCase
     {
         $user = User::factory()->create(['email' => $email]);
         $business = app(BusinessService::class)->create(['name' => 'Shop '.$email, 'slug' => 'shop-'.substr(md5($email), 0, 8)]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         return $business;
     }

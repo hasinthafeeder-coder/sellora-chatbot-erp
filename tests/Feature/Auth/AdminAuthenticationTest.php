@@ -17,7 +17,7 @@ class AdminAuthenticationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TENANT_ROLE = 'member';
+    private const TENANT_ROLE = 'owner';
 
     private const OWNER_LABEL_THAT_MUST_NOT_GRANT_PLATFORM = 'owner';
 

@@ -822,7 +822,7 @@ class OrderDeliveryTest extends TestCase
         $slug = 'dlv-'.($suffix !== '' ? $suffix : 'main').'-'.uniqid();
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => 'Delivery '.$suffix, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
         $waba = (string) (4440000000000 + crc32($slug) % 100000);
 
         $whatsapp = app(PlatformConnectionService::class)->recordConnection($business, [

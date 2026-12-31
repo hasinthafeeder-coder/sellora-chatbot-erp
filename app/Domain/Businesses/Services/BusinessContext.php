@@ -3,6 +3,7 @@
 namespace App\Domain\Businesses\Services;
 
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -73,7 +74,8 @@ class BusinessContext
         $businessId = $this->extractBusinessId($request);
 
         if ($businessId === null) {
-            $businessId = $this->firstActiveMembershipBusinessId($user);
+            $businessId = $this->sessionBusinessId($request, $user)
+                ?? $this->firstActiveMembershipBusinessId($user);
         }
 
         if ($businessId === null) {
@@ -135,6 +137,52 @@ class BusinessContext
     }
 
     /**
+     * Whether the user's role in the active business holds a permission. False without
+     * an active context, for another user's context and for unknown role values.
+     */
+    public function allows(User $user, BusinessPermission $permission): bool
+    {
+        if ($this->business === null || $this->membership === null) {
+            return false;
+        }
+
+        return (int) $this->membership->user_id === (int) $user->id
+            && $this->userCanAccess($user, $this->business)
+            && ($this->membership->businessRole()?->allows($permission) ?? false);
+    }
+
+    /**
+     * The business remembered in the session. After the user is removed from its team,
+     * reading pages moves on to their next business. Writes keep the stale id and are
+     * refused, so a form opened for one business is never saved into another. An id the
+     * user never belonged to is also kept, and refused by resolve().
+     */
+    private function sessionBusinessId(Request $request, User $user): int|string|null
+    {
+        if (! $request->hasSession()) {
+            return null;
+        }
+
+        $sessionId = $request->session()->get(self::SESSION_KEY);
+
+        if ($sessionId === null || $sessionId === '') {
+            return null;
+        }
+
+        if (! $request->isMethodSafe()) {
+            return $sessionId;
+        }
+
+        $wasRemoved = BusinessMembership::query()
+            ->where('business_id', $sessionId)
+            ->where('user_id', $user->id)
+            ->where('is_active', false)
+            ->exists();
+
+        return $wasRemoved ? null : $sessionId;
+    }
+
+    /**
      * Server-side fallback when no selection hint is present: the user's earliest
      * active membership for an active business. Never invents membership.
      */
@@ -172,14 +220,6 @@ class BusinessContext
 
         if ($input !== null && $input !== '') {
             return $input;
-        }
-
-        if ($request->hasSession()) {
-            $sessionId = $request->session()->get(self::SESSION_KEY);
-
-            if ($sessionId !== null && $sessionId !== '') {
-                return $sessionId;
-            }
         }
 
         return null;

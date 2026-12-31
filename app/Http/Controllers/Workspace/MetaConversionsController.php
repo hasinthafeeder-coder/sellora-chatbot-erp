@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Attribution\Services\MetaConversionsSettingsService;
 use App\Domain\Businesses\Services\BusinessContext;
-use App\Domain\Orders\Models\Order;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
@@ -26,7 +26,7 @@ class MetaConversionsController extends Controller
 
     public function saveDataset(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         $validated = $request->validate([
             'capi_dataset_id' => ['required', 'string', 'max:30'],
@@ -44,7 +44,7 @@ class MetaConversionsController extends Controller
 
     public function verify(): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         try {
             $connection = $this->settings->verifyDataset($this->businessContext->business());
@@ -62,7 +62,7 @@ class MetaConversionsController extends Controller
 
     public function enable(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         $request->validate([
             'capi_attestation' => ['accepted'],
@@ -82,7 +82,7 @@ class MetaConversionsController extends Controller
 
     public function disable(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         try {
             $cancelled = $this->settings->disable($this->businessContext->business(), $request->user());

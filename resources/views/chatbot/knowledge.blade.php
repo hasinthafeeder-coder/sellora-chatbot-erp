@@ -12,6 +12,7 @@
         'stale' => 'warning',
         default => 'danger',
     };
+    $canManage = auth()->user()->can('knowledge.manage');
 @endphp
 
 <x-layout.app title="Business knowledge">
@@ -82,7 +83,7 @@
                         </ul>
                     </details>
 
-                    @if (! empty($gate['can_approve']))
+                    @if ($canManage && ! empty($gate['can_approve']))
                         <div class="mt-4 border-t border-border pt-4">
                             <form method="post" action="{{ route('chatbot.knowledge.approve') }}">
                                 @csrf
@@ -98,9 +99,14 @@
                 </x-forms.form-section>
             </x-ui.card>
 
-            <form method="post" action="{{ route('chatbot.knowledge.update') }}" class="space-y-6">
+            @unless ($canManage)
+                <x-feedback.alert tone="info">You can view this information. Only the business owner can change or approve it.</x-feedback.alert>
+            @endunless
+
+            <form method="post" action="{{ route('chatbot.knowledge.update') }}">
             @csrf
             @method('PUT')
+            <fieldset class="min-w-0 space-y-6" @disabled(! $canManage)>
 
             <x-ui.card>
                 <x-forms.form-section
@@ -324,10 +330,13 @@
                 </x-forms.form-section>
             </x-ui.card>
 
-            <div class="flex justify-end gap-2">
-                <x-ui.button variant="secondary" href="{{ route('chatbot.index') }}">Cancel</x-ui.button>
-                <x-ui.button type="submit">Save business knowledge</x-ui.button>
-            </div>
+            @if ($canManage)
+                <div class="flex justify-end gap-2">
+                    <x-ui.button variant="secondary" href="{{ route('chatbot.index') }}">Cancel</x-ui.button>
+                    <x-ui.button type="submit">Save business knowledge</x-ui.button>
+                </div>
+            @endif
+            </fieldset>
             </form>
         </div>
     </x-layout.content-container>

@@ -34,7 +34,9 @@ use App\Domain\Products\Models\Product;
 use App\Domain\Purchases\Models\Purchase;
 use App\Domain\StaffInbox\Models\StaffInboxItem;
 use App\Domain\Suppliers\Models\Supplier;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\View\Composers\WorkspaceComposer;
+use App\Models\User;
 use App\Policies\BillingPlanPolicy;
 use App\Policies\BusinessFaqPolicy;
 use App\Policies\BusinessKnowledgePolicy;
@@ -131,6 +133,14 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Order::class, OrderPolicy::class);
         Gate::policy(StaffInboxItem::class, StaffInboxItemPolicy::class);
 
+        // Lets controllers and Blade check a role permission directly: $this->authorize('reports.view').
+        foreach (BusinessPermission::cases() as $permission) {
+            Gate::define(
+                $permission->value,
+                fn (User $user): bool => app(BusinessContext::class)->allows($user, $permission),
+            );
+        }
+
         View::composer([
             'layouts.app',
             'components.layout.app',
@@ -201,6 +211,22 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinute(5)->by('password-reset:min:'.$request->ip()),
                 Limit::perHour(20)->by('password-reset:hour:'.$request->ip()),
             ];
+        });
+
+        // Team invitation emails: capped per sender and per recipient, so the form cannot flood a mailbox.
+        // Keyed by user because throttling runs before the business context is resolved.
+        RateLimiter::for('team-invitation-send', function (Request $request) {
+            $email = $request->input('email');
+            $emailKey = hash('sha256', Str::lower(trim(is_string($email) ? $email : '')));
+
+            return [
+                Limit::perHour(20)->by('team-invitation-send:user:'.($request->user()?->getAuthIdentifier() ?? $request->ip())),
+                Limit::perHour(5)->by('team-invitation-send:email:'.$emailKey),
+            ];
+        });
+
+        RateLimiter::for('team-invitation-open', function (Request $request) {
+            return Limit::perMinute(30)->by('team-invitation-open:'.$request->ip());
         });
 
         // Workspace global search: debounced typeahead, so more generous than chat.

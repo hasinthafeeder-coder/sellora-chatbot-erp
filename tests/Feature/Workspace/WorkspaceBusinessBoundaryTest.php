@@ -23,7 +23,7 @@ class WorkspaceBusinessBoundaryTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_business_a_cannot_read_or_mutate_business_b_resources(): void
     {

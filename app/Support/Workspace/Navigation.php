@@ -5,13 +5,14 @@ namespace App\Support\Workspace;
 use App\Domain\Businesses\Enums\BusinessModule;
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Businesses\Services\ModuleEntitlementService;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 
 final class Navigation
 {
     /**
      * @param  list<string>|null  $enabledModules  Effective module values for the active business;
-     *                                             null skips module filtering (admin shell).
+     *                                             null skips module and role filtering (admin shell).
      * @return list<array{id: string, label: string, items: list<array{id: string, label: string, href: string, route: string, icon: string}>}>
      */
     public static function groups(?bool $hasBusinessContext = null, ?array $enabledModules = null): array
@@ -32,9 +33,11 @@ final class Navigation
             return self::filter(
                 $navigation,
                 static function (array $item) use ($enabledModules): bool {
-                    $module = self::moduleForRoute((string) ($item['route'] ?? ''));
+                    $route = (string) ($item['route'] ?? '');
+                    $module = self::moduleForRoute($route);
 
-                    return $module === null || in_array($module, $enabledModules, true);
+                    return ($module === null || in_array($module, $enabledModules, true))
+                        && self::roleAllows($route);
                 },
             );
         }
@@ -64,11 +67,27 @@ final class Navigation
     }
 
     /**
-     * Whether a module-gated route is usable for the active business (display only;
-     * EnsureModuleEnabled is the enforcement point).
+     * Whether the signed-in member's role may open a tenant route. Routes without a
+     * permission (the dashboard) are open to every member. Display only;
+     * EnsureRoutePermission is the enforcement point.
+     */
+    public static function roleAllows(string $routeName): bool
+    {
+        $permission = RoutePermissions::for($routeName);
+
+        return $permission === null || Gate::allows($permission->value);
+    }
+
+    /**
+     * Whether a route is usable for the active business and the member's role (display
+     * only; EnsureModuleEnabled and EnsureRoutePermission are the enforcement points).
      */
     public static function routeAvailable(string $routeName): bool
     {
+        if (! self::roleAllows($routeName)) {
+            return false;
+        }
+
         $module = self::moduleForRoute($routeName);
 
         if ($module === null) {

@@ -27,7 +27,8 @@
             </div>
         </x-ui.card>
 
-        <div class="mb-8 grid gap-6 lg:grid-cols-2">
+        <div @class(['mb-8 grid gap-6', 'lg:grid-cols-2' => auth()->user()->can('catalog.manage')])>
+            @can('catalog.manage')
             <x-ui.card>
                 <x-forms.form-section
                     title="Record movement"
@@ -120,6 +121,7 @@
                     </form>
                 </x-forms.form-section>
             </x-ui.card>
+            @endcan
 
             <x-ui.card>
                 <x-forms.form-section

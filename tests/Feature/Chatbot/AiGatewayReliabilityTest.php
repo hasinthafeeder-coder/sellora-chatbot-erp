@@ -30,7 +30,7 @@ class AiGatewayReliabilityTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_gateway_failure_does_not_persist_successful_assistant_message(): void
     {

@@ -18,7 +18,7 @@ class ProductQuickModalTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_product_index_exposes_create_and_edit_modals_with_full_page_fallbacks(): void
     {

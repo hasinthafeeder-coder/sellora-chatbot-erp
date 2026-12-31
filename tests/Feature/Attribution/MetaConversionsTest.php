@@ -799,7 +799,7 @@ class MetaConversionsTest extends TestCase
         $slug = 'capi-'.($suffix !== '' ? $suffix : 'main').'-'.uniqid();
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => 'CAPI '.$suffix, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         // Each tenant gets its own WABA; the main scenario uses self::WABA.
         $waba = $suffix === '' ? self::WABA : (string) (4440000000000 + crc32($suffix) % 100000);

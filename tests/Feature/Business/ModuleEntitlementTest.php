@@ -56,7 +56,7 @@ class ModuleEntitlementTest extends TestCase
     use ActivatesChatbot;
     use RefreshDatabase;
 
-    private const ROLE = 'member';
+    private const ROLE = 'owner';
 
     private const ERP_ROUTES = ['inventory.index', 'purchases.index', 'suppliers.index', 'expenses.index', 'reports'];
 

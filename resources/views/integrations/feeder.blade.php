@@ -5,7 +5,7 @@
             description="Connect {{ $business->name }} to a Feeder reseller company. Technical connection and eligibility are separate."
             :breadcrumbs="[
                 ['label' => 'Dashboard', 'href' => route('dashboard')],
-                ['label' => 'Settings', 'href' => route('settings')],
+                ['label' => 'Settings', 'href' => \App\Support\Workspace\Navigation::routeAvailable('settings') ? route('settings') : null],
                 ['label' => 'Feeder'],
             ]"
         />
@@ -120,7 +120,9 @@
                 </x-forms.form-section>
             </x-ui.card>
 
-            @if (! $connected)
+            @if (auth()->user()->cannot('integrations.manage'))
+                <p class="text-helper">Only the business owner can connect or revoke Feeder.</p>
+            @elseif (! $connected)
                 <x-ui.card>
                     <x-forms.form-section
                         title="Connect with grant token"

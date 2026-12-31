@@ -25,7 +25,7 @@ class TenantBusinessDirectoryTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TENANT_ROLE = 'member';
+    private const TENANT_ROLE = 'owner';
 
     public function test_guest_cannot_access_directory_or_change_status(): void
     {

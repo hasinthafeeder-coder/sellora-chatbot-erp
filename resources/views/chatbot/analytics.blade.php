@@ -408,6 +408,7 @@
                 </x-ui.card>
             </section>
 
+            @can('billing.manage')
             <section aria-label="Billing usage summary">
                 <x-ui.card>
                     <x-forms.form-section
@@ -459,6 +460,7 @@
                     </x-forms.form-section>
                 </x-ui.card>
             </section>
+            @endcan
         </div>
     </x-layout.content-container>
 </x-layout.app>

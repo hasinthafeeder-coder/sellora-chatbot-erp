@@ -17,7 +17,7 @@ class BusinessFoundationTest extends TestCase
      * Locked Sellora role constants are not in the repository yet.
      * Tests use an opaque membership role string only — not a business-rule claim.
      */
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_business_can_be_created(): void
     {

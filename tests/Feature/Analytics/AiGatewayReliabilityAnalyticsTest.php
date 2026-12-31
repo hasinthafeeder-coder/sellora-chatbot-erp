@@ -27,7 +27,7 @@ class AiGatewayReliabilityAnalyticsTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_tenant_analytics_show_correct_ai_success_and_failure_aggregates(): void
     {

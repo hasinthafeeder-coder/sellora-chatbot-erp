@@ -143,7 +143,7 @@ class RenewalCreditsTest extends TestCase
     private function business(string $slug): Business
     {
         $business = app(BusinessService::class)->create(['name' => $slug, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'member');
+        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'owner');
 
         return $business->refresh();
     }

@@ -76,7 +76,7 @@ class OrderFulfilmentPostgresTest extends TestCase
             'name' => 'Fulfil Conc Shop',
             'slug' => 'fulfil-conc-'.uniqid(),
         ]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         $product = Product::query()->create([
             'business_id' => $business->id,

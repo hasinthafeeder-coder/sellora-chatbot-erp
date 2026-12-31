@@ -19,7 +19,7 @@ class PlatformAdminAccessBoundaryTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TENANT_ROLE = 'member';
+    private const TENANT_ROLE = 'owner';
 
     /** Role label used only to prove membership.role never grants platform access. */
     private const MEMBERSHIP_LABEL_THAT_MUST_NOT_GRANT_PLATFORM = 'owner';

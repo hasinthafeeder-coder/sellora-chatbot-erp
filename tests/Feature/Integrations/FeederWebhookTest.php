@@ -630,7 +630,7 @@ class FeederWebhookTest extends TestCase
         $slug = 'fdw-'.($suffix !== '' ? $suffix : 'main').'-'.uniqid();
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => 'Feeder '.$suffix, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         $product = Product::query()->create([
             'business_id' => $business->id,

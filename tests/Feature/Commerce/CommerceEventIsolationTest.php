@@ -87,7 +87,7 @@ class CommerceEventIsolationTest extends TestCase
     private function connectedBusiness(): Business
     {
         $business = app(BusinessService::class)->create(['name' => 'Isolation Shop', 'slug' => 'isolation-shop']);
-        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'member');
+        app(BusinessService::class)->addMembership($business, User::factory()->create(), 'owner');
         app(CommerceConnectionService::class)->connect($business, CommerceProvider::Shopify, [
             'shop_domain' => 'isolation.myshopify.com',
             'access_token' => 'shpat_test_token',

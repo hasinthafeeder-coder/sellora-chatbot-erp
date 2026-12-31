@@ -425,7 +425,7 @@ class CreditLimitsTest extends TestCase
     {
         $owner = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => $slug, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $owner, 'member');
+        app(BusinessService::class)->addMembership($business, $owner, 'owner');
         $business->refresh();
         $this->activateChatbot($business);
         $this->pay($business, 'first-'.$slug);

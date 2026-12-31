@@ -31,7 +31,7 @@ class ChatbotControlCenterTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_tenant_member_can_access_chatbot_control_center(): void
     {

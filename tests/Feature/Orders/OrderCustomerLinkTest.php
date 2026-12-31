@@ -26,7 +26,7 @@ class OrderCustomerLinkTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_authorized_member_can_create_draft_order_with_eligible_customer(): void
     {

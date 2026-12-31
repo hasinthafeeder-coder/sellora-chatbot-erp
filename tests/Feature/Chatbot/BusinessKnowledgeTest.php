@@ -16,7 +16,7 @@ class BusinessKnowledgeTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_member_can_view_and_save_business_knowledge(): void
     {

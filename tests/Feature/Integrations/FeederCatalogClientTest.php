@@ -278,7 +278,7 @@ class FeederCatalogClientTest extends TestCase
         BusinessMembership::query()->create([
             'business_id' => $business->id,
             'user_id' => $user->id,
-            'role' => 'member',
+            'role' => 'owner',
             'is_active' => true,
         ]);
 

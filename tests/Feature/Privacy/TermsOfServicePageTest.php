@@ -66,7 +66,7 @@ class TermsOfServicePageTest extends TestCase
             'name' => 'Terms Shop',
             'slug' => 'terms-shop',
         ]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         $this->actingAs($user)
             ->get('/terms-of-service')

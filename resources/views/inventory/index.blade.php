@@ -80,6 +80,7 @@
                             </x-tables.table-cell>
                             <x-tables.table-cell class="text-right">
                                 <x-tables.table-actions>
+                                    @can('catalog.manage')
                                     <x-inventory.stock-adjustment-dialog
                                         :name="'stock-adjust-'.$variant->id"
                                         :variant="$variant"
@@ -101,6 +102,7 @@
                                             </x-ui.button>
                                         </x-slot:trigger>
                                     </x-inventory.stock-adjustment-dialog>
+                                    @endcan
                                     <x-ui.button variant="ghost" size="sm" href="{{ route('inventory.show', $variant) }}">
                                         Movements
                                     </x-ui.button>

@@ -37,7 +37,7 @@ class WhatsAppManualConnectionTest extends TestCase
     use ActivatesChatbot;
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     private const TOKEN = 'EAAG-manual-secret-token-never-leak';
 

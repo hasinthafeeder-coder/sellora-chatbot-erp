@@ -69,12 +69,22 @@ class ProductController extends Controller
         return $this->redirectAfterSave($request, $product, 'Product created.');
     }
 
-    public function edit(Product $product): View
+    /**
+     * Members who may only view the catalog get a read-only page without cost prices.
+     */
+    public function edit(Request $request, Product $product): View
     {
         $this->authorize('view', $product);
 
         $business = $this->businessContext->business();
         $product->load(['category', 'variants']);
+
+        if ($request->user()->cannot('update', $product)) {
+            return view('catalog.products.show', [
+                'product' => $product,
+                'currency' => $business->currency,
+            ]);
+        }
 
         return view('catalog.products.edit', [
             'product' => $product,

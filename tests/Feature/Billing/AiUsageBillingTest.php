@@ -30,7 +30,7 @@ class AiUsageBillingTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_plan_creation_validation_rejects_negative_rates_and_allows_zero(): void
     {

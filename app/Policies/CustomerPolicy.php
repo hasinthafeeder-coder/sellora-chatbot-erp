@@ -2,65 +2,34 @@
 
 namespace App\Policies;
 
-use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Customers\Models\Customer;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Models\User;
 
-class CustomerPolicy
+class CustomerPolicy extends BusinessScopedPolicy
 {
-    public function __construct(
-        private BusinessContext $businessContext,
-    ) {}
-
     public function viewAny(User $user): bool
     {
-        return $this->hasActiveBusinessContext($user);
+        return $this->allows($user, BusinessPermission::CustomersManage);
     }
 
     public function view(User $user, Customer $customer): bool
     {
-        return $this->belongsToCurrentBusiness($user, $customer);
+        return $this->allowsFor($user, BusinessPermission::CustomersManage, $customer->business_id);
     }
 
     public function create(User $user): bool
     {
-        return $this->hasActiveBusinessContext($user);
+        return $this->allows($user, BusinessPermission::CustomersManage);
     }
 
     public function update(User $user, Customer $customer): bool
     {
-        return $this->belongsToCurrentBusiness($user, $customer);
+        return $this->allowsFor($user, BusinessPermission::CustomersManage, $customer->business_id);
     }
 
     public function deactivate(User $user, Customer $customer): bool
     {
-        return $this->belongsToCurrentBusiness($user, $customer);
-    }
-
-    private function hasActiveBusinessContext(User $user): bool
-    {
-        if (! $this->businessContext->check()) {
-            return false;
-        }
-
-        $business = $this->businessContext->business();
-
-        return $business !== null
-            && $this->businessContext->userCanAccess($user, $business);
-    }
-
-    private function belongsToCurrentBusiness(User $user, Customer $customer): bool
-    {
-        if (! $this->hasActiveBusinessContext($user)) {
-            return false;
-        }
-
-        $business = $this->businessContext->business();
-
-        if ($business === null || $customer->business_id === null) {
-            return false;
-        }
-
-        return (int) $customer->business_id === (int) $business->id;
+        return $this->allowsFor($user, BusinessPermission::CustomersDeactivate, $customer->business_id);
     }
 }

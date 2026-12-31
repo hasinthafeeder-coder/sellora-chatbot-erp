@@ -48,7 +48,7 @@ class AdminShellUiAlignmentTest extends TestCase
             'name' => 'UI Tenant',
             'slug' => 'ui-tenant',
         ]);
-        app(BusinessService::class)->addMembership($business, $tenant, 'member');
+        app(BusinessService::class)->addMembership($business, $tenant, 'owner');
 
         $this->actingAs($admin)
             ->get(route('admin.billing.plans.index'))

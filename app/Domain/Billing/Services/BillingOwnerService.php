@@ -4,6 +4,7 @@ namespace App\Domain\Billing\Services;
 
 use App\Domain\Billing\Models\BillingOwner;
 use App\Domain\Businesses\Models\Business;
+use App\Domain\Users\Enums\BusinessRole;
 use App\Domain\Users\Models\BusinessMembership;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
@@ -61,11 +62,12 @@ class BillingOwnerService
         $membership = BusinessMembership::query()
             ->where('business_id', $business->id)
             ->where('is_active', true)
+            ->where('role', BusinessRole::Owner->value)
             ->orderBy('id')
             ->first();
 
         if ($membership === null) {
-            throw new InvalidArgumentException('Business has no membership that can resolve a billing owner.');
+            throw new InvalidArgumentException('Business has no owner who can pay for it.');
         }
 
         $owner = $this->resolveOrCreateForUser(

@@ -6,7 +6,7 @@ use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Commerce\Enums\CommerceProvider;
 use App\Domain\Commerce\Services\CommerceConnectionService;
 use App\Domain\Commerce\Services\CommerceProductSyncService;
-use App\Domain\Orders\Models\Order;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
@@ -26,7 +26,7 @@ class CommerceConnectionController extends Controller
 
     public function index(): View
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsView->value);
 
         $business = $this->businessContext->business();
 
@@ -38,7 +38,7 @@ class CommerceConnectionController extends Controller
 
     public function connect(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         $validated = $request->validate([
             'provider' => ['required', 'in:shopify,woocommerce'],
@@ -65,7 +65,7 @@ class CommerceConnectionController extends Controller
 
     public function disconnect(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         $validated = $request->validate([
             'provider' => ['required', 'in:shopify,woocommerce'],
@@ -87,7 +87,7 @@ class CommerceConnectionController extends Controller
 
     public function pull(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         $validated = $request->validate([
             'provider' => ['required', 'in:shopify,woocommerce'],

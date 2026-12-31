@@ -2,80 +2,34 @@
 
 namespace App\Policies;
 
-use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Conversations\Models\Conversation;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Models\User;
 
-class ConversationPolicy
+class ConversationPolicy extends BusinessScopedPolicy
 {
-    public function __construct(
-        private BusinessContext $businessContext,
-    ) {}
-
-    /**
-     * List conversations in the currently resolved business context.
-     */
     public function viewAny(User $user): bool
     {
-        return $this->hasActiveBusinessContext($user);
+        return $this->allows($user, BusinessPermission::ConversationsHandle);
     }
 
-    /**
-     * Start a conversation in the currently resolved business context.
-     */
     public function create(User $user): bool
     {
-        return $this->hasActiveBusinessContext($user);
+        return $this->allows($user, BusinessPermission::ConversationsHandle);
     }
 
-    /**
-     * View a conversation and its messages.
-     */
     public function view(User $user, Conversation $conversation): bool
     {
-        return $this->belongsToCurrentBusiness($user, $conversation);
+        return $this->allowsFor($user, BusinessPermission::ConversationsHandle, $conversation->business_id);
     }
 
-    /**
-     * Post a customer message into a conversation.
-     */
     public function reply(User $user, Conversation $conversation): bool
     {
-        return $this->belongsToCurrentBusiness($user, $conversation);
+        return $this->allowsFor($user, BusinessPermission::ConversationsHandle, $conversation->business_id);
     }
 
-    /**
-     * Agent workflow: claim, takeover, notes, resolve, resume AI.
-     */
     public function manage(User $user, Conversation $conversation): bool
     {
-        return $this->belongsToCurrentBusiness($user, $conversation);
-    }
-
-    private function hasActiveBusinessContext(User $user): bool
-    {
-        if (! $this->businessContext->check()) {
-            return false;
-        }
-
-        $business = $this->businessContext->business();
-
-        return $business !== null
-            && $this->businessContext->userCanAccess($user, $business);
-    }
-
-    private function belongsToCurrentBusiness(User $user, Conversation $conversation): bool
-    {
-        if (! $this->hasActiveBusinessContext($user)) {
-            return false;
-        }
-
-        $business = $this->businessContext->business();
-
-        if ($business === null || $conversation->business_id === null) {
-            return false;
-        }
-
-        return (int) $conversation->business_id === (int) $business->id;
+        return $this->allowsFor($user, BusinessPermission::ConversationsHandle, $conversation->business_id);
     }
 }

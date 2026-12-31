@@ -19,7 +19,7 @@ class WorkspaceSidebarNavigationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const MEMBER_ROLE = 'member';
+    private const MEMBER_ROLE = 'owner';
 
     /**
      * @return list<string>

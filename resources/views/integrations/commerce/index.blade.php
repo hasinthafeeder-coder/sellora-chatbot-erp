@@ -34,6 +34,7 @@
                             @endif
                         </div>
 
+                        @can('integrations.manage')
                         <form method="post" action="{{ route('integrations.commerce.connect') }}" class="space-y-3">
                             @csrf
                             <input type="hidden" name="provider" value="{{ $provider['key'] }}" />
@@ -78,6 +79,9 @@
                                 </form>
                             </div>
                         @endif
+                        @else
+                            <p class="text-sm text-muted-foreground">Only the business owner can connect or change this store.</p>
+                        @endcan
                     </div>
                 </x-ui.card>
             @endforeach

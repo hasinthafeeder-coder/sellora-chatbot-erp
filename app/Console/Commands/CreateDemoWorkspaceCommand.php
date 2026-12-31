@@ -26,7 +26,7 @@ class CreateDemoWorkspaceCommand extends Command
      * Infrastructure role placeholder — matches BusinessController / DevWorkspaceSeeder.
      * Roles permission matrix remains unlocked in SELLORA_BUSINESS_RULES_V1.
      */
-    private const MEMBERSHIP_ROLE = 'member';
+    private const MEMBERSHIP_ROLE = 'owner';
 
     protected $signature = 'sellora:create-demo-workspace
                             {email : Email for the tenant workspace user}
@@ -127,7 +127,7 @@ class CreateDemoWorkspaceCommand extends Command
         $this->info('Demo workspace ready.');
         $this->line('  Email:    '.$user->email);
         $this->line('  Business: '.$business->name.' ('.$business->slug.')');
-        $this->line('  Membership role: '.self::MEMBERSHIP_ROLE.' (infrastructure placeholder)');
+        $this->line('  Membership role: '.self::MEMBERSHIP_ROLE);
         $this->line('  Platform admin: no');
         $this->line('  Sign in:  '.route('sign-in'));
 

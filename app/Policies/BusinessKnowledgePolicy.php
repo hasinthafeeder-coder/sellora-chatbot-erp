@@ -2,61 +2,36 @@
 
 namespace App\Policies;
 
-use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Chatbot\Models\BusinessKnowledge;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Models\User;
 
 /**
- * Business knowledge authorization for the active business context.
- *
- * Role matrices remain unlocked — active membership is the current convention.
+ * Knowledge includes the bank details customers pay into, so only the owner changes
+ * or approves it.
  */
-class BusinessKnowledgePolicy
+class BusinessKnowledgePolicy extends BusinessScopedPolicy
 {
-    public function __construct(
-        private BusinessContext $businessContext,
-    ) {}
-
     public function viewAny(User $user): bool
     {
-        return $this->hasActiveBusinessContext($user);
-    }
-
-    public function manage(User $user): bool
-    {
-        return $this->hasActiveBusinessContext($user);
-    }
-
-    /**
-     * Explicit approval of completed business knowledge for chatbot activation.
-     * Role matrices remain unlocked — any active business member may approve.
-     */
-    public function approve(User $user): bool
-    {
-        return $this->hasActiveBusinessContext($user);
+        return $this->allows($user, BusinessPermission::KnowledgeView);
     }
 
     public function view(User $user, BusinessKnowledge $knowledge): bool
     {
-        if (! $this->hasActiveBusinessContext($user)) {
-            return false;
-        }
-
-        $business = $this->businessContext->business();
-
-        return $business !== null
-            && (int) $knowledge->business_id === (int) $business->id;
+        return $this->allowsFor($user, BusinessPermission::KnowledgeView, $knowledge->business_id);
     }
 
-    private function hasActiveBusinessContext(User $user): bool
+    public function manage(User $user): bool
     {
-        if (! $this->businessContext->check()) {
-            return false;
-        }
+        return $this->allows($user, BusinessPermission::KnowledgeManage);
+    }
 
-        $business = $this->businessContext->business();
-
-        return $business !== null
-            && $this->businessContext->userCanAccess($user, $business);
+    /**
+     * Explicit approval of completed business knowledge for chatbot activation.
+     */
+    public function approve(User $user): bool
+    {
+        return $this->allows($user, BusinessPermission::KnowledgeManage);
     }
 }

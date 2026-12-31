@@ -8,7 +8,7 @@ use App\Domain\Attribution\Services\MetaConversionsSettingsService;
 use App\Domain\Attribution\Services\MetaMarketingConnectionService;
 use App\Domain\Attribution\Services\RoasReportingService;
 use App\Domain\Businesses\Services\BusinessContext;
-use App\Domain\Orders\Models\Order;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
@@ -30,7 +30,7 @@ class MetaMarketingController extends Controller
 
     public function show(Request $request): View
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsView->value);
 
         $business = $this->businessContext->business();
         $filters = [
@@ -49,7 +49,7 @@ class MetaMarketingController extends Controller
 
     public function connect(Request $request): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         $validated = $request->validate([
             'access_token' => ['required', 'string', 'max:2000'],
@@ -70,7 +70,7 @@ class MetaMarketingController extends Controller
 
     public function disconnect(): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         try {
             $this->connections->disconnect($this->businessContext->business());
@@ -85,7 +85,7 @@ class MetaMarketingController extends Controller
 
     public function sync(): RedirectResponse
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::IntegrationsManage->value);
 
         $business = $this->businessContext->business();
         $result = $this->sync->syncBusiness($business);

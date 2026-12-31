@@ -74,10 +74,17 @@ class PayHereRecurringBillingTest extends TestCase
     public function test_non_owner_member_cannot_start_authorization(): void
     {
         [, $business] = $this->ownerWithBusiness();
-        $member = User::factory()->create();
-        app(BusinessService::class)->addMembership($business, $member, 'member');
+        $manager = User::factory()->create();
+        app(BusinessService::class)->addMembership($business, $manager, 'manager');
+        // Behind the role check: only the billing owner may pay, whatever their role.
+        $notBillingOwner = User::factory()->create();
+        app(BusinessService::class)->addMembership($business, $notBillingOwner, 'owner');
 
-        $this->actingAs($member)
+        $this->actingAs($manager)
+            ->withSession([BusinessContext::SESSION_KEY => $business->id])
+            ->post(route('billing.payhere.start'), $this->customerFields())
+            ->assertForbidden();
+        $this->actingAs($notBillingOwner)
             ->withSession([BusinessContext::SESSION_KEY => $business->id])
             ->post(route('billing.payhere.start'), $this->customerFields())
             ->assertRedirect(route('billing.usage'));

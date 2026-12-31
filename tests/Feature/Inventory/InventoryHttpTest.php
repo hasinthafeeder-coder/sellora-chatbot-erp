@@ -17,7 +17,7 @@ class InventoryHttpTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_member_can_view_stock_and_record_receipt(): void
     {

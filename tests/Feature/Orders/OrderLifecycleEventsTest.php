@@ -325,7 +325,7 @@ class OrderLifecycleEventsTest extends TestCase
     {
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => $name, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         return [$user, $business];
     }

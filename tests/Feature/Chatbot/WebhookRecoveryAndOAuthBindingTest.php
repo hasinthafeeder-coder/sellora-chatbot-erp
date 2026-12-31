@@ -171,7 +171,7 @@ class WebhookRecoveryAndOAuthBindingTest extends TestCase
     {
         [$owner, $business] = $this->memberWithBusiness('Shop A', 'shop-a');
         $colleague = User::factory()->create();
-        app(BusinessService::class)->addMembership($business, $colleague, 'member');
+        app(BusinessService::class)->addMembership($business, $colleague, 'owner');
         $state = app(OAuthStateService::class)->issue($business, $owner, PlatformIdentifier::FacebookMessenger);
 
         Http::fake();
@@ -269,7 +269,7 @@ class WebhookRecoveryAndOAuthBindingTest extends TestCase
     {
         $user = User::factory()->create();
         $business = app(BusinessService::class)->create(['name' => $name, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         return [$user, $business];
     }
@@ -277,7 +277,7 @@ class WebhookRecoveryAndOAuthBindingTest extends TestCase
     private function addBusinessFor(User $user, string $name, string $slug): Business
     {
         $business = app(BusinessService::class)->create(['name' => $name, 'slug' => $slug]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         return $business;
     }

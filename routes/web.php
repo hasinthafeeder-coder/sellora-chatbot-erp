@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\SubscriptionEnquiryController as AdminSubscriptio
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\RegisteredUserController;
+use App\Http\Controllers\Auth\TeamInvitationController;
 use App\Http\Controllers\Chat\ConversationController;
 use App\Http\Controllers\Chat\MessageController;
 use App\Http\Controllers\Integrations\CommerceWebhookController;
@@ -59,6 +60,7 @@ use App\Http\Controllers\Workspace\SettingsController;
 use App\Http\Controllers\Workspace\StaffInboxController;
 use App\Http\Controllers\Workspace\SupplierController;
 use App\Http\Controllers\Workspace\SwitchBusinessController;
+use App\Http\Controllers\Workspace\TeamController;
 use App\Http\Controllers\Workspace\WorkspaceSearchController;
 use Illuminate\Support\Facades\Route;
 
@@ -136,6 +138,14 @@ Route::middleware('guest')->group(function () {
         ->middleware('throttle:auth')
         ->name('admin.sign-in.store');
 });
+
+// Emailed team invitations. Opening the link is public; joining needs the invited account.
+Route::get('/invitations/{token}', [TeamInvitationController::class, 'show'])
+    ->middleware('throttle:team-invitation-open')
+    ->name('team-invitations.show');
+Route::post('/invitations/{token}', [TeamInvitationController::class, 'accept'])
+    ->middleware(['auth', 'throttle:team-invitation-open'])
+    ->name('team-invitations.accept');
 
 Route::view('/session-expired', 'pages.session-expired')->name('session-expired');
 
@@ -318,7 +328,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/businesses/create', [BusinessController::class, 'create'])->name('businesses.create');
     Route::post('/businesses', [BusinessController::class, 'store'])->name('businesses.store');
 
-    Route::middleware('business.context')->group(function () {
+    // Every route in this group needs an entry in App\Support\Workspace\RoutePermissions; without one it returns 403.
+    Route::middleware(['business.context', 'business.permission'])->group(function () {
         // Tenant-scoped top-bar workspace search (JSON for Alpine; read-only).
         Route::get('/workspace/search', WorkspaceSearchController::class)
             ->middleware('throttle:workspace-search')
@@ -587,6 +598,21 @@ Route::middleware('auth')->group(function () {
         Route::get('/settings', [SettingsController::class, 'edit'])->name('settings');
         Route::put('/settings', [SettingsController::class, 'update'])->name('settings.update');
 
+        // Team members and invitations of the active business (owner only).
+        Route::get('/team', [TeamController::class, 'index'])->name('team.index');
+        Route::post('/team/invitations', [TeamController::class, 'invite'])
+            ->middleware('throttle:team-invitation-send')
+            ->name('team.invitations.store');
+        Route::post('/team/invitations/{invitation}/revoke', [TeamController::class, 'revokeInvitation'])
+            ->whereNumber('invitation')
+            ->name('team.invitations.revoke');
+        Route::put('/team/members/{membership}', [TeamController::class, 'updateMember'])
+            ->whereNumber('membership')
+            ->name('team.members.update');
+        Route::post('/team/members/{membership}/remove', [TeamController::class, 'removeMember'])
+            ->whereNumber('membership')
+            ->name('team.members.remove');
+
         /*
         | Feeder Integration (Phase 2B): connect / status / revoke only.
         | No catalog sync, order writes, stock changes, or package activation.
@@ -617,10 +643,13 @@ Route::middleware('auth')->group(function () {
 | unchanged. Client-supplied business_id is never authorization.
 |
 */
-Route::middleware(['auth', 'business.context', 'module:chatbot', 'throttle:chat'])
+Route::middleware(['auth', 'business.context', 'business.permission', 'module:chatbot', 'throttle:chat'])
     ->prefix('api/chat')
     ->group(function () {
-        Route::post('/conversations', [ConversationController::class, 'store']);
-        Route::get('/conversations/{conversation}', [ConversationController::class, 'show']);
-        Route::post('/conversations/{conversation}/messages', [MessageController::class, 'store']);
+        Route::post('/conversations', [ConversationController::class, 'store'])
+            ->name('api.chat.conversations.store');
+        Route::get('/conversations/{conversation}', [ConversationController::class, 'show'])
+            ->name('api.chat.conversations.show');
+        Route::post('/conversations/{conversation}/messages', [MessageController::class, 'store'])
+            ->name('api.chat.conversations.messages.store');
     });

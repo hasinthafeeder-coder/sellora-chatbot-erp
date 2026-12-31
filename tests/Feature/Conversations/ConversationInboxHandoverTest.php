@@ -24,7 +24,7 @@ class ConversationInboxHandoverTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_member_can_list_only_own_business_conversations(): void
     {

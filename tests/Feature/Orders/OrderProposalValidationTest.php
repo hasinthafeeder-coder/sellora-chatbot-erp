@@ -27,7 +27,7 @@ class OrderProposalValidationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_valid_proposal_uses_catalog_prices_and_may_persist_as_proposed(): void
     {

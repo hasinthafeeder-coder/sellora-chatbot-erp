@@ -24,7 +24,7 @@ class ChatTenantIsolationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_active_member_can_use_business_chat(): void
     {

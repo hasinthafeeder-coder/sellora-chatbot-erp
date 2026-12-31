@@ -250,7 +250,7 @@
                                     <x-ui.button href="{{ route('chatbot.knowledge.edit') }}" variant="secondary" size="sm">
                                         Review business knowledge
                                     </x-ui.button>
-                                    @if (! empty($knowledgeGate['can_approve']))
+                                    @if (! empty($knowledgeGate['can_approve']) && auth()->user()->can('knowledge.manage'))
                                         <form method="post" action="{{ route('chatbot.knowledge.approve') }}">
                                             @csrf
                                             <x-ui.button type="submit" size="sm">
@@ -377,6 +377,7 @@
                 </x-ui.card>
             </section>
 
+            @can('billing.manage')
             <section aria-label="AI usage billing">
                 <x-ui.card>
                     <x-forms.form-section
@@ -443,6 +444,7 @@
                     </x-forms.form-section>
                 </x-ui.card>
             </section>
+            @endcan
         </div>
     </x-layout.content-container>
 </x-layout.app>

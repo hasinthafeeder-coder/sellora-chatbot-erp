@@ -27,7 +27,7 @@ class SalesContextAndAssistantTest extends TestCase
     use RefreshDatabase;
     use MocksAiProvider;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     protected function setUp(): void
     {

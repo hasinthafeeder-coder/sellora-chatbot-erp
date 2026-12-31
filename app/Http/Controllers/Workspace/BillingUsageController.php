@@ -9,7 +9,7 @@ use App\Domain\Billing\Services\SubscriptionEnquiryService;
 use App\Domain\Billing\Services\SubscriptionStatusService;
 use App\Domain\Billing\Services\TenantCreditDashboardService;
 use App\Domain\Businesses\Services\BusinessContext;
-use App\Domain\Chatbot\Models\ChatbotSetting;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\Request;
@@ -37,7 +37,7 @@ class BillingUsageController extends Controller
     public function index(Request $request): View
     {
         // Reuse active-membership convention used by Chatbot Control Center.
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::BillingManage->value);
 
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);

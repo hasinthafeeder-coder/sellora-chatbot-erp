@@ -14,19 +14,21 @@
                     Categories
                 </x-ui.button>
             </x-slot:secondaryActions>
-            <x-slot:primaryAction>
-                <x-catalog.product-quick-form-dialog name="product-create" title="Add product"
-                    description="Create a catalog product for the active business." :action="route('products.store')" method="post"
-                    submit-label="Create product" :categories="$categories" :currency="$currency" :open="$openCreateModal"
-                    :show-errors="$openCreateModal">
-                    <x-slot:trigger>
-                        <x-ui.button href="{{ route('products.create') }}" x-on:click.prevent="show()">
-                            <x-ui.icon name="plus" class="h-4 w-4" />
-                            Add product
-                        </x-ui.button>
-                    </x-slot:trigger>
-                </x-catalog.product-quick-form-dialog>
-            </x-slot:primaryAction>
+            @can('catalog.manage')
+                <x-slot:primaryAction>
+                    <x-catalog.product-quick-form-dialog name="product-create" title="Add product"
+                        description="Create a catalog product for the active business." :action="route('products.store')" method="post"
+                        submit-label="Create product" :categories="$categories" :currency="$currency" :open="$openCreateModal"
+                        :show-errors="$openCreateModal">
+                        <x-slot:trigger>
+                            <x-ui.button href="{{ route('products.create') }}" x-on:click.prevent="show()">
+                                <x-ui.icon name="plus" class="h-4 w-4" />
+                                Add product
+                            </x-ui.button>
+                        </x-slot:trigger>
+                    </x-catalog.product-quick-form-dialog>
+                </x-slot:primaryAction>
+            @endcan
         </x-layout.page-header>
 
         @if (session('success'))
@@ -49,14 +51,14 @@
         <x-tables.data-table :empty="$products->total() === 0" :empty-title="$isSearch ? 'No products found' : 'No products yet'" :empty-description="$isSearch
             ? 'No products match this search.'
             : 'Create a product to start building this business catalog.'">
-            @unless ($isSearch)
+            @if (! $isSearch && auth()->user()->can('catalog.manage'))
                 <x-slot:emptyAction>
                     <x-ui.button href="{{ route('products.create') }}"
                         x-on:click.prevent="$dispatch('sellora-dialog-open', 'product-create')">
                         Add product
                     </x-ui.button>
                 </x-slot:emptyAction>
-            @endunless
+            @endif
 
             <x-tables.table>
                 <x-tables.table-header>
@@ -109,18 +111,25 @@
                             </x-tables.table-cell>
                             <x-tables.table-cell class="text-right">
                                 <x-tables.table-actions>
-                                    <x-catalog.product-quick-form-dialog :name="'product-edit-' . $product->id" title="Edit product"
-                                        description="Update catalog details for the active business." :action="route('products.update', $product)"
-                                        method="put" submit-label="Save changes" :categories="$categories" :currency="$currency"
-                                        :product="$product" :open="$editingThis" :show-errors="$editingThis">
-                                        <x-slot:trigger>
-                                            <x-ui.button variant="ghost" size="sm"
-                                                href="{{ route('products.edit', $product) }}"
-                                                x-on:click.prevent="show()">
-                                                Edit
-                                            </x-ui.button>
-                                        </x-slot:trigger>
-                                    </x-catalog.product-quick-form-dialog>
+                                    {{-- The edit dialog contains the cost price, so it is not rendered at all without catalog.manage. --}}
+                                    @can('catalog.manage')
+                                        <x-catalog.product-quick-form-dialog :name="'product-edit-' . $product->id" title="Edit product"
+                                            description="Update catalog details for the active business." :action="route('products.update', $product)"
+                                            method="put" submit-label="Save changes" :categories="$categories" :currency="$currency"
+                                            :product="$product" :open="$editingThis" :show-errors="$editingThis">
+                                            <x-slot:trigger>
+                                                <x-ui.button variant="ghost" size="sm"
+                                                    href="{{ route('products.edit', $product) }}"
+                                                    x-on:click.prevent="show()">
+                                                    Edit
+                                                </x-ui.button>
+                                            </x-slot:trigger>
+                                        </x-catalog.product-quick-form-dialog>
+                                    @else
+                                        <x-ui.button variant="ghost" size="sm" href="{{ route('products.edit', $product) }}">
+                                            View
+                                        </x-ui.button>
+                                    @endcan
                                 </x-tables.table-actions>
                             </x-tables.table-cell>
                         </x-tables.table-row>

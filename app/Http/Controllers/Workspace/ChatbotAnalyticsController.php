@@ -4,7 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Analytics\Services\TenantChatbotAnalyticsService;
 use App\Domain\Businesses\Services\BusinessContext;
-use App\Domain\Chatbot\Models\ChatbotSetting;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Analytics\AnalyticsDateRangeRequest;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
@@ -27,7 +27,7 @@ class ChatbotAnalyticsController extends Controller
 
     public function __invoke(AnalyticsDateRangeRequest $request): View
     {
-        $this->authorize('viewAny', ChatbotSetting::class);
+        $this->authorize(BusinessPermission::ReportsView->value);
 
         $business = $this->businessContext->business();
         abort_unless($business !== null, 403);

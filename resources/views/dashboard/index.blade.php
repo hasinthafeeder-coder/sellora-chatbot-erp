@@ -42,7 +42,7 @@
             </x-ui.card>
         @else
             <div class="space-y-8">
-                @if (! empty($onboarding) && empty($onboarding['complete']))
+                @if (! empty($onboarding) && empty($onboarding['complete']) && auth()->user()->can('settings.manage'))
                     <section aria-label="Workspace setup checklist" class="space-y-4">
                         <x-ui.card padding="lg">
                             <div class="space-y-4">
@@ -118,10 +118,12 @@
                                 </p>
                             </div>
                             <div class="flex flex-wrap gap-2">
-                                <x-ui.button variant="secondary" href="{{ route('settings') }}">
-                                    <x-ui.icon name="settings" class="h-4 w-4" />
-                                    Settings
-                                </x-ui.button>
+                                @can('settings.manage')
+                                    <x-ui.button variant="secondary" href="{{ route('settings') }}">
+                                        <x-ui.icon name="settings" class="h-4 w-4" />
+                                        Settings
+                                    </x-ui.button>
+                                @endcan
                                 <x-ui.button href="{{ route('orders.create') }}">
                                     <x-ui.icon name="plus" class="h-4 w-4" />
                                     New draft order
@@ -140,7 +142,7 @@
                         />
                     </x-ui.card>
 
-                    @if ($chatbotEnabled)
+                    @if ($chatbotEnabled && auth()->user()->can('reports.view'))
                     <section aria-label="AI messaging activity">
                         <div class="mb-3">
                             <h2 class="text-lg font-semibold tracking-tight text-foreground">AI messaging activity</h2>
@@ -188,13 +190,19 @@
                     </section>
                     @endif
 
-                    <section aria-label="AI credits" class="space-y-4">
-                        @if ($chatbotEnabled && ($credits['states']['ai_paused'] ?? false))
-                            <x-feedback.alert tone="danger" title="Automatic AI replies are paused" data-testid="dashboard-ai-paused">
+                    {{-- Everyone answering customers needs to know the bot is silent. Balances are for the owner. --}}
+                    @if ($chatbotEnabled && ($credits['states']['ai_paused'] ?? false))
+                        <x-feedback.alert tone="danger" title="Automatic AI replies are paused" data-testid="dashboard-ai-paused">
+                            @can('billing.manage')
                                 {{ $credits['states']['pause_reason'] ?? 'AI replies are paused.' }}
-                                New customer messages are still saved in your inbox.
-                            </x-feedback.alert>
-                        @elseif ($chatbotEnabled && ($credits['states']['low_credit_warning'] ?? false))
+                            @endcan
+                            New customer messages are still saved in your inbox.
+                        </x-feedback.alert>
+                    @endif
+
+                    @can('billing.manage')
+                    <section aria-label="AI credits" class="space-y-4">
+                        @if ($chatbotEnabled && ! ($credits['states']['ai_paused'] ?? false) && ($credits['states']['low_credit_warning'] ?? false))
                             <x-feedback.alert tone="warning" title="AI credits are running low" data-testid="dashboard-credits-low">
                                 LKR {{ $creditBalance['total_available'] ?? '0.00' }} left. Automatic replies pause when credits run out.
                             </x-feedback.alert>
@@ -288,6 +296,8 @@
                         </x-ui.card>
                     </section>
 
+                    @endcan
+
                     <section aria-label="Orders and expenses">
                         <div class="mb-3">
                             <h2 class="text-lg font-semibold tracking-tight text-foreground">Orders and expenses</h2>
@@ -306,7 +316,7 @@
                                 </x-slot:icon>
                                 {{ number_format($orders['proposed_created']) }}
                             </x-ui.stat-card>
-                            @if ($erpEnabled)
+                            @if ($erpEnabled && auth()->user()->can('operations.manage'))
                                 <x-ui.stat-card title="Recorded expenses" supporting-text="Active expenses in period">
                                     <x-slot:icon>
                                         <x-ui.icon name="wallet" class="h-4 w-4" />
@@ -464,15 +474,17 @@
                                     <span class="text-helper mt-0.5 block">Sales Proof chat surface</span>
                                 </span>
                             </a>
-                            <a href="{{ route('chatbot.analytics') }}" class="workspace-shortcut">
-                                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ai-bg text-ai">
-                                    <x-ui.icon name="bar-chart-3" class="h-5 w-5" />
-                                </span>
-                                <span class="min-w-0">
-                                    <span class="text-card-heading block">Chatbot analytics</span>
-                                    <span class="text-helper mt-0.5 block">Detailed AI operations metrics</span>
-                                </span>
-                            </a>
+                            @can('reports.view')
+                                <a href="{{ route('chatbot.analytics') }}" class="workspace-shortcut">
+                                    <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ai-bg text-ai">
+                                        <x-ui.icon name="bar-chart-3" class="h-5 w-5" />
+                                    </span>
+                                    <span class="min-w-0">
+                                        <span class="text-card-heading block">Chatbot analytics</span>
+                                        <span class="text-helper mt-0.5 block">Detailed AI operations metrics</span>
+                                    </span>
+                                </a>
+                            @endcan
                         @endif
                     </div>
                 </x-layout.section>

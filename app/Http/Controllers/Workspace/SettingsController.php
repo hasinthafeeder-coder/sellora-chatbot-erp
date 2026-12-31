@@ -32,7 +32,7 @@ class SettingsController extends Controller
 
         abort_unless($business !== null, 403);
 
-        $this->authorize('view', $business);
+        $this->authorize('update', $business);
 
         return view('settings.edit', [
             'business' => $business,

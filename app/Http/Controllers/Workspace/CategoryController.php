@@ -64,7 +64,7 @@ class CategoryController extends Controller
 
     public function edit(Category $category): View
     {
-        $this->authorize('view', $category);
+        $this->authorize('update', $category);
 
         return view('catalog.categories.edit', [
             'category' => $category,

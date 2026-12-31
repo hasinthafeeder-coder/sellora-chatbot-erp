@@ -18,7 +18,7 @@ class BusinessCreationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const MEMBER_ROLE = 'member';
+    private const MEMBER_ROLE = 'owner';
 
     public function test_guests_cannot_access_or_submit_business_creation(): void
     {

@@ -37,6 +37,7 @@ class RegisteredUserController extends Controller
         return view('pages.register', [
             'billingIntent' => $this->billingIntent->current($request),
             'brandName' => Brand::productName(),
+            'invitedEmail' => $request->session()->get(TeamInvitationController::SESSION_KEY.'.email'),
         ]);
     }
 
@@ -66,6 +67,14 @@ class RegisteredUserController extends Controller
             'portal' => AuthenticatedSessionController::PORTAL_WORKSPACE,
             'billing_intent' => $this->billingIntent->current($request),
         ], request: $request);
+
+        // Invited people join an existing business instead of creating one.
+        $invitationUrl = $request->session()->pull(TeamInvitationController::SESSION_KEY.'.url');
+        if (is_string($invitationUrl)) {
+            $request->session()->forget([TeamInvitationController::SESSION_KEY, 'url.intended']);
+
+            return redirect()->to($invitationUrl);
+        }
 
         $message = 'Account created. Create a business to enter your workspace.';
         if ($this->billingIntent->current($request) === BillingIntentService::INTENT_SUBSCRIBE) {

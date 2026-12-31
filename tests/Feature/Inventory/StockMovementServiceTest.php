@@ -24,7 +24,7 @@ class StockMovementServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_opening_balance_and_receipt_update_stock_and_history(): void
     {

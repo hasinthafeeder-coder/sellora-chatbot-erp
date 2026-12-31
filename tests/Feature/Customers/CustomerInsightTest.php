@@ -25,7 +25,7 @@ class CustomerInsightTest extends TestCase
         BusinessMembership::query()->create([
             'business_id' => $businessA->id,
             'user_id' => $userA->id,
-            'role' => 'member',
+            'role' => 'owner',
             'is_active' => true,
         ]);
 
@@ -34,7 +34,7 @@ class CustomerInsightTest extends TestCase
         BusinessMembership::query()->create([
             'business_id' => $businessB->id,
             'user_id' => $userB->id,
-            'role' => 'member',
+            'role' => 'owner',
             'is_active' => true,
         ]);
 

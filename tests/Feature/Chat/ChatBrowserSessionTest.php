@@ -30,7 +30,7 @@ class ChatBrowserSessionTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const TEST_ROLE = 'member';
+    private const TEST_ROLE = 'owner';
 
     public function test_guest_browser_chat_requests_are_rejected(): void
     {

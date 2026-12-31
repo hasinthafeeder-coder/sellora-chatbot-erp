@@ -39,7 +39,7 @@ class AiCreditMeteringTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const ROLE = 'member';
+    private const ROLE = 'owner';
 
     protected function setUp(): void
     {

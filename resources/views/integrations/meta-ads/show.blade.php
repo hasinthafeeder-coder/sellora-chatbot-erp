@@ -12,6 +12,7 @@
         @php
             $spend = $roasReport['spend'] ?? [];
             $roas = $roasReport['roas'] ?? [];
+            $canManage = auth()->user()->can('integrations.manage');
         @endphp
 
         <x-feedback.alert tone="info" class="mb-6" title="Honesty rules">
@@ -57,6 +58,7 @@
                     <p class="text-sm text-danger" role="alert">{{ $connection->last_error }}</p>
                 @endif
 
+                @if ($canManage)
                 <form method="post" action="{{ route('integrations.meta-ads.connect') }}" class="space-y-3">
                     @csrf
                     <div>
@@ -76,8 +78,11 @@
                     </div>
                     <x-ui.button type="submit">Connect</x-ui.button>
                 </form>
+                @else
+                    <p class="text-sm text-muted-foreground">Only the business owner can connect or change this account.</p>
+                @endif
 
-                @if ($connection && $connection->status === 'connected')
+                @if ($canManage && $connection && $connection->status === 'connected')
                     <div class="flex flex-wrap gap-2">
                         <form method="post" action="{{ route('integrations.meta-ads.sync') }}">
                             @csrf
@@ -123,7 +128,7 @@
                     · {{ $connection?->capi_dataset_verified_at ? 'verified '.$connection->capi_dataset_verified_at : 'not verified' }}
                 </p>
 
-                @if ($connection)
+                @if ($connection && $canManage)
                     <form method="post" action="{{ route('integrations.meta-ads.conversions.dataset') }}" class="space-y-3">
                         @csrf
                         <div>
@@ -164,7 +169,7 @@
                             <x-ui.button type="submit">Turn on conversion events</x-ui.button>
                         </form>
                     @endif
-                @else
+                @elseif ($canManage)
                     <p class="text-sm text-muted-foreground">Connect Meta Marketing above first.</p>
                 @endif
 

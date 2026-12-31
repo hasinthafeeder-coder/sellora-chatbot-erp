@@ -4,8 +4,8 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Domain\Businesses\Services\BusinessContext;
 use App\Domain\Orders\Models\DeliveryFeeRule;
-use App\Domain\Orders\Models\Order;
 use App\Domain\Orders\Services\DeliveryFeeRuleService;
+use App\Domain\Users\Enums\BusinessPermission;
 use App\Http\Controllers\Controller;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
@@ -24,7 +24,7 @@ class DeliveryFeeRuleController extends Controller
 
     public function index(): View
     {
-        $this->authorize('viewAny', Order::class);
+        $this->authorize(BusinessPermission::OperationsManage->value);
 
         $business = $this->businessContext->business();
 
@@ -36,7 +36,7 @@ class DeliveryFeeRuleController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $this->authorize('create', Order::class);
+        $this->authorize(BusinessPermission::OperationsManage->value);
 
         $validated = $request->validate([
             'match_type' => ['required', 'in:islandwide,district,city,postal'],
@@ -58,7 +58,7 @@ class DeliveryFeeRuleController extends Controller
 
     public function deactivate(DeliveryFeeRule $deliveryFeeRule): RedirectResponse
     {
-        $this->authorize('create', Order::class);
+        $this->authorize(BusinessPermission::OperationsManage->value);
 
         try {
             $this->rules->deactivate($this->businessContext->business(), $deliveryFeeRule);

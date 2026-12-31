@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureModuleEnabled;
 use App\Http\Middleware\EnsurePlatformAdmin;
+use App\Http\Middleware\EnsureRoutePermission;
 use App\Http\Middleware\ResolveBusinessContext;
 use App\Models\User;
 use Illuminate\Foundation\Application;
@@ -19,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'business.context' => ResolveBusinessContext::class,
+            'business.permission' => EnsureRoutePermission::class,
             'platform.admin' => EnsurePlatformAdmin::class,
             'module' => EnsureModuleEnabled::class,
         ]);

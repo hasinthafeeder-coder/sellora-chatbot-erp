@@ -74,7 +74,7 @@ class MetaAccountConnectionPostgresTest extends TestCase
             'name' => 'OAuth State Conc',
             'slug' => 'oauth-state-conc-'.uniqid(),
         ]);
-        app(BusinessService::class)->addMembership($business, $user, 'member');
+        app(BusinessService::class)->addMembership($business, $user, 'owner');
 
         $state = app(OAuthStateService::class)->issue(
             $business,
